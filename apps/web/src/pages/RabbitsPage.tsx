@@ -380,7 +380,7 @@ export function RabbitsPage() {
 
       {/* Filters */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[200px]">
+        <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
           <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             value={q}
@@ -392,7 +392,7 @@ export function RabbitsPage() {
         <select
           value={sex}
           onChange={(e) => setSex(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white"
+          className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white"
         >
           <option value="all">All Sexes</option>
           <option value="buck">Bucks (Male)</option>
@@ -401,7 +401,7 @@ export function RabbitsPage() {
         <select
           value={status}
           onChange={(e) => setStatus(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white"
+          className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white"
         >
           <option value="all">All Statuses</option>
           <option value="active">Active Breeder</option>
@@ -441,7 +441,7 @@ export function RabbitsPage() {
             <Link
               key={r.id}
               to={`/rabbits/${r.id}`}
-              className="group bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:shadow-md transition p-4 flex gap-3.5"
+              className="group min-w-0 bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:shadow-md transition p-3.5 sm:p-4 flex gap-3"
             >
               <div className="w-16 h-16 rounded-xl bg-stone-100 overflow-hidden shrink-0 flex items-center justify-center border border-stone-200">
                 {r.photoUrl ? (

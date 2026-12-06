@@ -77,34 +77,34 @@ export function ReportsPage() {
       </div>
 
       {/* Top Metrics */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">Total Litters Logged</div>
-          <div className="text-2xl font-bold text-[#1C241E] mt-1">{report.overview.totalLitters}</div>
-          <div className="text-xs text-stone-500 mt-0.5">Avg {report.overview.avgLitterSize} born alive / litter</div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Litters</div>
+          <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{report.overview.totalLitters}</div>
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">Avg {report.overview.avgLitterSize} alive / litter</div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">Total Kits Born</div>
-          <div className="text-2xl font-bold text-[#1C241E] mt-1">{report.overview.totalKitsBornAlive}</div>
-          <div className="text-xs text-stone-500 mt-0.5">{report.overview.totalKitsBornDead} stillborn</div>
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Kits Born</div>
+          <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{report.overview.totalKitsBornAlive}</div>
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">{report.overview.totalKitsBornDead} stillborn</div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">Meat Harvested</div>
-          <div className="text-2xl font-bold text-[#1B4332] mt-1">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Meat Harvested</div>
+          <div className="text-xl sm:text-2xl font-bold text-[#1B4332] mt-1 truncate">
             {report.harvest.totalDressedGrams > 0
               ? formatWeight(report.harvest.totalDressedGrams, settings?.weightUnit)
               : `${report.harvest.butcheredCount} fryers`}
           </div>
-          <div className="text-xs text-stone-500 mt-0.5">
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">
             {report.harvest.butcheredCount} processed ({report.harvest.weighedHarvestCount} weighed)
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">Avg Dress-Out %</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Avg Dress-Out %</div>
+          <div className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1">
             {report.harvest.avgDressOutPercent !== null ? `${report.harvest.avgDressOutPercent}%` : '—'}
           </div>
-          <div className="text-xs text-stone-500 mt-0.5">Target meat yield: 55%–62%</div>
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">Target: 55%–62%</div>
         </div>
       </div>
 

@@ -822,14 +822,14 @@ export function LitterDetailPage() {
 
       {/* Edit Litter Modal */}
       {showEditLitter && litterForm && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">Edit Litter {litter.code}</h3>
               <button onClick={() => setShowEditLitter(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={saveEditLitter} className="space-y-3">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">Code</label>
                   <input value={litterForm.code} onChange={(e) => setLitterForm({ ...litterForm, code: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
@@ -864,7 +864,7 @@ export function LitterDetailPage() {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">Bred Date</label>
                   <input type="date" value={litterForm.bredDate} onChange={(e) => setLitterForm({ ...litterForm, bredDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
@@ -878,7 +878,7 @@ export function LitterDetailPage() {
                   <input type="date" value={litterForm.weanDate} onChange={(e) => setLitterForm({ ...litterForm, weanDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Alive</label>
                   <input type="number" min="0" value={litterForm.bornAlive} onChange={(e) => setLitterForm({ ...litterForm, bornAlive: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />

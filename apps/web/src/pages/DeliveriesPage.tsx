@@ -492,24 +492,24 @@ export function DeliveriesPage() {
       </div>
 
       {/* KPI Strip */}
-      <div className="no-print grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">Upcoming Pickups</div>
-          <div className="text-2xl font-bold text-[#1C241E] mt-1">{upcomingPickups.length}</div>
+      <div className="no-print grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Upcoming Pickups</div>
+          <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{upcomingPickups.length}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">Balance Due at Handoff</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Balance Due</div>
+          <div className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1 truncate">
             {formatCurrency(totalBalanceDueCents, settings?.currency)}
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">My Active Routes</div>
-          <div className="text-2xl font-bold text-[#1C241E] mt-1">{activeMyRoutes.length}</div>
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">My Active Routes</div>
+          <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{activeMyRoutes.length}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-          <div className="text-xs font-semibold uppercase text-stone-500">Open Rabbit Trains</div>
-          <div className="text-2xl font-bold text-[#1B4332] mt-1">{communityRoutes.length}</div>
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Rabbit Trains</div>
+          <div className="text-xl sm:text-2xl font-bold text-[#1B4332] mt-1">{communityRoutes.length}</div>
         </div>
       </div>
 
@@ -626,7 +626,7 @@ export function DeliveriesPage() {
                       )}
                     </div>
 
-                    <div className="bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-2 text-right min-w-[165px]">
+                    <div className="bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-2 w-full sm:w-auto sm:text-right sm:min-w-[165px]">
                       <div className="text-[11px] text-stone-500">
                         Price: {formatCurrency(p.priceCents, settings?.currency)} • Dep:{' '}
                         {formatCurrency(p.depositCents, settings?.currency)}
@@ -973,8 +973,8 @@ export function DeliveriesPage() {
 
       {/* MODAL: RESERVE SPOT ON RABBIT TRAIN */}
       {reservingRoute && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="font-bold text-base text-[#1C241E]">Reserve Spot on Rabbit Train</h2>
@@ -1276,8 +1276,8 @@ export function DeliveriesPage() {
 
       {/* MODAL: SCHEDULE / EDIT PICKUP */}
       {showNewPickup && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-lg text-[#1C241E]">
                 {editingPickupId ? 'Edit Pickup or Delivery' : 'Schedule Pickup or Delivery'}
@@ -1459,7 +1459,7 @@ export function DeliveriesPage() {
       {/* MODAL: PLAN / EDIT DELIVERY ROUTE WITH VERIFIED TOWNS, VERIFIED ADDRESSES & DATE/TIME ETAS */}
       {showNewRoute && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 shadow-xl space-y-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="font-bold text-lg text-[#1C241E]">

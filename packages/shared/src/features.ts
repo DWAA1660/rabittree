@@ -270,6 +270,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.12.1',
+    date: '2026-12-06',
+    title: 'Mobile Navigation & Small-Phone Responsiveness Overhaul',
+    items: [
+      'Renamed Dashboard to Barn with prominent 1-tap access to Litters & Kits, Record Breeding, OCR/PDF Import, Routes, and Cages & Feed',
+      'Cleaned up the mobile bottom bar (Barn, Posts, For Sale, Breeders, More) — removed Litters from the bottom bar and fixed "For Sale" label truncation on small phones',
+      'Completed a full small-screen (320px–390px) responsive audit across modals, date grids, KPI cards, search bars, action toolbars, and pedigree export certificates',
+    ],
+  },
+  {
     version: '0.12.0',
     date: '2026-12-06',
     title: '6 Pedigree Export Themes, Breeder Names & Multi-Format OCR With Visual Preview Editor',
@@ -405,9 +415,9 @@ export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
 export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
   {
     routePattern: '/',
-    title: 'Dashboard Overview',
+    title: 'Barn Overview',
     shortDescription:
-      'Your daily barn command center showing active herd counts, due/overdue chores, upcoming kindlings, meat withdrawal alerts, and profit summary.',
+      'Your daily barn command center showing active herd counts, litters & kits, due/overdue chores, withdrawal alerts, and profit summary.',
     steps: [
       'Check the top alert banner first for any active medication withdrawal windows before harvesting.',
       'Click the circle next to any upcoming barn task to check it off (recurring chores automatically schedule the next due date).',

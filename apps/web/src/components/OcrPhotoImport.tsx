@@ -1263,7 +1263,7 @@ export function OcrPhotoImport() {
                     <select
                       value={targetRabbitId}
                       onChange={(e) => setTargetRabbitId(e.target.value)}
-                      className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs font-medium"
+                      className="w-full sm:flex-1 sm:min-w-[200px] px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs font-medium"
                     >
                       <option value="">Create brand-new rabbit + {totalAncestors} ancestor{totalAncestors === 1 ? '' : 's'}</option>
                       {existingRabbits.map((r) => (

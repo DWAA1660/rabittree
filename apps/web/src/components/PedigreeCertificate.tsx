@@ -328,7 +328,7 @@ export function PedigreeCertificate({
       >
         {/* Certificate Header */}
         <div
-          className="px-6 py-4 flex flex-wrap items-center justify-between gap-4"
+          className="px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4"
           style={{ backgroundColor: theme.headerBg, color: theme.headerText }}
         >
           <div className="flex items-center gap-3.5">
@@ -377,7 +377,7 @@ export function PedigreeCertificate({
 
         {/* Subject Quick Facts Strip */}
         <div
-          className="px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs border-b"
+          className="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs border-b"
           style={{ borderColor: theme.footerBorder, color: theme.cardMuted }}
         >
           <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -435,7 +435,7 @@ export function PedigreeCertificate({
 
         {/* Certificate Certification Footer */}
         <div
-          className="px-6 py-3.5 border-t flex flex-wrap items-end justify-between gap-4 text-[11px]"
+          className="px-4 sm:px-6 py-3.5 border-t flex flex-wrap items-end justify-between gap-4 text-[11px]"
           style={{ borderColor: theme.footerBorder, color: theme.cardMuted }}
         >
           <div>
@@ -447,7 +447,7 @@ export function PedigreeCertificate({
           </div>
           {showSignature && (
             <div
-              className="border-t pt-1 min-w-[220px] text-center"
+              className="border-t pt-1 w-full sm:w-auto sm:min-w-[220px] text-center"
               style={{ borderColor: theme.cardMuted }}
             >
               Breeder / Rabbitry Signature

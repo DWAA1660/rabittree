@@ -241,7 +241,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             }}
             className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap items-center gap-2.5"
           >
-            <div className="relative flex-1 min-w-[180px]">
+            <div className="relative w-full sm:flex-1 sm:min-w-[180px]">
               <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 value={q}
@@ -432,8 +432,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
       {/* List / Edit Sale Listing Modal */}
       {showListModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-base text-[#1C241E]">List Rabbit on For-Sale Marketplace</h2>
               <button onClick={() => setShowListModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">

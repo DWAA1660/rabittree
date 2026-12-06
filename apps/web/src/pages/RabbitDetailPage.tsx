@@ -307,11 +307,11 @@ export function RabbitDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div className="no-print flex items-center justify-between gap-3">
+      <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <Link to="/rabbits" className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-[#1B4332]">
           <ArrowLeft className="w-4 h-4" /> Back to Herd
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={openEditRabbitModal}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
@@ -409,7 +409,7 @@ export function RabbitDetailPage() {
       </div>
 
       {/* Tabs */}
-      <div className="no-print flex gap-1 overflow-x-auto bg-white rounded-2xl border border-[#E5E2D8] p-1.5">
+      <div className="no-print flex gap-1 overflow-x-auto no-scrollbar bg-white rounded-2xl border border-[#E5E2D8] p-1.5">
         {[
           { id: 'overview', label: 'Overview' },
           { id: 'pedigree', label: 'Pedigree (4–8 Gen)' },
@@ -536,7 +536,7 @@ export function RabbitDetailPage() {
         <div className="space-y-4">
           <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-semibold text-stone-600">Generations:</span>
                 {[3, 4, 5, 6, 8].map((g) => (
                   <button
@@ -992,8 +992,8 @@ export function RabbitDetailPage() {
 
       {/* Add Ancestor Modal */}
       {ancestorTarget && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-bold text-base">
                 Add Pedigree {ancestorTarget.role === 'sire' ? 'Sire (Buck)' : 'Dam (Doe)'}

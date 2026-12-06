@@ -9,10 +9,12 @@ import {
   Circle,
   DollarSign,
   GitFork,
+  Grid,
   Plus,
   QrCode,
   Rabbit as RabbitIcon,
   ScanLine,
+  Truck,
 } from 'lucide-react';
 import { formatCurrency, type Litter, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
@@ -75,7 +77,7 @@ export function DashboardPage() {
   const today = new Date().toISOString().slice(0, 10);
 
   if (loading || !data) {
-    return <div className="py-12 text-center text-stone-500 text-sm">Loading rabbitry dashboard...</div>;
+    return <div className="py-12 text-center text-stone-500 text-sm">Loading your barn...</div>;
   }
 
   const { kpis } = data;
@@ -85,38 +87,56 @@ export function DashboardPage() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1C241E] tracking-tight">
-            {settings?.name || 'Rabbitry Dashboard'}
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-[#1C241E] tracking-tight truncate">
+            {settings?.name || 'My Barn'}
           </h1>
-          <p className="text-sm text-stone-600">
-            Daily barn snapshot, active litters, schedules, and financial pulse.
+          <p className="text-xs sm:text-sm text-stone-600">
+            Daily barn overview, litters &amp; kits, schedules, and financial pulse.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
           <Link
             to="/rabbits?new=1"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold shadow-xs"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs sm:text-sm font-semibold shadow-xs"
           >
-            <Plus className="w-4 h-4" /> Add Rabbit
+            <Plus className="w-4 h-4 shrink-0" /> Add Rabbit
+          </Link>
+          <Link
+            to="/litters"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] text-[#1B4332] text-xs sm:text-sm font-bold"
+          >
+            <Baby className="w-4 h-4 shrink-0" /> Litters ({kpis.activeLitters})
           </Link>
           <Link
             to="/litters?new=1"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-sm font-semibold"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
           >
-            <Baby className="w-4 h-4 text-[#1B4332]" /> Record Breeding
+            <Baby className="w-4 h-4 text-[#1B4332] shrink-0" /> Breed Pair
           </Link>
           <Link
             to="/ocr-import"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-sm font-semibold"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
           >
-            <ScanLine className="w-4 h-4 text-[#1B4332]" /> OCR Photo Import
+            <ScanLine className="w-4 h-4 text-[#1B4332] shrink-0" /> OCR / PDF
+          </Link>
+          <Link
+            to="/deliveries"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
+          >
+            <Truck className="w-4 h-4 text-[#1B4332] shrink-0" /> Routes
+          </Link>
+          <Link
+            to="/barn"
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
+          >
+            <Grid className="w-4 h-4 text-[#1B4332] shrink-0" /> Cages &amp; Feed
           </Link>
           <Link
             to="/cage-cards"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-sm font-semibold"
+            className="hidden sm:inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
           >
-            <QrCode className="w-4 h-4 text-[#1B4332]" /> Scan / Cards
+            <QrCode className="w-4 h-4 text-[#1B4332] shrink-0" /> Scan / Cards
           </Link>
         </div>
       </div>
@@ -142,59 +162,59 @@ export function DashboardPage() {
       )}
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Link to="/rabbits" className="bg-white rounded-2xl border border-[#E5E2D8] p-4 hover:border-[#1B4332] transition">
-          <div className="flex items-center justify-between text-stone-500 text-xs font-semibold uppercase tracking-wide">
-            <span>Active Herd</span>
-            <RabbitIcon className="w-4 h-4 text-[#1B4332]" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Link to="/rabbits" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
+          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
+            <span className="truncate">Active Herd</span>
+            <RabbitIcon className="w-4 h-4 text-[#1B4332] shrink-0" />
           </div>
-          <div className="mt-2 text-3xl font-bold text-[#1C241E]">{kpis.activeRabbits}</div>
-          <div className="mt-1 text-xs text-stone-500">
-            {kpis.activeBucks} Bucks • {kpis.activeDoes} Does • {kpis.forSaleCount} For Sale
+          <div className="mt-1.5 text-2xl sm:text-3xl font-bold text-[#1C241E]">{kpis.activeRabbits}</div>
+          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">
+            {kpis.activeBucks}B • {kpis.activeDoes}D • {kpis.forSaleCount} Sale
           </div>
         </Link>
 
-        <Link to="/litters" className="bg-white rounded-2xl border border-[#E5E2D8] p-4 hover:border-[#1B4332] transition">
-          <div className="flex items-center justify-between text-stone-500 text-xs font-semibold uppercase tracking-wide">
-            <span>Active Litters</span>
-            <Baby className="w-4 h-4 text-[#1B4332]" />
+        <Link to="/litters" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
+          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
+            <span className="truncate">Litters &amp; Kits</span>
+            <Baby className="w-4 h-4 text-[#1B4332] shrink-0" />
           </div>
-          <div className="mt-2 text-3xl font-bold text-[#1C241E]">{kpis.activeLitters}</div>
-          <div className="mt-1 text-xs text-stone-500">{kpis.growingKits} kits currently growing</div>
+          <div className="mt-1.5 text-2xl sm:text-3xl font-bold text-[#1C241E]">{kpis.activeLitters}</div>
+          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">{kpis.growingKits} kits growing</div>
         </Link>
 
-        <Link to="/tasks" className="bg-white rounded-2xl border border-[#E5E2D8] p-4 hover:border-[#1B4332] transition">
-          <div className="flex items-center justify-between text-stone-500 text-xs font-semibold uppercase tracking-wide">
-            <span>Barn Tasks</span>
-            <CalendarCheck className="w-4 h-4 text-[#1B4332]" />
+        <Link to="/tasks" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
+          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
+            <span className="truncate">Barn Tasks</span>
+            <CalendarCheck className="w-4 h-4 text-[#1B4332] shrink-0" />
           </div>
-          <div className="mt-2 text-3xl font-bold text-[#1C241E]">
+          <div className="mt-1.5 text-2xl sm:text-3xl font-bold text-[#1C241E]">
             {kpis.overdueTasks + kpis.dueTodayTasks}
           </div>
-          <div className="mt-1 text-xs text-stone-500">
+          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">
             {kpis.overdueTasks > 0 ? (
               <span className="text-red-600 font-semibold">{kpis.overdueTasks} overdue</span>
             ) : (
               '0 overdue'
             )}{' '}
-            • {kpis.dueTodayTasks} due today
+            • {kpis.dueTodayTasks} today
           </div>
         </Link>
 
-        <Link to="/finances" className="bg-white rounded-2xl border border-[#E5E2D8] p-4 hover:border-[#1B4332] transition">
-          <div className="flex items-center justify-between text-stone-500 text-xs font-semibold uppercase tracking-wide">
-            <span>Net Profit (All)</span>
-            <DollarSign className="w-4 h-4 text-[#1B4332]" />
+        <Link to="/finances" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
+          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
+            <span className="truncate">Net Profit</span>
+            <DollarSign className="w-4 h-4 text-[#1B4332] shrink-0" />
           </div>
           <div
-            className={`mt-2 text-3xl font-bold ${
+            className={`mt-1.5 text-xl sm:text-3xl font-bold truncate ${
               kpis.totalIncomeCents - kpis.totalExpenseCents >= 0 ? 'text-emerald-700' : 'text-red-600'
             }`}
           >
             {formatCurrency(kpis.totalIncomeCents - kpis.totalExpenseCents, settings?.currency)}
           </div>
-          <div className="mt-1 text-xs text-stone-500">
-            This month: {formatCurrency(netMonth, settings?.currency)}
+          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">
+            Month: {formatCurrency(netMonth, settings?.currency)}
           </div>
         </Link>
       </div>

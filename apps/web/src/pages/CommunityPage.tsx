@@ -430,10 +430,10 @@ export function CommunityPage() {
           </p>
         </div>
 
-        <div className="inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1 self-start">
+        <div className="grid grid-cols-3 sm:inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1 w-full sm:w-auto sm:self-start">
           <button
             onClick={() => { setSection('feed'); setSearchParams({ tab: 'feed' }); }}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer text-center ${
               section === 'feed' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
             }`}
           >
@@ -441,7 +441,7 @@ export function CommunityPage() {
           </button>
           <button
             onClick={() => { setSection('directory'); setSearchParams({ tab: 'directory' }); }}
-            className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
               section === 'directory' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
             }`}
           >
@@ -449,13 +449,13 @@ export function CommunityPage() {
           </button>
           <button
             onClick={() => { setSection('messages'); setSearchParams({ tab: 'messages' }); }}
-            className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
               section === 'messages' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" /> Messages
             {totalUnread > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full bg-amber-400 text-[#1C241E] text-[10px] font-extrabold">
+              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-amber-400 text-[#1C241E] text-[10px] font-extrabold">
                 {totalUnread}
               </span>
             )}
@@ -467,7 +467,7 @@ export function CommunityPage() {
       {section === 'feed' && (
         <div className="grid lg:grid-cols-12 gap-6 items-start">
           {/* Left Rail: My Social Profile Card + Breed Groups Selector */}
-          <aside className="lg:col-span-3 space-y-4">
+          <aside className="lg:col-span-3 min-w-0 space-y-4">
             {/* My Social Profile Card */}
             {settings && (
               <div className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-2xs">
@@ -638,7 +638,7 @@ export function CommunityPage() {
           </aside>
 
           {/* Main Column: Composer + Filters + Posts */}
-          <div className="lg:col-span-9 space-y-5">
+          <div className="lg:col-span-9 min-w-0 space-y-5">
             {selectedBreed !== 'all' && (
               <div className="rounded-2xl bg-[#1B4332] text-white px-5 py-3.5 flex items-center justify-between">
                 <div>
@@ -713,7 +713,7 @@ export function CommunityPage() {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                   <button
                     type="button"
                     onClick={() => photoInputRef.current?.click()}
@@ -738,7 +738,7 @@ export function CommunityPage() {
                   <select
                     value={breedTag}
                     onChange={(e) => setBreedTag(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs bg-white font-medium"
+                    className="max-w-full min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs bg-white font-medium"
                   >
                     <option value="">All Breeds (General)</option>
                     {ARBA_BREEDS.map((b) => (
@@ -756,7 +756,7 @@ export function CommunityPage() {
                       const rab = myRabbits.find((r) => r.id === id);
                       if (rab?.breed && !breedTag) setBreedTag(rab.breed);
                     }}
-                    className="px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs bg-white font-medium"
+                    className="max-w-full min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs bg-white font-medium"
                   >
                     <option value="">Attach Rabbit Card (optional)</option>
                     {myRabbits.map((r) => (
@@ -815,7 +815,7 @@ export function CommunityPage() {
                   e.preventDefault();
                   loadFeed();
                 }}
-                className="flex-1 min-w-[180px] relative"
+                className="w-full sm:flex-1 sm:min-w-[180px] relative"
               >
                 <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -1082,7 +1082,7 @@ export function CommunityPage() {
                 e.preventDefault();
                 loadDirectory();
               }}
-              className="flex-1 min-w-[220px] relative"
+              className="w-full sm:flex-1 sm:min-w-[200px] relative"
             >
               <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input

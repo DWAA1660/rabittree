@@ -148,22 +148,22 @@ export function FinancesPage() {
 
       {/* Totals Strip */}
       {summary && (
-        <div className="grid grid-cols-3 gap-4">
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-            <div className="text-xs font-semibold uppercase text-stone-500">Total Income</div>
-            <div className="text-2xl font-bold text-emerald-700 mt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+            <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Income</div>
+            <div className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1 truncate">
               {formatCurrency(summary.incomeCents, settings?.currency)}
             </div>
           </div>
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-            <div className="text-xs font-semibold uppercase text-stone-500">Total Expenses</div>
-            <div className="text-2xl font-bold text-red-600 mt-1">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+            <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Expenses</div>
+            <div className="text-xl sm:text-2xl font-bold text-red-600 mt-1 truncate">
               {formatCurrency(summary.expenseCents, settings?.currency)}
             </div>
           </div>
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
-            <div className="text-xs font-semibold uppercase text-stone-500">Net Profit</div>
-            <div className={`text-2xl font-bold mt-1 ${summary.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+          <div className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
+            <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Net Profit</div>
+            <div className={`text-xl sm:text-2xl font-bold mt-1 truncate ${summary.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
               {formatCurrency(summary.netCents, settings?.currency)}
             </div>
           </div>
@@ -171,7 +171,7 @@ export function FinancesPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
         <button
           onClick={() => setTab('ledger')}
           className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${

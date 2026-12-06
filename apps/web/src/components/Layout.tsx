@@ -31,16 +31,16 @@ import { HelpDrawer } from './HelpDrawer';
 import { PageHelpBanner } from './PageHelpBanner';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/', label: 'Barn', icon: LayoutDashboard, end: true },
   { to: '/community', label: 'Posts & Connect', icon: MessageSquare },
   { to: '/marketplace', label: 'For Sale', icon: ShoppingBag },
   { to: '/rabbits', label: 'Breeders', icon: RabbitIcon },
   { to: '/litters', label: 'Litters & Kits', icon: Baby },
   { to: '/pedigrees', label: 'Pedigrees & Lab', icon: GitFork },
-  { to: '/ocr-import', label: 'OCR Photo Import', icon: ScanLine },
+  { to: '/ocr-import', label: 'OCR & PDF Import', icon: ScanLine },
   { to: '/tasks', label: 'Tasks & Chains', icon: CalendarCheck },
   { to: '/deliveries', label: 'Routes & Pickups', icon: Truck },
-  { to: '/barn', label: 'Barn & Inventory', icon: Grid },
+  { to: '/barn', label: 'Cages & Feed', icon: Grid },
   { to: '/cage-cards', label: 'Cage Cards & QR', icon: QrCode },
   { to: '/health', label: 'Health', icon: HeartPulse },
   { to: '/shows', label: 'Shows & Legs', icon: Award },
@@ -49,7 +49,12 @@ const NAV_ITEMS = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
-const MOBILE_TABS = NAV_ITEMS.slice(0, 5);
+const MOBILE_TABS = [
+  { to: '/', label: 'Barn', icon: LayoutDashboard, end: true },
+  { to: '/community', label: 'Posts', icon: MessageSquare, end: false },
+  { to: '/marketplace', label: 'For Sale', icon: ShoppingBag, end: false },
+  { to: '/rabbits', label: 'Breeders', icon: RabbitIcon, end: false },
+];
 const TIPS_KEY = 'rabbittree_show_page_tips';
 
 export function Layout() {
@@ -64,7 +69,7 @@ export function Layout() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-[#F6F5F0]">
+    <div className="min-h-screen flex flex-col md:flex-row bg-[#F6F5F0] overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[#1B4332] text-[#EDF6F0] border-r border-[#143326]">
         <div className="px-5 py-5 flex items-center gap-3 border-b border-white/10">
@@ -224,7 +229,7 @@ export function Layout() {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 md:pl-64 pb-20 md:pb-8 min-w-0">
+      <main className="flex-1 md:pl-64 pb-24 md:pb-8 min-w-0 max-w-full">
         {isOffline && (
           <div className="no-print bg-amber-100 border-b border-amber-300 text-amber-900 px-4 py-2 text-xs font-medium flex items-center gap-2">
             <WifiOff className="w-4 h-4 shrink-0" />
@@ -256,7 +261,7 @@ export function Layout() {
           </button>
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 md:py-5">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 md:py-5">
           <PageHelpBanner
             visible={showTips}
             onHide={() => toggleTips(false)}
@@ -267,22 +272,32 @@ export function Layout() {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E2D8] safe-bottom flex justify-around px-1 pt-1.5">
+      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E2D8] safe-bottom grid grid-cols-5 px-0.5 pt-1.5 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]">
         {MOBILE_TABS.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
             className={({ isActive }) =>
-              `flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-medium ${
+              `flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[10px] font-semibold leading-tight transition-colors ${
                 isActive ? 'text-[#1B4332]' : 'text-stone-500'
               }`
             }
           >
-            <Icon className="w-5 h-5" />
-            <span className="truncate max-w-[60px]">{label.split(' ')[0]}</span>
+            <Icon className="w-5 h-5 shrink-0" />
+            <span className="whitespace-nowrap">{label}</span>
           </NavLink>
         ))}
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[10px] font-semibold leading-tight cursor-pointer ${
+            drawerOpen ? 'text-[#1B4332]' : 'text-stone-500'
+          }`}
+        >
+          <Menu className="w-5 h-5 shrink-0" />
+          <span className="whitespace-nowrap">More</span>
+        </button>
       </nav>
 
       {/* Context-Aware Slide-Over Help Menu */}

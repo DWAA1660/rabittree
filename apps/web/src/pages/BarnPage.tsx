@@ -419,8 +419,8 @@ export function BarnPage() {
 
       {/* Cage Modal */}
       {showCageModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-3">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">{editingCageId ? 'Edit Cage' : 'Add Barn Cage'}</h3>
               <button onClick={() => setShowCageModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
@@ -458,8 +458,8 @@ export function BarnPage() {
 
       {/* Inventory Modal */}
       {showInvModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-3">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">{editingInvId ? 'Edit Supply Item' : 'Add Feed / Supply Item'}</h3>
               <button onClick={() => setShowInvModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
@@ -478,7 +478,7 @@ export function BarnPage() {
                 </select>
                 <input placeholder="Unit (bags, bales, bottles)" value={invForm.unit} onChange={(e) => setInvForm({ ...invForm, unit: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">On Hand</label>
                   <input type="number" step="0.5" min="0" value={invForm.quantity} onChange={(e) => setInvForm({ ...invForm, quantity: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
