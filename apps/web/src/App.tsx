@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { RabbitsPage } from './pages/RabbitsPage';
 import { RabbitDetailPage } from './pages/RabbitDetailPage';
 import { PedigreesPage } from './pages/PedigreesPage';
+import { OcrImportPage } from './pages/OcrImportPage';
 import { LittersPage } from './pages/LittersPage';
 import { LitterDetailPage } from './pages/LitterDetailPage';
 import { TasksPage } from './pages/TasksPage';
@@ -46,6 +47,7 @@ export function App() {
             <Route path="/rabbits" element={<RabbitsPage />} />
             <Route path="/rabbits/:id" element={<RabbitDetailPage />} />
             <Route path="/pedigrees" element={<PedigreesPage />} />
+            <Route path="/ocr-import" element={<OcrImportPage />} />
             <Route path="/litters" element={<LittersPage />} />
             <Route path="/litters/:id" element={<LitterDetailPage />} />
             <Route path="/tasks" element={<TasksPage />} />

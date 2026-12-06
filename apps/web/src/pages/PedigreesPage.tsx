@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Dna, GitFork, Sparkles, Upload } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Dna, GitFork, ScanLine, Sparkles, Upload } from 'lucide-react';
 import type { PedigreeAnalysis, PedigreeNode, PredictedOutcome, Rabbit } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -64,11 +64,19 @@ export function PedigreesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#1C241E]">Pedigree Studio & Test-Mating Lab</h1>
-        <p className="text-sm text-stone-600">
-          Preview projected 4-generation pedigrees, calculate Wright&apos;s Coefficient of Inbreeding (COI %), and predict kit coat colors using Punnett squares.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Pedigree Studio & Test-Mating Lab</h1>
+          <p className="text-sm text-stone-600">
+            Preview projected 4-generation pedigrees, calculate Wright&apos;s Coefficient of Inbreeding (COI %), and predict kit coat colors using Punnett squares.
+          </p>
+        </div>
+        <Link
+          to="/ocr-import"
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold shadow-xs shrink-0"
+        >
+          <ScanLine className="w-4 h-4" /> Scan Paper Pedigree (OCR)
+        </Link>
       </div>
 
       {/* Pair Selector */}

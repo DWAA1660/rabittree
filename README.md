@@ -12,6 +12,7 @@
   - Inline ancestor creation directly on empty pedigree slots.
   - **Wright's Coefficient of Inbreeding (COI %)** + common ancestor breakdown.
   - **Test-Mating Simulator** with **Punnett Square Coat Color Predictor** (`A`, `B`, `C`, `D`, `E`, `En`, `V` loci).
+  - **OCR Photo Pedigree Auto-Import** — Snap, upload, or paste (`Ctrl+V`) photos of paper ARBA/Evans pedigrees or cage cards using local Tesseract.js OCR (plus optional Vision AI boost via `GEMINI_API_KEY`) to auto-extract and import up to 4 generations directly into a new or existing rabbit.
   - Shareable public 8-gen pedigree URLs (`/p/:shareToken`) and JSON pedigree transfer export/import.
 - **Litters, Kits & Growth Tracking**
   - Log breedings → automatically generates **Breed Chain** tasks (palpation, nest box, expected kindling, weaning, sexing).

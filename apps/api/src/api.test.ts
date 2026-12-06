@@ -171,4 +171,42 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(icsRes.text).toContain('BEGIN:VCALENDAR');
     expect(icsRes.text).toContain('BEGIN:VEVENT');
   });
+
+  it('parses OCR pedigree photo text and auto-imports the rabbit with ancestors', async () => {
+    const parseRes = await request(app)
+      .post('/api/v1/pedigrees/ocr-parse')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        rawText: `
+          Name: Silver Creek Comet
+          Ear #: SC77
+          Sex: Buck
+          Breed: Mini Rex
+          Variety: Castor
+          Weight: 4 lb 2 oz
+          Sire: Creekside Blaze
+          Ear #: CB11
+          Dam: Creekside Starlight
+          Ear #: CS22
+        `,
+      });
+    expect(parseRes.status).toBe(200);
+    expect(parseRes.body.pedigree.name).toBe('Silver Creek Comet');
+    expect(parseRes.body.pedigree.sire.name).toBe('Creekside Blaze');
+    expect(parseRes.body.pedigree.dam.name).toBe('Creekside Starlight');
+
+    const importRes = await request(app)
+      .post('/api/v1/pedigrees/import')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ pedigree: parseRes.body.pedigree });
+    expect(importRes.status).toBe(201);
+    expect(importRes.body.ancestorsImported).toBe(2);
+
+    const pedRes = await request(app)
+      .get(`/api/v1/rabbits/${importRes.body.id}/pedigree?generations=3`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(pedRes.status).toBe(200);
+    expect(pedRes.body.tree.sire.name).toBe('Creekside Blaze');
+    expect(pedRes.body.tree.dam.name).toBe('Creekside Starlight');
+  });
 });

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Award, Plus, Search, X } from 'lucide-react';
+import { Award, Plus, ScanLine, Search, X } from 'lucide-react';
 import {
   ARBA_BREEDS,
   describePhenotype,
@@ -131,12 +131,20 @@ export function RabbitsPage() {
           <h1 className="text-2xl font-bold text-[#1C241E]">Breeders & Herd</h1>
           <p className="text-sm text-stone-600">{filtered.length} rabbits matching your filter</p>
         </div>
-        <button
-          onClick={() => setShowNew(true)}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer shadow-xs"
-        >
-          <Plus className="w-4 h-4" /> Add Rabbit
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/ocr-import"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-sm font-semibold shadow-xs"
+          >
+            <ScanLine className="w-4 h-4 text-[#1B4332]" /> OCR Photo Import
+          </Link>
+          <button
+            onClick={() => setShowNew(true)}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer shadow-xs"
+          >
+            <Plus className="w-4 h-4" /> Add Rabbit
+          </button>
+        </div>
       </div>
 
       {/* Filters */}

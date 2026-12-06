@@ -6,6 +6,7 @@ import {
   analyzePedigree,
   buildPedigreeTree,
   buildVirtualOffspringPedigree,
+  parseOcrPedigree,
   predictOffspringColors,
   rabbitCreateSchema,
   rabbitUpdateSchema,
@@ -145,12 +146,87 @@ export function createRabbitsRouter(db: DB): Router {
     });
   });
 
-  // Import a pedigree JSON tree (from another RabbitTree user / transfer export)
+  // Parse OCR text / bounding boxes (or optional Vision AI if GEMINI_API_KEY / OPENAI_API_KEY is set)
+  router.post('/pedigrees/ocr-parse', async (req: AuthRequest, res) => {
+    const { rawText = '', lines, imageSize, imageDataUrl } = req.body || {};
+
+    // Optional server-side Vision AI enhancement when user configures GEMINI_API_KEY on their VPS
+    const geminiKey = process.env.GEMINI_API_KEY;
+    if (geminiKey && typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
+      try {
+        const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (match) {
+          const mimeType = match[1];
+          const base64Data = match[2];
+          const prompt = `Extract this rabbit pedigree or cage card photo into strict JSON matching:
+{
+  "pedigree": {
+    "prefix": "", "name": "", "tattoo": "", "registrationNumber": "", "gcNumber": "",
+    "sex": "buck"|"doe"|"unknown", "breed": "", "variety": "", "genotype": "",
+    "dob": "YYYY-MM-DD"|null, "weightGrams": number|null, "cage": "", "notes": "",
+    "sire": { ...same recursive shape or null... },
+    "dam": { ...same recursive shape or null... }
+  }
+}
+Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into grams. Extract up to 4 generations if visible.`;
+
+          const apiResp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      { text: prompt },
+                      { inline_data: { mime_type: mimeType, data: base64Data } },
+                    ],
+                  },
+                ],
+                generationConfig: { responseMimeType: 'application/json' },
+              }),
+            }
+          );
+
+          if (apiResp.ok) {
+            const payload = (await apiResp.json()) as any;
+            const textOut = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (textOut) {
+              const parsedAi = JSON.parse(textOut);
+              if (parsedAi?.pedigree) {
+                res.json({
+                  pedigree: parsedAi.pedigree,
+                  detectedMode: 'vision_ai',
+                  ancestorsFound: 0,
+                  warnings: [],
+                  engine: 'vision-ai',
+                });
+                return;
+              }
+            }
+          }
+        }
+      } catch {
+        // Gracefully fall back to local Tesseract OCR parser below
+      }
+    }
+
+    const result = parseOcrPedigree({
+      rawText: String(rawText || ''),
+      lines: Array.isArray(lines) ? lines : undefined,
+      imageSize: imageSize && typeof imageSize.width === 'number' ? imageSize : undefined,
+    });
+    res.json({ ...result, engine: 'local-ocr' });
+  });
+
+  // Import a pedigree JSON tree (from another RabbitTree user / OCR photo scan)
   router.post('/pedigrees/import', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const rootNode = req.body?.pedigree;
-    if (!rootNode || !rootNode.name) {
-      res.status(400).json({ error: 'Valid pedigree JSON payload is required' });
+    const targetRabbitId = req.body?.targetRabbitId ? String(req.body.targetRabbitId) : null;
+    if (!rootNode || (!targetRabbitId && !rootNode.name)) {
+      res.status(400).json({ error: 'Valid pedigree payload with a rabbit name is required' });
       return;
     }
 
@@ -158,48 +234,98 @@ export function createRabbitsRouter(db: DB): Router {
     const insertStmt = db.prepare(`
       INSERT INTO rabbits (
         id, user_id, prefix, name, tattoo, registration_number, gc_number,
-        sex, breed, variety, genotype, dob, weight_grams, status, origin,
+        sex, breed, variety, genotype, dob, weight_grams, cage, status, origin,
         sire_id, dam_id, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    const insertWeight = db.prepare(
+      'INSERT INTO weight_logs (id, rabbit_id, weight_grams, recorded_at, notes) VALUES (?, ?, ?, ?, ?)'
+    );
+
+    let ancestorsImported = 0;
 
     const tx = db.transaction(() => {
       function importNode(node: any, isRoot: boolean): string | null {
-        if (!node || !node.name) return null;
+        if (!node || !String(node.name || '').trim()) return null;
         const sireId = node.sire ? importNode(node.sire, false) : null;
         const damId = node.dam ? importNode(node.dam, false) : null;
         const id = newId('rab');
+        const weightGrams = node.weightGrams ? Number(node.weightGrams) : null;
+
         insertStmt.run(
           id,
           uid,
-          node.prefix || '',
-          node.name,
-          node.tattoo || '',
-          node.registrationNumber || '',
-          node.gcNumber || '',
+          String(node.prefix || '').trim(),
+          String(node.name).trim(),
+          String(node.tattoo || '').trim(),
+          String(node.registrationNumber || '').trim(),
+          String(node.gcNumber || '').trim(),
           node.sex || 'unknown',
-          node.breed || '',
-          node.variety || '',
-          node.genotype || '',
+          String(node.breed || '').trim(),
+          String(node.variety || '').trim(),
+          String(node.genotype || '').trim(),
           node.dob || null,
-          node.weightGrams ?? null,
-          isRoot ? 'active' : 'archived',
+          weightGrams,
+          isRoot ? String(node.cage || '').trim() : '',
+          isRoot ? (node.status || 'active') : 'archived',
           isRoot ? 'purchased' : 'external',
           sireId,
           damId,
-          isRoot ? 'Imported via pedigree transfer' : 'Imported ancestor',
+          String(node.notes || (isRoot ? 'Imported via pedigree / OCR scan' : 'Imported ancestor')),
           newToken(),
           now,
           now
         );
+
+        if (isRoot && weightGrams && weightGrams > 0) {
+          insertWeight.run(newId('wgt'), id, weightGrams, now.slice(0, 10), 'Imported weight');
+        }
+        if (!isRoot) ancestorsImported += 1;
         return id;
       }
+
+      if (targetRabbitId) {
+        const existing = db
+          .prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?')
+          .get(targetRabbitId, uid) as any;
+        if (!existing) throw new Error('Target rabbit not found');
+
+        const sireId = rootNode.sire ? importNode(rootNode.sire, false) : existing.sire_id;
+        const damId = rootNode.dam ? importNode(rootNode.dam, false) : existing.dam_id;
+
+        db.prepare(`
+          UPDATE rabbits SET
+            sire_id = ?, dam_id = ?,
+            tattoo = CASE WHEN tattoo = '' THEN ? ELSE tattoo END,
+            registration_number = CASE WHEN registration_number = '' THEN ? ELSE registration_number END,
+            gc_number = CASE WHEN gc_number = '' THEN ? ELSE gc_number END,
+            variety = CASE WHEN variety = '' THEN ? ELSE variety END,
+            genotype = CASE WHEN genotype = '' THEN ? ELSE genotype END,
+            dob = COALESCE(dob, ?),
+            updated_at = ?
+          WHERE id = ? AND user_id = ?
+        `).run(
+          sireId,
+          damId,
+          String(rootNode.tattoo || '').trim(),
+          String(rootNode.registrationNumber || '').trim(),
+          String(rootNode.gcNumber || '').trim(),
+          String(rootNode.variety || '').trim(),
+          String(rootNode.genotype || '').trim(),
+          rootNode.dob || null,
+          now,
+          targetRabbitId,
+          uid
+        );
+        return targetRabbitId;
+      }
+
       return importNode(rootNode, true);
     });
 
     const createdId = tx();
     const row = db.prepare('SELECT * FROM rabbits WHERE id = ?').get(createdId);
-    res.status(201).json(mapRabbit(row));
+    res.status(201).json({ ...mapRabbit(row), ancestorsImported });
   });
 
   // Create rabbit

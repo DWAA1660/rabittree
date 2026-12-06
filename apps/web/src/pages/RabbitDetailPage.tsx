@@ -9,6 +9,7 @@ import {
   Download,
   Printer,
   Scale,
+  ScanLine,
   Trash2,
   X,
 } from 'lucide-react';
@@ -422,6 +423,12 @@ export function RabbitDetailPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <Link
+                to={`/ocr-import?rabbitId=${rabbit.id}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC]"
+              >
+                <ScanLine className="w-3.5 h-3.5" /> Scan Pedigree Photo (OCR)
+              </Link>
               <button
                 onClick={copyShareLink}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"

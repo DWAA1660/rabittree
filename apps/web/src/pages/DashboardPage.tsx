@@ -12,6 +12,7 @@ import {
   Plus,
   QrCode,
   Rabbit as RabbitIcon,
+  ScanLine,
 } from 'lucide-react';
 import { formatCurrency, type Litter, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
@@ -104,6 +105,12 @@ export function DashboardPage() {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-sm font-semibold"
           >
             <Baby className="w-4 h-4 text-[#1B4332]" /> Record Breeding
+          </Link>
+          <Link
+            to="/ocr-import"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-sm font-semibold"
+          >
+            <ScanLine className="w-4 h-4 text-[#1B4332]" /> OCR Photo Import
           </Link>
           <Link
             to="/cage-cards"
