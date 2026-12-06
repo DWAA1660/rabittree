@@ -514,4 +514,107 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(listInq.body).toHaveLength(1);
     expect(listInq.body[0].senderName).toBe('Morgan Guest');
   });
+
+  it('sells a rabbit with a full pedigree transfer and deep-clones the lineage into the buyer barn', async () => {
+    // Register a buyer rabbitry
+    const buyerReg = await request(app).post('/api/v1/auth/register').send({
+      email: 'buyer@pinecrest.test',
+      password: 'password123',
+      ownerName: 'Casey Buyer',
+      rabbitryName: 'Pinecrest Lop Barn',
+      prefix: 'PLB',
+      seedDemo: false,
+    });
+    expect(buyerReg.status).toBe(201);
+    const buyerToken = buyerReg.body.token;
+
+    // Create a sale rabbit with both sire & dam linked (from existing buckId & doeId)
+    const saleRabRes = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        name: 'Maple Junior',
+        tattoo: 'MJ99',
+        sex: 'doe',
+        breed: 'Holland Lop',
+        variety: 'Broken Tort',
+        sireId: buckId,
+        damId: doeId,
+        priceCents: 15000,
+        isPublicForSale: true,
+        isPedigreePublic: false, // Even private pedigrees transfer cleanly to the buyer!
+      });
+    expect(saleRabRes.status).toBe(201);
+    const saleRabbitId = saleRabRes.body.id;
+
+    // Seller creates Pedigree Transfer addressed by buyer email + records sale income
+    const xfrRes = await request(app)
+      .post('/api/v1/transfers')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        rabbitId: saleRabbitId,
+        buyerName: 'Casey Buyer',
+        buyerEmail: 'buyer@pinecrest.test',
+        salePriceCents: 15000,
+        markSold: true,
+        recordSaleTransaction: true,
+        notes: 'Thank you for giving Maple a great show home!',
+      });
+    expect(xfrRes.status).toBe(201);
+    expect(xfrRes.body.status).toBe('pending');
+    expect(xfrRes.body.ancestorsCount).toBeGreaterThanOrEqual(2);
+    const transferToken = xfrRes.body.transferToken;
+
+    // Seller's rabbit is automatically marked sold & unlisted
+    const sellerRabCheck = await request(app)
+      .get(`/api/v1/rabbits/${saleRabbitId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(sellerRabCheck.body.rabbit.status).toBe('sold');
+    expect(sellerRabCheck.body.rabbit.isPublicForSale).toBe(false);
+
+    // Public transfer preview works and includes the full pedigree snapshot tree
+    const previewRes = await request(app).get(`/api/v1/public/transfers/${transferToken}`);
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.body.tree.name).toBe('Maple Junior');
+    expect(previewRes.body.tree.sire).toBeTruthy();
+    expect(previewRes.body.tree.dam).toBeTruthy();
+
+    // Buyer sees it in their incoming transfers list
+    const incomingRes = await request(app)
+      .get('/api/v1/transfers')
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(incomingRes.status).toBe(200);
+    expect(incomingRes.body.incoming.some((t: any) => t.transferToken === transferToken)).toBe(true);
+
+    // Buyer accepts transfer -> rabbit + sire/dam ancestors cloned into buyer's barn
+    const acceptRes = await request(app)
+      .post(`/api/v1/transfers/${transferToken}/accept`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ status: 'junior', cage: 'B-04', recordPurchaseExpense: true });
+    expect(acceptRes.status).toBe(200);
+    expect(acceptRes.body.ok).toBe(true);
+    expect(acceptRes.body.importedAncestorsCount).toBeGreaterThanOrEqual(2);
+    const buyerRabbitId = acceptRes.body.importedRabbitId;
+
+    // Buyer's imported rabbit has its full multi-gen pedigree intact!
+    const buyerDetailRes = await request(app)
+      .get(`/api/v1/rabbits/${buyerRabbitId}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerDetailRes.status).toBe(200);
+    expect(buyerDetailRes.body.rabbit.origin).toBe('purchased');
+    expect(buyerDetailRes.body.rabbit.cage).toBe('B-04');
+
+    const buyerPedRes = await request(app)
+      .get(`/api/v1/rabbits/${buyerRabbitId}/pedigree?generations=4`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerPedRes.status).toBe(200);
+    expect(buyerPedRes.body.tree.sire).toBeTruthy();
+    expect(buyerPedRes.body.tree.dam).toBeTruthy();
+
+    // Duplicate acceptance is blocked
+    const dupRes = await request(app)
+      .post(`/api/v1/transfers/${transferToken}/accept`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(dupRes.status).toBe(400);
+  });
 });

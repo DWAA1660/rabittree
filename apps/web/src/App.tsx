@@ -25,6 +25,7 @@ import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PublicPedigreePage } from './pages/PublicPedigreePage';
 import { PublicRabbitryPage } from './pages/PublicRabbitryPage';
+import { TransferClaimPage } from './pages/TransferClaimPage';
 
 function RootRoute() {
   const { user, loading } = useAuth();
@@ -77,6 +78,7 @@ export function App() {
           <Route path="/auth" element={<AuthRoute />} />
           <Route path="/p/:shareToken" element={<PublicPedigreePage />} />
           <Route path="/r/:slug" element={<PublicRabbitryPage />} />
+          <Route path="/transfer/:token" element={<TransferClaimPage />} />
 
           {/* For-Sale Marketplace (standalone when logged out, inside app sidebar when signed in) */}
           <Route path="/marketplace" element={<MarketplaceShell />}>

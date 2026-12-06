@@ -141,17 +141,18 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   },
   {
     id: 'pedigrees-coi',
-    title: '4–8 Generation Pedigrees, Privacy & Wright COI',
-    badge: 'ARBA Ready',
+    title: '4–8 Generation Pedigrees, Sales Transfers & Wright COI',
+    badge: 'Updated',
     category: 'Genetics & Pedigrees',
     summary:
-      'Build interactive pedigrees up to 8 generations deep, toggle every pedigree Public or Private, print branded 4-gen ARBA PDFs, and share live web links.',
+      'Build interactive pedigrees up to 8 generations deep, transfer full lineages directly to buyers when selling a rabbit, toggle pedigrees Public or Private, and print branded ARBA PDFs.',
     highlights: [
+      'Sell & Transfer Pedigree directly to another RabbitTree breeder or via shareable claim link — deep-clones up to 8 generations into the buyer’s barn',
       'Per-rabbit Public / Private pedigree privacy toggle for complete lineage control',
       'Automatic Wright Coefficient of Inbreeding (COI %) & shared ancestor list',
-      'Inline "+ Add" buttons right on empty pedigree slots & one-click JSON transfers',
     ],
     route: '/pedigrees',
+    isNew: true,
   },
   {
     id: 'genetics-lab',
@@ -268,6 +269,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 ];
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.10.0',
+    date: '2026-12-06',
+    title: 'One-Click Pedigree Transfers When Selling Rabbits',
+    items: [
+      'Added "Sell & Transfer Pedigree" on every rabbit profile and on delivery pickups — send directly to another RabbitTree breeder or generate a shareable claim link (/transfer/token)',
+      'Automatically snapshots up to 8 generations of pedigree ancestors, optionally marks the rabbit Sold, and logs sale income while preserving the seller’s historical breeding records',
+      'Buyers preview the complete multi-generation tree and accept in 1 click to deep-clone the rabbit and all ancestors into their barn (with automatic shared-ancestor deduplication and incoming transfer notifications)',
+    ],
+  },
   {
     version: '0.9.0',
     date: '2026-12-06',

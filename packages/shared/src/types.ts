@@ -570,3 +570,36 @@ export interface InventoryItem {
   notes: string;
   createdAt: string;
 }
+
+export type PedigreeTransferStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
+
+export interface PedigreeTransfer {
+  id: string;
+  transferToken: string;
+  sellerUserId: string;
+  sellerRabbitryName: string;
+  sellerSlug: string;
+  sellerOwnerName: string;
+  sellerLocation: string;
+  sellerAvatarUrl?: string | null;
+  recipientUserId: string | null;
+  recipientRabbitryName?: string | null;
+  recipientSlug?: string | null;
+  buyerName: string;
+  buyerEmail: string;
+  sourceRabbitId: string | null;
+  importedRabbitId: string | null;
+  rabbitName: string;
+  rabbitPrefix: string;
+  rabbitBreed: string;
+  rabbitVariety: string;
+  rabbitTattoo: string;
+  rabbitSex: Sex;
+  rabbitPhotoUrl: string | null;
+  salePriceCents: number | null;
+  notes: string;
+  status: PedigreeTransferStatus;
+  ancestorsCount: number;
+  createdAt: string;
+  acceptedAt: string | null;
+}

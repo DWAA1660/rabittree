@@ -16,6 +16,7 @@ import { createFinancesRouter } from './routes/finances.js';
 import { createCommunityRouter } from './routes/community.js';
 import { createDeliveriesRouter } from './routes/deliveries.js';
 import { createBarnRouter } from './routes/barn.js';
+import { createTransfersRouter } from './routes/transfers.js';
 import { createPublicRouter } from './routes/public.js';
 
 export function createApp(db: DB): express.Express {
@@ -55,6 +56,7 @@ export function createApp(db: DB): express.Express {
 
   // Public unauthenticated endpoints (Shared pedigrees, Public showcase, iCal feed)
   app.use('/api/v1', createPublicRouter(db));
+  app.use('/api/v1', createTransfersRouter(db));
 
   // Auth endpoints
   app.use('/api/v1/auth', createAuthRouter(db));

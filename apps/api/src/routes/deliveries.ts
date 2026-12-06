@@ -8,6 +8,7 @@ import type {
 } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
+import { createPedigreeTransferRecord } from './transfers.js';
 
 interface GeoSuggestion {
   label: string;
@@ -764,12 +765,29 @@ export function createDeliveriesRouter(db: DB): Router {
       uid
     );
 
+    let createdTransfer = null;
     if (completeAndRecordSale && existing.status !== 'completed') {
       const now = new Date().toISOString();
       const totalCents = b.priceCents !== undefined ? Number(b.priceCents) : Number(existing.price_cents || 0);
       if (existing.rabbit_id && existing.pickup_type !== 'incoming_pickup') {
         db.prepare("UPDATE rabbits SET status = 'sold', is_public_for_sale = 0, updated_at = ? WHERE id = ? AND user_id = ?")
           .run(now, existing.rabbit_id, uid);
+        if (b.transferPedigree) {
+          try {
+            createdTransfer = createPedigreeTransferRecord(db, uid, {
+              rabbitId: existing.rabbit_id,
+              buyerName: b.contactName ?? existing.contact_name,
+              buyerEmail: b.buyerEmail || '',
+              recipientUserId: b.recipientUserId || null,
+              salePriceCents: totalCents > 0 ? totalCents : null,
+              markSold: true,
+              recordSaleTransaction: false, // already recorded below
+              notes: `Transferred via ${existing.pickup_type.replace('_', ' ')} on ${existing.scheduled_date}`,
+            });
+          } catch {
+            createdTransfer = null;
+          }
+        }
       }
       if (totalCents > 0) {
         const txType = existing.pickup_type === 'incoming_pickup' ? 'expense' : 'income';
@@ -799,7 +817,7 @@ export function createDeliveriesRouter(db: DB): Router {
       LEFT JOIN delivery_routes rt ON rt.id = p.route_id
       WHERE p.id = ?
     `).get(existing.id);
-    res.json(mapPickup(updated));
+    res.json({ ...mapPickup(updated), transfer: createdTransfer });
   });
 
   // Delete pickup

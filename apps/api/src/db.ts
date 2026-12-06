@@ -476,6 +476,34 @@ export function runMigrations(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_inquiries_recipient ON public_inquiries(recipient_user_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS pedigree_transfers (
+      id TEXT PRIMARY KEY,
+      transfer_token TEXT UNIQUE NOT NULL,
+      seller_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      recipient_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      buyer_name TEXT NOT NULL DEFAULT '',
+      buyer_email TEXT NOT NULL DEFAULT '',
+      source_rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      imported_rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      rabbit_name TEXT NOT NULL,
+      rabbit_prefix TEXT NOT NULL DEFAULT '',
+      rabbit_breed TEXT NOT NULL DEFAULT '',
+      rabbit_variety TEXT NOT NULL DEFAULT '',
+      rabbit_tattoo TEXT NOT NULL DEFAULT '',
+      rabbit_sex TEXT NOT NULL DEFAULT 'unknown',
+      rabbit_photo_url TEXT,
+      sale_price_cents INTEGER,
+      notes TEXT NOT NULL DEFAULT '',
+      snapshot_json TEXT NOT NULL,
+      ancestors_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL,
+      accepted_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_transfers_seller ON pedigree_transfers(seller_user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_transfers_recipient ON pedigree_transfers(recipient_user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_transfers_token ON pedigree_transfers(transfer_token);
   `);
 
   // Safe additive column migrations for existing databases

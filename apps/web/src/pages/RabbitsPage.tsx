@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Award, Plus, ScanLine, Search, X } from 'lucide-react';
+import { ArrowRightLeft, Award, Check, Copy, ExternalLink, Plus, ScanLine, Search, X } from 'lucide-react';
 import {
   ARBA_BREEDS,
   describePhenotype,
@@ -8,6 +8,7 @@ import {
   formatWeight,
   lbsOzToGrams,
   parseGenotype,
+  type PedigreeTransfer,
   type Rabbit,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
@@ -24,6 +25,12 @@ export function RabbitsPage() {
   const [status, setStatus] = useState('all');
   const [includeExternal, setIncludeExternal] = useState(false);
   const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
+  const [transfers, setTransfers] = useState<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>({
+    incoming: [],
+    sent: [],
+  });
+  const [showTransfers, setShowTransfers] = useState(false);
+  const [copiedTransferId, setCopiedTransferId] = useState<string | null>(null);
 
   // New rabbit form state
   const [form, setForm] = useState({
@@ -57,12 +64,17 @@ export function RabbitsPage() {
       if (sex !== 'all') qs.set('sex', sex);
       if (status !== 'all') qs.set('status', status);
       if (includeExternal) qs.set('includeExternal', 'true');
-      const [list, full] = await Promise.all([
+      const [list, full, xfr] = await Promise.all([
         apiFetch<Rabbit[]>(`/rabbits?${qs.toString()}`),
         apiFetch<Rabbit[]>('/rabbits?includeExternal=true'),
+        apiFetch<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>('/transfers').catch(() => ({
+          incoming: [],
+          sent: [],
+        })),
       ]);
       setRabbits(list);
       setAllBreeders(full);
+      setTransfers(xfr);
     } finally {
       setLoading(false);
     }
@@ -110,6 +122,26 @@ export function RabbitsPage() {
     load();
   }
 
+  const pendingIncoming = transfers.incoming.filter((t) => t.status === 'pending');
+
+  async function handleCancelTransfer(transferId: string) {
+    if (!confirm('Revoke this pending pedigree transfer?')) return;
+    await apiFetch(`/transfers/${transferId}/cancel`, { method: 'POST' });
+    load();
+  }
+
+  async function handleDeclineTransfer(transferId: string) {
+    if (!confirm('Decline this incoming pedigree transfer?')) return;
+    await apiFetch(`/transfers/${transferId}/decline`, { method: 'POST' });
+    load();
+  }
+
+  function copyTransferLink(t: PedigreeTransfer) {
+    navigator.clipboard.writeText(`${window.location.origin}/transfer/${t.transferToken}`);
+    setCopiedTransferId(t.id);
+    setTimeout(() => setCopiedTransferId(null), 2000);
+  }
+
   const bucks = allBreeders.filter((r) => r.sex === 'buck');
   const does = allBreeders.filter((r) => r.sex === 'doe');
 
@@ -134,6 +166,21 @@ export function RabbitsPage() {
           <p className="text-sm text-stone-600">{filtered.length} rabbits matching your filter</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setShowTransfers((s) => !s)}
+            className={`inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border text-sm font-semibold shadow-xs cursor-pointer ${
+              showTransfers || pendingIncoming.length > 0
+                ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950'
+                : 'bg-white hover:bg-stone-50 border-[#E5E2D8] text-[#1C241E]'
+            }`}
+          >
+            <ArrowRightLeft className="w-4 h-4 text-[#1B4332]" /> Pedigree Transfers
+            {pendingIncoming.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-[#1C241E] text-[11px] font-extrabold">
+                {pendingIncoming.length}
+              </span>
+            )}
+          </button>
           <Link
             to="/ocr-import"
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-sm font-semibold shadow-xs"
@@ -148,6 +195,181 @@ export function RabbitsPage() {
           </button>
         </div>
       </div>
+
+      {/* Incoming Pending Pedigree Transfers Alert Banner */}
+      {pendingIncoming.length > 0 && !showTransfers && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-200 text-amber-950 flex items-center justify-center shrink-0">
+              <ArrowRightLeft className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="font-bold text-sm text-amber-950">
+                You have {pendingIncoming.length} incoming pedigree transfer{pendingIncoming.length > 1 ? 's' : ''} ready to claim!
+              </div>
+              <div className="text-xs text-amber-900">
+                {pendingIncoming[0].sellerRabbitryName} sent you{' '}
+                <strong>
+                  {pendingIncoming[0].rabbitPrefix ? `${pendingIncoming[0].rabbitPrefix} ` : ''}
+                  {pendingIncoming[0].rabbitName}
+                </strong>{' '}
+                with {pendingIncoming[0].ancestorsCount} pedigree ancestor{pendingIncoming[0].ancestorsCount === 1 ? '' : 's'}.
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to={`/transfer/${pendingIncoming[0].transferToken}`}
+              className="px-3.5 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
+            >
+              Review &amp; Accept →
+            </Link>
+            <button
+              onClick={() => setShowTransfers(true)}
+              className="px-3 py-2 rounded-xl bg-white border border-amber-300 text-amber-950 text-xs font-semibold cursor-pointer"
+            >
+              View All
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Pedigree Transfers Drawer Panel (Incoming & Sent) */}
+      {showTransfers && (
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-1.5">
+                <ArrowRightLeft className="w-4 h-4 text-[#1B4332]" /> Pedigree Transfers
+              </h2>
+              <p className="text-xs text-stone-500">
+                Accept incoming rabbits &amp; full lineages from sellers, or copy/manage transfer links for rabbits you&apos;ve sold.
+              </p>
+            </div>
+            <button onClick={() => setShowTransfers(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4">
+            {/* Incoming */}
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                Incoming ({transfers.incoming.length})
+              </h3>
+              {transfers.incoming.length === 0 ? (
+                <div className="rounded-xl bg-stone-50 p-4 text-xs text-stone-500">
+                  No incoming pedigree transfers yet.
+                </div>
+              ) : (
+                transfers.incoming.map((t) => (
+                  <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-[#1C241E]">
+                          {t.rabbitPrefix ? `${t.rabbitPrefix} ` : ''}{t.rabbitName}
+                        </div>
+                        <div className="text-stone-500">
+                          From {t.sellerRabbitryName} • {t.ancestorsCount} ancestors
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          t.status === 'pending'
+                            ? 'bg-amber-100 text-amber-900'
+                            : t.status === 'accepted'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-stone-100 text-stone-600'
+                        }`}
+                      >
+                        {t.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/transfer/${t.transferToken}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white font-bold"
+                      >
+                        {t.status === 'pending' ? 'Review & Accept' : 'View Transfer'} <ExternalLink className="w-3 h-3" />
+                      </Link>
+                      {t.status === 'pending' && (
+                        <button
+                          onClick={() => handleDeclineTransfer(t.id)}
+                          className="px-2.5 py-1 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-50 cursor-pointer"
+                        >
+                          Decline
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Sent */}
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                Sent ({transfers.sent.length})
+              </h3>
+              {transfers.sent.length === 0 ? (
+                <div className="rounded-xl bg-stone-50 p-4 text-xs text-stone-500">
+                  No outgoing transfers yet. Open any rabbit and click <strong>Sell &amp; Transfer Pedigree</strong>!
+                </div>
+              ) : (
+                transfers.sent.map((t) => (
+                  <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-[#1C241E]">
+                          {t.rabbitPrefix ? `${t.rabbitPrefix} ` : ''}{t.rabbitName}
+                        </div>
+                        <div className="text-stone-500">
+                          To {t.recipientRabbitryName || t.buyerName || t.buyerEmail || 'Shareable Link'} •{' '}
+                          {t.ancestorsCount} ancestors
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          t.status === 'pending'
+                            ? 'bg-amber-100 text-amber-900'
+                            : t.status === 'accepted'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-stone-100 text-stone-600'
+                        }`}
+                      >
+                        {t.status}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => copyTransferLink(t)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] text-[#1B4332] font-bold cursor-pointer"
+                      >
+                        {copiedTransferId === t.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedTransferId === t.id ? 'Copied!' : 'Copy Claim Link'}
+                      </button>
+                      <Link
+                        to={`/transfer/${t.transferToken}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
+                      >
+                        Open <ExternalLink className="w-3 h-3" />
+                      </Link>
+                      {t.status === 'pending' && (
+                        <button
+                          onClick={() => handleCancelTransfer(t.id)}
+                          className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap items-center gap-3">

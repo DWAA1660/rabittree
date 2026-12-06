@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowRightLeft,
   Calendar,
   CheckCircle2,
   Clock,
@@ -36,6 +37,7 @@ import {
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
+import { SellTransferModal } from '../components/SellTransferModal';
 
 const PICKUP_TYPE_META: Record<PickupType, { label: string; color: string }> = {
   barn_pickup: { label: 'Barn Pickup', color: 'bg-emerald-100 text-emerald-800' },
@@ -80,6 +82,11 @@ export function DeliveriesPage() {
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [trainSearch, setTrainSearch] = useState('');
+  const [transferPickup, setTransferPickup] = useState<{
+    rabbit: Rabbit;
+    buyerName: string;
+    priceCents: number;
+  } | null>(null);
 
   // Pickup Modal
   const [showNewPickup, setShowNewPickup] = useState(false);
@@ -669,7 +676,24 @@ export function DeliveriesPage() {
                       </label>
                     </div>
 
-                    <div className="no-print flex items-center gap-2">
+                    <div className="no-print flex flex-wrap items-center gap-2">
+                      {p.rabbitId && p.pickupType !== 'incoming_pickup' && (
+                        <button
+                          onClick={() => {
+                            const rab = rabbits.find((r) => r.id === p.rabbitId);
+                            if (rab) {
+                              setTransferPickup({
+                                rabbit: rab,
+                                buyerName: p.contactName,
+                                priceCents: p.priceCents,
+                              });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
+                        >
+                          <ArrowRightLeft className="w-3.5 h-3.5" /> Transfer Pedigree
+                        </button>
+                      )}
                       {!isDone && (
                         <button
                           onClick={() => updatePickup(p.id, { completeAndRecordSale: true })}
@@ -1679,6 +1703,16 @@ export function DeliveriesPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {transferPickup && (
+        <SellTransferModal
+          rabbit={transferPickup.rabbit}
+          defaultBuyerName={transferPickup.buyerName}
+          defaultSalePriceCents={transferPickup.priceCents}
+          onClose={() => setTransferPickup(null)}
+          onCreated={() => loadAll()}
+        />
       )}
     </div>
   );

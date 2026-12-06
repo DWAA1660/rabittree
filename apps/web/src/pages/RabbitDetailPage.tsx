@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
+  ArrowRightLeft,
   Award,
   Camera,
   Copy,
@@ -42,6 +43,7 @@ import {
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
+import { SellTransferModal } from '../components/SellTransferModal';
 
 interface RabbitDetailPayload {
   rabbit: Rabbit;
@@ -75,6 +77,7 @@ export function RabbitDetailPage() {
   const [allRabbits, setAllRabbits] = useState<Rabbit[]>([]);
   const [showEditRabbit, setShowEditRabbit] = useState(false);
   const [editForm, setEditForm] = useState<any>(null);
+  const [showTransferModal, setShowTransferModal] = useState(false);
 
   // Inline ancestor modal
   const [ancestorTarget, setAncestorTarget] = useState<{ childId: string; role: 'sire' | 'dam' } | null>(null);
@@ -309,6 +312,12 @@ export function RabbitDetailPage() {
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5" /> Edit Rabbit
+          </button>
+          <button
+            onClick={() => setShowTransferModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
+          >
+            <ArrowRightLeft className="w-3.5 h-3.5" /> Sell &amp; Transfer Pedigree
           </button>
           <button
             onClick={handleToggleForSale}
@@ -576,6 +585,12 @@ export function RabbitDetailPage() {
                   <Copy className="w-3.5 h-3.5" /> {copied ? 'Link Copied!' : 'Share 8-Gen Link'}
                 </button>
               )}
+              <button
+                onClick={() => setShowTransferModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" /> Transfer Pedigree to Buyer
+              </button>
               <button
                 onClick={exportPedigreeJson}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
@@ -1064,6 +1079,15 @@ export function RabbitDetailPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Sell & Transfer Pedigree Modal */}
+      {showTransferModal && (
+        <SellTransferModal
+          rabbit={rabbit}
+          onClose={() => setShowTransferModal(false)}
+          onCreated={() => load()}
+        />
       )}
     </div>
   );

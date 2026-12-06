@@ -171,7 +171,7 @@ export function PublicRabbitryPage() {
                 Back to Community
               </Link>
             ) : (
-              <Link to="/login" className="px-3 py-1 rounded-lg bg-[#1B4332] text-white font-bold">
+              <Link to="/auth" className="px-3 py-1 rounded-lg bg-[#1B4332] text-white font-bold">
                 Sign Up Free
               </Link>
             )}

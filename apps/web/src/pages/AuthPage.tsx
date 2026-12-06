@@ -7,6 +7,7 @@ export function AuthPage() {
   const { login, register } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const nextPath = searchParams.get('next') || '/';
   const [mode, setMode] = useState<'register' | 'login'>(
     searchParams.get('mode') === 'login' ? 'login' : 'register'
   );
@@ -29,7 +30,7 @@ export function AuthPage() {
       } else {
         await register({ email, password, ownerName, rabbitryName, prefix, seedDemo });
       }
-      navigate('/', { replace: true });
+      navigate(nextPath.startsWith('/') ? nextPath : '/', { replace: true });
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
     } finally {
