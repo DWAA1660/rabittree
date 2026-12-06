@@ -455,3 +455,61 @@ export interface PickupHandoff {
   notes: string;
   createdAt: string;
 }
+
+export type LitterLogEventType =
+  | 'nest_box_in'
+  | 'fur_pulled'
+  | 'kindled'
+  | 'eyes_opened'
+  | 'out_of_nest'
+  | 'fostered'
+  | 'tattooed'
+  | 'sexed'
+  | 'weaned'
+  | 'harvested'
+  | 'health'
+  | 'note';
+
+export interface LitterLog {
+  id: string;
+  litterId: string;
+  userId: string;
+  eventType: LitterLogEventType;
+  eventDate: string;
+  title: string;
+  notes: string;
+  createdAt: string;
+}
+
+export type CageType = 'breeder_doe' | 'breeder_buck' | 'grow_out' | 'kindling' | 'quarantine' | 'conditioning';
+
+export interface BarnCage {
+  id: string;
+  userId: string;
+  code: string;
+  section: string;
+  cageType: CageType;
+  dimensions: string;
+  lastSanitizedAt: string | null;
+  status: 'active' | 'maintenance' | 'quarantine';
+  notes: string;
+  createdAt: string;
+  occupants?: Array<{ id: string; name: string; tattoo: string; sex: Sex; breed: string }>;
+}
+
+export type InventoryCategory = 'feed' | 'hay' | 'bedding' | 'medical' | 'equipment' | 'supplies' | 'other';
+
+export interface InventoryItem {
+  id: string;
+  userId: string;
+  name: string;
+  category: InventoryCategory;
+  quantity: number;
+  unit: string;
+  reorderLevel: number;
+  unitCostCents: number | null;
+  supplier: string;
+  lastRestockedAt: string | null;
+  notes: string;
+  createdAt: string;
+}

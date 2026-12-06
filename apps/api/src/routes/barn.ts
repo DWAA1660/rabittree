@@ -1,0 +1,330 @@
+import { Router } from 'express';
+import type { BarnCage, InventoryItem } from '@rabbittree/shared';
+import type { DB } from '../db.js';
+import { newId, requireAuth, type AuthRequest } from '../auth.js';
+
+function mapCage(row: any): BarnCage {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    code: row.code,
+    section: row.section || 'Main Barn',
+    cageType: row.cage_type,
+    dimensions: row.dimensions || '',
+    lastSanitizedAt: row.last_sanitized_at || null,
+    status: row.status,
+    notes: row.notes || '',
+    createdAt: row.created_at,
+  };
+}
+
+function mapInventory(row: any): InventoryItem {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: row.name,
+    category: row.category,
+    quantity: Number(row.quantity || 0),
+    unit: row.unit || 'units',
+    reorderLevel: Number(row.reorder_level || 0),
+    unitCostCents: row.unit_cost_cents !== null && row.unit_cost_cents !== undefined ? Number(row.unit_cost_cents) : null,
+    supplier: row.supplier || '',
+    lastRestockedAt: row.last_restocked_at || null,
+    notes: row.notes || '',
+    createdAt: row.created_at,
+  };
+}
+
+export function createBarnRouter(db: DB): Router {
+  const router = Router();
+  router.use(requireAuth);
+
+  // --- BARN CAGES & OCCUPANCY MAP ---
+  router.get('/barn/cages', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const rows = db.prepare('SELECT * FROM barn_cages WHERE user_id = ? ORDER BY section ASC, code ASC').all(uid);
+    const activeRabbits = db.prepare(`
+      SELECT id, name, tattoo, sex, breed, cage FROM rabbits
+      WHERE user_id = ? AND origin != 'external' AND status IN ('active', 'junior', 'for_sale') AND cage != ''
+    `).all(uid) as any[];
+
+    const byCage = new Map<string, any[]>();
+    for (const r of activeRabbits) {
+      const key = String(r.cage).trim().toLowerCase();
+      const list = byCage.get(key) ?? [];
+      list.push({ id: r.id, name: r.name, tattoo: r.tattoo, sex: r.sex, breed: r.breed });
+      byCage.set(key, list);
+    }
+
+    const cages = rows.map((row: any) => {
+      const c = mapCage(row);
+      c.occupants = byCage.get(c.code.trim().toLowerCase()) ?? [];
+      return c;
+    });
+    res.json(cages);
+  });
+
+  router.post('/barn/cages', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const b = req.body || {};
+    if (!b.code) {
+      res.status(400).json({ error: 'Cage code is required' });
+      return;
+    }
+    const id = newId('cge');
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO barn_cages (id, user_id, code, section, cage_type, dimensions, last_sanitized_at, status, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      uid,
+      String(b.code).trim(),
+      String(b.section || 'Main Barn').trim(),
+      b.cageType || 'breeder_doe',
+      String(b.dimensions || '30" x 36"'),
+      b.lastSanitizedAt || null,
+      b.status || 'active',
+      String(b.notes || ''),
+      now
+    );
+    res.status(201).json(mapCage(db.prepare('SELECT * FROM barn_cages WHERE id = ?').get(id)));
+  });
+
+  router.put('/barn/cages/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM barn_cages WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Cage not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE barn_cages SET
+        code = ?, section = ?, cage_type = ?, dimensions = ?, last_sanitized_at = ?, status = ?, notes = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      b.code ?? existing.code,
+      b.section ?? existing.section,
+      b.cageType ?? existing.cage_type,
+      b.dimensions ?? existing.dimensions,
+      b.lastSanitizedAt !== undefined ? b.lastSanitizedAt : existing.last_sanitized_at,
+      b.status ?? existing.status,
+      b.notes ?? existing.notes,
+      existing.id,
+      uid
+    );
+    res.json(mapCage(db.prepare('SELECT * FROM barn_cages WHERE id = ?').get(existing.id)));
+  });
+
+  router.delete('/barn/cages/:id', (req: AuthRequest, res) => {
+    const info = db.prepare('DELETE FROM barn_cages WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Cage not found' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // --- FEED, HAY & SUPPLY INVENTORY ---
+  router.get('/barn/inventory', (req: AuthRequest, res) => {
+    const rows = db
+      .prepare('SELECT * FROM inventory_items WHERE user_id = ? ORDER BY (quantity <= reorder_level) DESC, category ASC, name ASC')
+      .all(req.userId);
+    res.json(rows.map(mapInventory));
+  });
+
+  router.post('/barn/inventory', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const b = req.body || {};
+    if (!b.name) {
+      res.status(400).json({ error: 'Item name is required' });
+      return;
+    }
+    const id = newId('inv');
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO inventory_items (
+        id, user_id, name, category, quantity, unit, reorder_level,
+        unit_cost_cents, supplier, last_restocked_at, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      uid,
+      String(b.name).trim(),
+      b.category || 'feed',
+      Number(b.quantity ?? 0),
+      String(b.unit || 'bags'),
+      Number(b.reorderLevel ?? 2),
+      b.unitCostCents !== undefined && b.unitCostCents !== null ? Number(b.unitCostCents) : null,
+      String(b.supplier || ''),
+      b.lastRestockedAt || now.slice(0, 10),
+      String(b.notes || ''),
+      now
+    );
+    res.status(201).json(mapInventory(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(id)));
+  });
+
+  router.put('/barn/inventory/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Inventory item not found' });
+      return;
+    }
+    const b = req.body || {};
+    const nextQty =
+      b.delta !== undefined
+        ? Math.max(0, Number(existing.quantity || 0) + Number(b.delta))
+        : b.quantity !== undefined
+          ? Math.max(0, Number(b.quantity))
+          : existing.quantity;
+
+    const restockedAt =
+      b.lastRestockedAt !== undefined
+        ? b.lastRestockedAt
+        : Number(nextQty) > Number(existing.quantity)
+          ? new Date().toISOString().slice(0, 10)
+          : existing.last_restocked_at;
+
+    db.prepare(`
+      UPDATE inventory_items SET
+        name = ?, category = ?, quantity = ?, unit = ?, reorder_level = ?,
+        unit_cost_cents = ?, supplier = ?, last_restocked_at = ?, notes = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      b.name ?? existing.name,
+      b.category ?? existing.category,
+      nextQty,
+      b.unit ?? existing.unit,
+      b.reorderLevel !== undefined ? Number(b.reorderLevel) : existing.reorder_level,
+      b.unitCostCents !== undefined ? b.unitCostCents : existing.unit_cost_cents,
+      b.supplier ?? existing.supplier,
+      restockedAt,
+      b.notes ?? existing.notes,
+      existing.id,
+      uid
+    );
+    res.json(mapInventory(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existing.id)));
+  });
+
+  router.delete('/barn/inventory/:id', (req: AuthRequest, res) => {
+    const info = db.prepare('DELETE FROM inventory_items WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Inventory item not found' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // --- PRODUCTION & HARVEST ANALYTICS REPORTS ---
+  router.get('/reports/production', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+
+    const breeders = db.prepare(`
+      SELECT id, prefix, name, tattoo, sex, breed, variety, status
+      FROM rabbits
+      WHERE user_id = ? AND origin != 'external'
+      ORDER BY name ASC
+    `).all(uid) as any[];
+
+    const litters = db.prepare('SELECT * FROM litters WHERE user_id = ?').all(uid) as any[];
+    const kits = db.prepare('SELECT * FROM kits WHERE user_id = ?').all(uid) as any[];
+    const txs = db.prepare('SELECT * FROM transactions WHERE user_id = ?').all(uid) as any[];
+
+    const kitsByLitter = new Map<string, any[]>();
+    for (const k of kits) {
+      const list = kitsByLitter.get(k.litter_id) ?? [];
+      list.push(k);
+      kitsByLitter.set(k.litter_id, list);
+    }
+
+    const breederStats = breeders
+      .map((b) => {
+        const bLitters = litters.filter((l) => l.sire_id === b.id || l.dam_id === b.id);
+        const kindledLitters = bLitters.filter((l) => l.kindle_date || l.born_alive > 0);
+        const totalBornAlive = kindledLitters.reduce((s, l) => s + Number(l.born_alive || 0), 0);
+        const totalBornDead = kindledLitters.reduce((s, l) => s + Number(l.born_dead || 0), 0);
+
+        const allKits = bLitters.flatMap((l) => kitsByLitter.get(l.id) ?? []);
+        const livingKits = allKits.filter((k) => k.status !== 'died');
+        const survivalDenom = Math.max(totalBornAlive, allKits.length);
+        const survivalPercent = survivalDenom > 0 ? Math.round((livingKits.length / survivalDenom) * 1000) / 10 : null;
+        const avgBornAlive = kindledLitters.length > 0 ? Math.round((totalBornAlive / kindledLitters.length) * 10) / 10 : 0;
+
+        const weighed = livingKits.filter((k) => k.current_weight_grams > 0);
+        const avgKitWeightGrams =
+          weighed.length > 0
+            ? Math.round(weighed.reduce((s, k) => s + Number(k.current_weight_grams), 0) / weighed.length)
+            : null;
+
+        const bTxs = txs.filter((t) => t.rabbit_id === b.id);
+        const incomeCents = bTxs.filter((t) => t.type === 'income').reduce((s, t) => s + Number(t.amount_cents), 0);
+        const expenseCents = bTxs.filter((t) => t.type === 'expense').reduce((s, t) => s + Number(t.amount_cents), 0);
+
+        return {
+          rabbitId: b.id,
+          name: `${b.prefix ? `${b.prefix} ` : ''}${b.name}`,
+          tattoo: b.tattoo,
+          sex: b.sex,
+          breed: b.breed,
+          status: b.status,
+          totalLitters: bLitters.length,
+          kindledLitters: kindledLitters.length,
+          totalBornAlive,
+          totalBornDead,
+          avgBornAlive,
+          survivalPercent,
+          avgKitWeightGrams,
+          netCents: incomeCents - expenseCents,
+        };
+      })
+      .filter((s) => s.totalLitters > 0 || s.netCents !== 0)
+      .sort((a, b) => b.totalBornAlive - a.totalBornAlive || b.netCents - a.netCents);
+
+    // Harvest & Meat Yield Summary
+    const butcheredKits = kits.filter((k) => k.status === 'butchered');
+    const harvestedWithWeights = butcheredKits.filter((k) => k.live_weight_grams > 0 && k.dressed_weight_grams > 0);
+    const totalLiveGrams = harvestedWithWeights.reduce((s, k) => s + Number(k.live_weight_grams), 0);
+    const totalDressedGrams = harvestedWithWeights.reduce((s, k) => s + Number(k.dressed_weight_grams), 0);
+    const avgDressOutPercent = totalLiveGrams > 0 ? Math.round((totalDressedGrams / totalLiveGrams) * 1000) / 10 : null;
+
+    // Herd breakdown by Breed
+    const breedMap = new Map<string, { breed: string; active: number; bucks: number; does: number; forSale: number }>();
+    for (const r of breeders) {
+      if (!['active', 'junior', 'for_sale'].includes(r.status)) continue;
+      const key = r.breed || 'Unspecified';
+      const entry = breedMap.get(key) ?? { breed: key, active: 0, bucks: 0, does: 0, forSale: 0 };
+      entry.active += 1;
+      if (r.sex === 'buck') entry.bucks += 1;
+      if (r.sex === 'doe') entry.does += 1;
+      if (r.status === 'for_sale') entry.forSale += 1;
+      breedMap.set(key, entry);
+    }
+
+    const totalLittersCount = litters.length;
+    const totalKitsBornAlive = litters.reduce((s, l) => s + Number(l.born_alive || 0), 0);
+    const totalKitsBornDead = litters.reduce((s, l) => s + Number(l.born_dead || 0), 0);
+
+    res.json({
+      overview: {
+        totalLitters: totalLittersCount,
+        totalKitsBornAlive,
+        totalKitsBornDead,
+        avgLitterSize:
+          totalLittersCount > 0 ? Math.round((totalKitsBornAlive / totalLittersCount) * 10) / 10 : 0,
+      },
+      breederLeaderboard: breederStats,
+      harvest: {
+        butcheredCount: butcheredKits.length,
+        weighedHarvestCount: harvestedWithWeights.length,
+        totalLiveGrams: Math.round(totalLiveGrams),
+        totalDressedGrams: Math.round(totalDressedGrams),
+        avgDressOutPercent,
+      },
+      herdByBreed: Array.from(breedMap.values()).sort((a, b) => b.active - a.active),
+    });
+  });
+
+  return router;
+}

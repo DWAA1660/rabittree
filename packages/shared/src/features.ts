@@ -36,9 +36,39 @@ export interface PageHelpGuide {
 
 export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   {
+    id: 'barn-ops-inventory',
+    title: 'Barn Map, Cage Sanitization & Feed Inventory',
+    badge: 'New',
+    category: 'Breeding & Barn',
+    summary:
+      'Map every cage and grow-out pen in your barn, track live rabbit occupancy and sanitization schedules, and monitor feed, hay, bedding, and medical stock.',
+    highlights: [
+      'Visual Cage & Hutch Map auto-linked to live rabbit occupants with 1-click "Sanitized Today"',
+      'Feed, Hay & Supply Inventory with low-stock alerts and quick +1 / -1 bag logging',
+      'Full Edit & Delete controls on every cage and supply item',
+    ],
+    route: '/barn',
+    isNew: true,
+  },
+  {
+    id: 'production-reports',
+    title: 'Breeder Production & Harvest Yield Reports',
+    badge: 'New',
+    category: 'Business & Mobile',
+    summary:
+      'Compare every doe and buck side-by-side on litter size, kit survival %, weaning weights, meat dress-out yield %, and net ROI.',
+    highlights: [
+      'Doe & Buck Production Leaderboard ranked by survival rate, litter average, and weaned kits',
+      'Meat & Harvest Yield Report with total live weight, dressed weight, and avg dress-out %',
+      'Printable Barn Summary Report for 4-H/FFA books, farm taxes, and breeding decisions',
+    ],
+    route: '/reports',
+    isNew: true,
+  },
+  {
     id: 'delivery-routes-pickups',
     title: 'Delivery Routes, Show Runs & Barn Pickups',
-    badge: 'New',
+    badge: 'Transport',
     category: 'Breeding & Barn',
     summary:
       'Plan multi-stop delivery routes ("rabbit trains"), schedule barn or ARBA show pickups, track deposits & balance due at hand-off, and share open carrier spots.',
@@ -224,6 +254,17 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.6.0',
+    date: '2026-12-06',
+    title: 'Deep Litter Journals, Batch Weighing, Barn Cages, Feed Inventory & Production Reports',
+    items: [
+      'Upgraded Litter Record Keeping with a timestamped Milestone Journal (eyes opened, fur pulled, tattooed, weaned, etc.), 1-screen Batch Kit Weigh-In, Survival %, and Harvest Yield summary',
+      'Added Barn Ops page (/barn) with Cage/Hutch Map, live occupant tracking, Sanitization tracker, and Feed/Hay/Medical Inventory with low-stock alerts',
+      'Added Production & Harvest Reports page (/reports) with Doe/Buck Performance Leaderboards, Meat Dress-Out Analytics, and Printable Barn Reports',
+      'Added full JSON Backup Restore in Settings for complete 2-way data portability',
+    ],
+  },
+  {
     version: '0.5.1',
     date: '2026-12-06',
     title: 'Full Edit Support Across Every Record',
@@ -298,6 +339,35 @@ export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
     tips: [
       'Every KPI card is clickable — click Active Herd, Active Litters, Barn Tasks, or Net Profit to jump directly to that section.',
       'If you lose Wi-Fi in the barn, RabbitTree switches to Offline Barn Mode so you can still view cached records.',
+    ],
+  },
+  {
+    routePattern: '/barn',
+    title: 'Barn Map, Cages & Feed Inventory',
+    shortDescription:
+      'Manage your physical cages/hutches (with automatic rabbit occupancy and sanitization dates) alongside feed, hay, bedding, and medical supply inventory.',
+    steps: [
+      'Add each cage or grow-out pen on the "Cage & Hutch Map" tab using the same Cage # you assign to rabbits (e.g., A-01, B-02).',
+      'RabbitTree automatically displays which rabbits currently occupy each cage and highlights cages overdue for sanitization.',
+      'Tap "Sanitized Today" after cleaning a hutch to log the date instantly.',
+      'Switch to "Feed & Supply Inventory" to track pellet bags, hay bales, bedding, and medical supplies — use +/- buttons as you open bags and watch automatic Low Stock alerts.',
+    ],
+    tips: [
+      'Mark empty quarantine pens with Status = Quarantine so incoming show or purchased stock stays isolated for 30 days.',
+    ],
+  },
+  {
+    routePattern: '/reports',
+    title: 'Production Analytics & Harvest Reports',
+    shortDescription:
+      'Evaluate which does and bucks produce your healthiest, fastest-growing, most profitable litters, and print clean summary reports.',
+    steps: [
+      'Review the Doe & Buck Production Leaderboard to compare average litter size, kit survival rate %, total weaned kits, and net ROI.',
+      'Inspect the Meat & Harvest Yield section for total processed fryers, live vs. dressed weight totals, and average dress-out percentage.',
+      'Click "Print Barn Report" to save a clean PDF for annual records, 4-H/FFA project books, or farm accounting.',
+    ],
+    tips: [
+      'Log kit weights and harvest weights inside each Litter page to keep your growth and dress-out averages razor-sharp.',
     ],
   },
   {

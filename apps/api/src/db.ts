@@ -396,5 +396,47 @@ export function runMigrations(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_pickups_user ON pickup_handoffs(user_id, scheduled_date);
+
+    CREATE TABLE IF NOT EXISTS litter_logs (
+      id TEXT PRIMARY KEY,
+      litter_id TEXT NOT NULL REFERENCES litters(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL DEFAULT 'note',
+      event_date TEXT NOT NULL,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_litter_logs_litter ON litter_logs(litter_id, event_date);
+
+    CREATE TABLE IF NOT EXISTS barn_cages (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code TEXT NOT NULL,
+      section TEXT NOT NULL DEFAULT 'Main Barn',
+      cage_type TEXT NOT NULL DEFAULT 'breeder_doe',
+      dimensions TEXT NOT NULL DEFAULT '30" x 36"',
+      last_sanitized_at TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_cages_user ON barn_cages(user_id);
+
+    CREATE TABLE IF NOT EXISTS inventory_items (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'feed',
+      quantity REAL NOT NULL DEFAULT 0,
+      unit TEXT NOT NULL DEFAULT 'bags',
+      reorder_level REAL NOT NULL DEFAULT 2,
+      unit_cost_cents INTEGER,
+      supplier TEXT NOT NULL DEFAULT '',
+      last_restocked_at TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_inventory_user ON inventory_items(user_id);
   `);
 }

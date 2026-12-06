@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, Pencil, Plus, Scale, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ClipboardList, Pencil, Plus, Printer, Scale, Trash2, X } from 'lucide-react';
 import {
   CartesianGrid,
   Legend,
@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatWeight, type Kit, type Litter, type Task } from '@rabbittree/shared';
+import { formatWeight, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -19,8 +19,33 @@ interface LitterDetailPayload {
   litter: Litter;
   kits: Kit[];
   tasks: Task[];
+  logs: LitterLog[];
+  stats: {
+    livingCount: number;
+    survivalPercent: number | null;
+    totalLitterWeightGrams: number | null;
+    avgKitWeightGrams: number | null;
+    butcheredCount: number;
+    totalDressedGrams: number | null;
+    avgDressOutPercent: number | null;
+  };
   financials: { incomeCents: number; expenseCents: number; netCents: number };
 }
+
+const LITTER_EVENT_PRESETS: Array<{ type: LitterLogEventType; label: string }> = [
+  { type: 'nest_box_in', label: 'Nest Box Placed' },
+  { type: 'fur_pulled', label: 'Fur Pulled' },
+  { type: 'kindled', label: 'Kindled' },
+  { type: 'eyes_opened', label: 'Eyes Opened' },
+  { type: 'out_of_nest', label: 'Out of Nest Box' },
+  { type: 'fostered', label: 'Fostered Kit(s)' },
+  { type: 'tattooed', label: 'Kits Tattooed' },
+  { type: 'sexed', label: 'Kits Sexed' },
+  { type: 'weaned', label: 'Weaned' },
+  { type: 'harvested', label: 'Harvested' },
+  { type: 'health', label: 'Health Check' },
+  { type: 'note', label: 'General Note' },
+];
 
 const CHART_COLORS = ['#1B4332', '#2563EB', '#DB2777', '#D97706', '#7C3AED', '#059669', '#DC2626', '#0891B2'];
 
@@ -37,6 +62,20 @@ export function LitterDetailPage() {
   const [showEditLitter, setShowEditLitter] = useState(false);
   const [litterForm, setLitterForm] = useState<any>(null);
   const [editingKit, setEditingKit] = useState<Kit | null>(null);
+
+  // Batch Weigh state
+  const [showBatchWeigh, setShowBatchWeigh] = useState(false);
+  const [batchDate, setBatchDate] = useState(new Date().toISOString().slice(0, 10));
+  const [batchValues, setBatchValues] = useState<Record<string, string>>({});
+
+  // Litter Journal Log state
+  const [editingLogId, setEditingLogId] = useState<string | null>(null);
+  const [logForm, setLogForm] = useState({
+    eventType: 'note' as LitterLogEventType,
+    eventDate: new Date().toISOString().slice(0, 10),
+    title: '',
+    notes: '',
+  });
 
   async function load() {
     if (!id) return;
@@ -192,11 +231,55 @@ export function LitterDetailPage() {
     setEditingKit(null);
   }
 
+  function openBatchWeighModal() {
+    if (!data) return;
+    const init: Record<string, string> = {};
+    for (const k of data.kits.filter((x) => x.status !== 'died')) {
+      init[k.id] = k.currentWeightGrams ? String(Math.round(k.currentWeightGrams)) : '';
+    }
+    setBatchValues(init);
+    setBatchDate(new Date().toISOString().slice(0, 10));
+    setShowBatchWeigh(true);
+  }
+
+  async function saveBatchWeights(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id) return;
+    const entries = Object.entries(batchValues)
+      .filter(([, val]) => Number(val) > 0)
+      .map(([kitId, val]) => ({ kitId, weightGrams: Number(val) }));
+    if (entries.length === 0) return;
+    await apiFetch(`/litters/${id}/batch-weights`, {
+      method: 'POST',
+      body: JSON.stringify({ recordedAt: batchDate, entries }),
+    });
+    setShowBatchWeigh(false);
+    load();
+  }
+
+  async function saveLitterLog(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id || !logForm.title.trim()) return;
+    if (editingLogId) {
+      await apiFetch(`/litter-logs/${editingLogId}`, { method: 'PUT', body: JSON.stringify(logForm) });
+      setEditingLogId(null);
+    } else {
+      await apiFetch(`/litters/${id}/logs`, { method: 'POST', body: JSON.stringify(logForm) });
+    }
+    setLogForm({ eventType: 'note', eventDate: new Date().toISOString().slice(0, 10), title: '', notes: '' });
+    load();
+  }
+
+  async function deleteLitterLog(logId: string) {
+    await apiFetch(`/litter-logs/${logId}`, { method: 'DELETE' });
+    load();
+  }
+
   if (!data) {
     return <div className="py-12 text-center text-stone-500 text-sm">Loading litter...</div>;
   }
 
-  const { litter, kits } = data;
+  const { litter, kits, logs = [], stats } = data;
 
   // Build multi-kit growth curve dataset indexed by ageDays
   const ageMap = new Map<number, Record<string, number>>();
@@ -216,7 +299,13 @@ export function LitterDetailPage() {
         <Link to="/litters" className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-[#1B4332]">
           <ArrowLeft className="w-4 h-4" /> Back to Litters
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="no-print flex items-center gap-2">
+          <button
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-stone-300 text-xs font-semibold text-stone-700 cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" /> Print Sheet
+          </button>
           <button
             onClick={openEditLitter}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
@@ -295,6 +384,38 @@ export function LitterDetailPage() {
           </div>
         </div>
 
+        {/* Litter Performance & Yield KPIs */}
+        {stats && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
+            <div className="p-3 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7]">
+              <div className="text-[#2D6A4F] font-semibold">Kit Survival Rate</div>
+              <div className="font-extrabold text-base text-[#1B4332] mt-0.5">
+                {stats.survivalPercent !== null ? `${stats.survivalPercent}%` : '—'}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
+              <div className="text-stone-500 font-semibold">Avg Kit Weight</div>
+              <div className="font-bold text-base text-[#1C241E] mt-0.5">
+                {formatWeight(stats.avgKitWeightGrams, settings?.weightUnit)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
+              <div className="text-stone-500 font-semibold">Total Litter Weight</div>
+              <div className="font-bold text-base text-[#1C241E] mt-0.5">
+                {formatWeight(stats.totalLitterWeightGrams, settings?.weightUnit)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
+              <div className="text-stone-500 font-semibold">Harvest Yield / Dress-Out</div>
+              <div className="font-bold text-base text-[#1C241E] mt-0.5">
+                {stats.totalDressedGrams
+                  ? `${formatWeight(stats.totalDressedGrams, settings?.weightUnit)} (${stats.avgDressOutPercent}%)`
+                  : `${stats.butcheredCount} harvested`}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Kindling Recorder if not yet kindled */}
         {!litter.kindleDate && (
           <form onSubmit={recordKindling} className="p-4 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] flex flex-wrap items-end gap-3">
@@ -369,14 +490,24 @@ export function LitterDetailPage() {
 
       {/* Individual Kits Table */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold text-base text-[#1C241E]">Individual Kits ({kits.length})</h2>
-          <button
-            onClick={addSingleKit}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Kit
-          </button>
+          <div className="no-print flex items-center gap-2">
+            {kits.length > 0 && (
+              <button
+                onClick={openBatchWeighModal}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer"
+              >
+                <Scale className="w-3.5 h-3.5" /> Batch Weigh All Kits
+              </button>
+            )}
+            <button
+              onClick={addSingleKit}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Kit
+            </button>
+          </div>
         </div>
 
         {kits.length === 0 ? (
@@ -518,6 +649,176 @@ export function LitterDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Litter Observation & Milestone Journal */}
+      <div className="grid lg:grid-cols-3 gap-5">
+        <form onSubmit={saveLitterLog} className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
+              <ClipboardList className="w-4 h-4 text-[#1B4332]" />
+              {editingLogId ? 'Edit Journal Entry' : 'Add Litter Milestone / Note'}
+            </div>
+            {editingLogId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingLogId(null);
+                  setLogForm({ eventType: 'note', eventDate: new Date().toISOString().slice(0, 10), title: '', notes: '' });
+                }}
+                className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {LITTER_EVENT_PRESETS.slice(0, 6).map((pr) => (
+              <button
+                key={pr.type}
+                type="button"
+                onClick={() => setLogForm((f) => ({ ...f, eventType: pr.type, title: pr.label }))}
+                className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 hover:bg-[#EDF6F0] hover:text-[#1B4332] cursor-pointer"
+              >
+                + {pr.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={logForm.eventType}
+              onChange={(e) => setLogForm({ ...logForm, eventType: e.target.value as LitterLogEventType })}
+              className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white"
+            >
+              {LITTER_EVENT_PRESETS.map((p) => (
+                <option key={p.type} value={p.type}>{p.label}</option>
+              ))}
+            </select>
+            <input
+              type="date"
+              value={logForm.eventDate}
+              onChange={(e) => setLogForm({ ...logForm, eventDate: e.target.value })}
+              className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs"
+            />
+          </div>
+
+          <input
+            required
+            placeholder="Milestone / Observation (e.g. Eyes opened cleanly)"
+            value={logForm.title}
+            onChange={(e) => setLogForm({ ...logForm, title: e.target.value })}
+            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+          />
+          <textarea
+            rows={2}
+            placeholder="Details, foster adjustments, nest condition..."
+            value={logForm.notes}
+            onChange={(e) => setLogForm({ ...logForm, notes: e.target.value })}
+            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+          />
+          <button
+            type="submit"
+            className="w-full py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+          >
+            {editingLogId ? 'Update Entry' : 'Save Litter Entry'}
+          </button>
+        </form>
+
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
+          <h2 className="font-bold text-base text-[#1C241E]">Litter Observation Journal ({logs.length})</h2>
+          {logs.length === 0 ? (
+            <p className="text-sm text-stone-500 py-6 text-center">
+              No journal notes yet. Log fur pulling, eyes opening, nest checks, fostering, or weaning observations.
+            </p>
+          ) : (
+            <div className="divide-y divide-stone-100">
+              {logs.map((lg) => (
+                <div key={lg.id} className="py-3 flex items-start justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
+                        {lg.eventType.replace(/_/g, ' ')}
+                      </span>
+                      <span className="font-bold text-sm text-[#1C241E]">{lg.title}</span>
+                      <span className="text-xs text-stone-400">{lg.eventDate}</span>
+                    </div>
+                    {lg.notes && <p className="text-xs text-stone-600">{lg.notes}</p>}
+                  </div>
+                  <div className="no-print flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => {
+                        setEditingLogId(lg.id);
+                        setLogForm({ eventType: lg.eventType, eventDate: lg.eventDate, title: lg.title, notes: lg.notes });
+                      }}
+                      className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer"
+                      title="Edit entry"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => deleteLitterLog(lg.id)}
+                      className="p-1 text-stone-300 hover:text-red-500 cursor-pointer"
+                      title="Delete entry"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Batch Weigh All Kits Modal */}
+      {showBatchWeigh && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Batch Weigh Entire Litter</h3>
+              <button onClick={() => setShowBatchWeigh(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={saveBatchWeights} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-600 mb-1">Weigh-In Date</label>
+                <input
+                  type="date"
+                  value={batchDate}
+                  onChange={(e) => setBatchDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div className="space-y-2">
+                {kits.filter((k) => k.status !== 'died').map((k) => (
+                  <div key={k.id} className="flex items-center justify-between gap-3 p-2 rounded-xl bg-stone-50">
+                    <div className="text-xs font-semibold text-[#1C241E]">
+                      {k.name} {k.tattoo ? `(${k.tattoo})` : ''}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="grams"
+                        value={batchValues[k.id] || ''}
+                        onChange={(e) => setBatchValues((v) => ({ ...v, [k.id]: e.target.value }))}
+                        className="w-24 px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs text-right font-mono bg-white"
+                      />
+                      <span className="text-xs text-stone-500">g</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowBatchWeigh(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save All Weights</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Edit Litter Modal */}
       {showEditLitter && litterForm && (

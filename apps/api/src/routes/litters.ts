@@ -132,6 +132,17 @@ export function createLittersRouter(db: DB): Router {
     });
 
     const tasks = db.prepare('SELECT * FROM tasks WHERE litter_id = ? AND user_id = ? ORDER BY due_date ASC').all(litter.id, uid);
+    const logs = db.prepare('SELECT * FROM litter_logs WHERE litter_id = ? AND user_id = ? ORDER BY event_date DESC, created_at DESC').all(litter.id, uid).map((r: any) => ({
+      id: r.id,
+      litterId: r.litter_id,
+      userId: r.user_id,
+      eventType: r.event_type,
+      eventDate: r.event_date,
+      title: r.title,
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    }));
+
     const financials = db.prepare(`
       SELECT
         COALESCE(SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END), 0) as incomeCents,
@@ -139,16 +150,145 @@ export function createLittersRouter(db: DB): Router {
       FROM transactions WHERE user_id = ? AND litter_id = ?
     `).get(uid, litter.id) as any;
 
+    // Computed Litter Performance Metrics
+    const livingKits = kits.filter((k) => k.status !== 'died');
+    const baselineCount = Math.max(litter.bornAlive + litter.fosteredIn - litter.fosteredOut, kits.length);
+    const survivalPercent = baselineCount > 0 ? Math.round((livingKits.length / baselineCount) * 1000) / 10 : null;
+    const weighedLiving = livingKits.filter((k) => k.currentWeightGrams && k.currentWeightGrams > 0);
+    const totalLitterWeightGrams = weighedLiving.reduce((s, k) => s + (k.currentWeightGrams || 0), 0);
+    const avgKitWeightGrams = weighedLiving.length > 0 ? Math.round(totalLitterWeightGrams / weighedLiving.length) : null;
+    const butcheredWithWeights = kits.filter((k) => k.liveWeightGrams && k.dressedWeightGrams);
+    const totalLiveGrams = butcheredWithWeights.reduce((s, k) => s + (k.liveWeightGrams || 0), 0);
+    const totalDressedGrams = butcheredWithWeights.reduce((s, k) => s + (k.dressedWeightGrams || 0), 0);
+    const avgDressOutPercent = totalLiveGrams > 0 ? Math.round((totalDressedGrams / totalLiveGrams) * 1000) / 10 : null;
+
     res.json({
       litter,
       kits,
       tasks,
+      logs,
+      stats: {
+        livingCount: livingKits.length,
+        survivalPercent,
+        totalLitterWeightGrams: weighedLiving.length > 0 ? Math.round(totalLitterWeightGrams) : null,
+        avgKitWeightGrams,
+        butcheredCount: kits.filter((k) => k.status === 'butchered').length,
+        totalDressedGrams: totalDressedGrams > 0 ? Math.round(totalDressedGrams) : null,
+        avgDressOutPercent,
+      },
       financials: {
         incomeCents: Number(financials.incomeCents || 0),
         expenseCents: Number(financials.expenseCents || 0),
         netCents: Number(financials.incomeCents || 0) - Number(financials.expenseCents || 0),
       },
     });
+  });
+
+  // Batch weigh multiple kits in a litter at once
+  router.post('/litters/:id/batch-weights', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const litter = db.prepare('SELECT * FROM litters WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!litter) {
+      res.status(404).json({ error: 'Litter not found' });
+      return;
+    }
+    const recordedAt = String(req.body?.recordedAt || new Date().toISOString().slice(0, 10));
+    const notes = String(req.body?.notes || 'Batch litter weigh-in');
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+
+    let ageDays: number | null = null;
+    if (litter.kindle_date) {
+      const diffMs = new Date(recordedAt).getTime() - new Date(litter.kindle_date).getTime();
+      ageDays = Math.max(0, Math.round(diffMs / 86400000));
+    }
+
+    const insertWeight = db.prepare(
+      'INSERT INTO kit_weight_logs (id, kit_id, weight_grams, age_days, recorded_at, notes) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    const updateKitStmt = db.prepare('UPDATE kits SET current_weight_grams = ?, updated_at = ? WHERE id = ? AND litter_id = ? AND user_id = ?');
+    const now = new Date().toISOString();
+    let loggedCount = 0;
+
+    for (const item of entries) {
+      const grams = Number(item?.weightGrams);
+      if (!item?.kitId || !grams || grams <= 0) continue;
+      insertWeight.run(newId('kwg'), item.kitId, grams, ageDays, recordedAt, notes);
+      updateKitStmt.run(grams, now, item.kitId, litter.id, uid);
+      loggedCount += 1;
+    }
+
+    res.status(201).json({ loggedCount, ageDays });
+  });
+
+  // Litter Milestone / Observation Journal CRUD
+  router.post('/litters/:id/logs', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const litter = db.prepare('SELECT id FROM litters WHERE id = ? AND user_id = ?').get(req.params.id, uid);
+    if (!litter) {
+      res.status(404).json({ error: 'Litter not found' });
+      return;
+    }
+    const b = req.body || {};
+    if (!b.title) {
+      res.status(400).json({ error: 'Title is required' });
+      return;
+    }
+    const id = newId('llg');
+    const now = new Date().toISOString();
+    const eventDate = String(b.eventDate || now.slice(0, 10));
+    db.prepare(`
+      INSERT INTO litter_logs (id, litter_id, user_id, event_type, event_date, title, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, req.params.id, uid, b.eventType || 'note', eventDate, String(b.title).trim(), String(b.notes || ''), now);
+
+    res.status(201).json({
+      id,
+      litterId: req.params.id,
+      userId: uid,
+      eventType: b.eventType || 'note',
+      eventDate,
+      title: String(b.title).trim(),
+      notes: String(b.notes || ''),
+      createdAt: now,
+    });
+  });
+
+  router.put('/litter-logs/:logId', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM litter_logs WHERE id = ? AND user_id = ?').get(req.params.logId, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Litter log not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare('UPDATE litter_logs SET event_type = ?, event_date = ?, title = ?, notes = ? WHERE id = ? AND user_id = ?').run(
+      b.eventType ?? existing.event_type,
+      b.eventDate ?? existing.event_date,
+      b.title ?? existing.title,
+      b.notes ?? existing.notes,
+      existing.id,
+      uid
+    );
+    const updated = db.prepare('SELECT * FROM litter_logs WHERE id = ?').get(existing.id) as any;
+    res.json({
+      id: updated.id,
+      litterId: updated.litter_id,
+      userId: updated.user_id,
+      eventType: updated.event_type,
+      eventDate: updated.event_date,
+      title: updated.title,
+      notes: updated.notes || '',
+      createdAt: updated.created_at,
+    });
+  });
+
+  router.delete('/litter-logs/:logId', (req: AuthRequest, res) => {
+    const info = db.prepare('DELETE FROM litter_logs WHERE id = ? AND user_id = ?').run(req.params.logId, req.userId);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Litter log not found' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // Update litter (record palpation, kindling, weaning, optionally auto-generate kits)

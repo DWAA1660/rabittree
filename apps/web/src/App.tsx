@@ -19,6 +19,8 @@ import { ShowsPage } from './pages/ShowsPage';
 import { FinancesPage } from './pages/FinancesPage';
 import { CommunityPage } from './pages/CommunityPage';
 import { DeliveriesPage } from './pages/DeliveriesPage';
+import { BarnPage } from './pages/BarnPage';
+import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PublicPedigreePage } from './pages/PublicPedigreePage';
 import { PublicRabbitryPage } from './pages/PublicRabbitryPage';
@@ -84,10 +86,12 @@ export function App() {
             <Route path="/litters/:id" element={<LitterDetailPage />} />
             <Route path="/tasks" element={<TasksPage />} />
             <Route path="/deliveries" element={<DeliveriesPage />} />
+            <Route path="/barn" element={<BarnPage />} />
             <Route path="/cage-cards" element={<CageCardsPage />} />
             <Route path="/health" element={<HealthPage />} />
             <Route path="/shows" element={<ShowsPage />} />
             <Route path="/finances" element={<FinancesPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Check, Download, ExternalLink, Save } from 'lucide-react';
+import { Calendar, Check, Download, ExternalLink, Save, Upload } from 'lucide-react';
 import type { RabbitrySettings } from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -9,6 +9,28 @@ export function SettingsPage() {
   const [form, setForm] = useState<RabbitrySettings | null>(settings);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+  const [restoreMsg, setRestoreMsg] = useState('');
+
+  async function handleRestoreBackup(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRestoreMsg('');
+    setError('');
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await apiFetch<{ restoredRabbits: number; restoredLitters: number; restoredTransactions: number }>(
+        '/import/json',
+        { method: 'POST', body: JSON.stringify(parsed) }
+      );
+      setRestoreMsg(
+        `Restored ${res.restoredRabbits} rabbits, ${res.restoredLitters} litters, and ${res.restoredTransactions} transactions!`
+      );
+    } catch (err: any) {
+      setError(err.message || 'Invalid backup file');
+    }
+    e.target.value = '';
+  }
 
   if (!form) return null;
 
@@ -220,7 +242,16 @@ export function SettingsPage() {
           >
             <Download className="w-3.5 h-3.5" /> Finances CSV
           </button>
+          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer">
+            <Upload className="w-3.5 h-3.5" /> Restore JSON Backup
+            <input type="file" accept="application/json" onChange={handleRestoreBackup} className="hidden" />
+          </label>
         </div>
+        {restoreMsg && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+            {restoreMsg}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,507 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  Box,
+  Grid,
+  Minus,
+  Package,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  formatCurrency,
+  type BarnCage,
+  type CageType,
+  type InventoryCategory,
+  type InventoryItem,
+} from '@rabbittree/shared';
+import { apiFetch } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+
+const CAGE_TYPE_LABELS: Record<CageType, string> = {
+  breeder_doe: 'Breeder Doe',
+  breeder_buck: 'Breeder Buck',
+  grow_out: 'Grow-Out Pen',
+  kindling: 'Kindling Hutch',
+  quarantine: 'Quarantine / Isolation',
+  conditioning: 'Show Conditioning',
+};
+
+export function BarnPage() {
+  const { settings } = useAuth();
+  const [tab, setTab] = useState<'cages' | 'inventory'>('cages');
+  const [cages, setCages] = useState<BarnCage[]>([]);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+
+  // Cage modal
+  const [showCageModal, setShowCageModal] = useState(false);
+  const [editingCageId, setEditingCageId] = useState<string | null>(null);
+  const [cageForm, setCageForm] = useState({
+    code: '',
+    section: 'Show Row A',
+    cageType: 'breeder_doe' as CageType,
+    dimensions: '30" x 36"',
+    lastSanitizedAt: new Date().toISOString().slice(0, 10),
+    status: 'active' as BarnCage['status'],
+    notes: '',
+  });
+
+  // Inventory modal
+  const [showInvModal, setShowInvModal] = useState(false);
+  const [editingInvId, setEditingInvId] = useState<string | null>(null);
+  const [invForm, setInvForm] = useState({
+    name: '',
+    category: 'feed' as InventoryCategory,
+    quantity: '3',
+    unit: 'bags',
+    reorderLevel: '2',
+    unitCostDollars: '',
+    supplier: '',
+    notes: '',
+  });
+
+  async function load() {
+    const [c, inv] = await Promise.all([
+      apiFetch<BarnCage[]>('/barn/cages'),
+      apiFetch<InventoryItem[]>('/barn/inventory'),
+    ]);
+    setCages(c);
+    setInventory(inv);
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  function openEditCage(c: BarnCage) {
+    setEditingCageId(c.id);
+    setCageForm({
+      code: c.code,
+      section: c.section,
+      cageType: c.cageType,
+      dimensions: c.dimensions,
+      lastSanitizedAt: c.lastSanitizedAt || '',
+      status: c.status,
+      notes: c.notes,
+    });
+    setShowCageModal(true);
+  }
+
+  async function saveCage(e: React.FormEvent) {
+    e.preventDefault();
+    const payload = { ...cageForm, lastSanitizedAt: cageForm.lastSanitizedAt || null };
+    if (editingCageId) {
+      await apiFetch(`/barn/cages/${editingCageId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/barn/cages', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    setEditingCageId(null);
+    setShowCageModal(false);
+    setCageForm((f) => ({ ...f, code: '', notes: '' }));
+    load();
+  }
+
+  async function markSanitizedToday(cageId: string) {
+    await apiFetch(`/barn/cages/${cageId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ lastSanitizedAt: new Date().toISOString().slice(0, 10) }),
+    });
+    load();
+  }
+
+  async function deleteCage(cageId: string) {
+    if (!confirm('Delete this cage?')) return;
+    await apiFetch(`/barn/cages/${cageId}`, { method: 'DELETE' });
+    load();
+  }
+
+  function openEditInv(item: InventoryItem) {
+    setEditingInvId(item.id);
+    setInvForm({
+      name: item.name,
+      category: item.category,
+      quantity: String(item.quantity),
+      unit: item.unit,
+      reorderLevel: String(item.reorderLevel),
+      unitCostDollars: item.unitCostCents ? String(item.unitCostCents / 100) : '',
+      supplier: item.supplier,
+      notes: item.notes,
+    });
+    setShowInvModal(true);
+  }
+
+  async function saveInventory(e: React.FormEvent) {
+    e.preventDefault();
+    const payload = {
+      name: invForm.name,
+      category: invForm.category,
+      quantity: Number(invForm.quantity),
+      unit: invForm.unit,
+      reorderLevel: Number(invForm.reorderLevel),
+      unitCostCents: invForm.unitCostDollars ? Math.round(Number(invForm.unitCostDollars) * 100) : null,
+      supplier: invForm.supplier,
+      notes: invForm.notes,
+    };
+    if (editingInvId) {
+      await apiFetch(`/barn/inventory/${editingInvId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/barn/inventory', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    setEditingInvId(null);
+    setShowInvModal(false);
+    setInvForm({ name: '', category: 'feed', quantity: '3', unit: 'bags', reorderLevel: '2', unitCostDollars: '', supplier: '', notes: '' });
+    load();
+  }
+
+  async function adjustQuantity(id: string, delta: number) {
+    await apiFetch(`/barn/inventory/${id}`, { method: 'PUT', body: JSON.stringify({ delta }) });
+    load();
+  }
+
+  async function deleteInventory(id: string) {
+    if (!confirm('Delete this supply item?')) return;
+    await apiFetch(`/barn/inventory/${id}`, { method: 'DELETE' });
+    load();
+  }
+
+  const occupiedCount = cages.filter((c) => (c.occupants || []).length > 0).length;
+  const lowStockItems = inventory.filter((i) => i.quantity <= i.reorderLevel);
+
+  // Group cages by section
+  const sections = new Map<string, BarnCage[]>();
+  for (const c of cages) {
+    const key = c.section || 'Main Barn';
+    const list = sections.get(key) ?? [];
+    list.push(c);
+    sections.set(key, list);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Barn Cages &amp; Feed Inventory</h1>
+          <p className="text-sm text-stone-600">
+            Visual cage occupancy map, sanitization tracker, and feed/hay/medical supply inventory.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => { setEditingCageId(null); setShowCageModal(true); }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-xs font-bold text-[#1B4332] cursor-pointer"
+          >
+            <Grid className="w-4 h-4" /> + Add Cage
+          </button>
+          <button
+            onClick={() => { setEditingInvId(null); setShowInvModal(true); }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Add Supply Item
+          </button>
+        </div>
+      </div>
+
+      {lowStockItems.length > 0 && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="text-sm text-amber-900">
+            <div className="font-bold">Low Stock Reorder Alert ({lowStockItems.length})</div>
+            <div className="text-xs mt-0.5">
+              {lowStockItems.map((i) => `${i.name} (${i.quantity} ${i.unit} left)`).join(' • ')}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="flex gap-1.5">
+        <button
+          onClick={() => setTab('cages')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            tab === 'cages' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+          }`}
+        >
+          <Box className="w-3.5 h-3.5" /> Cage &amp; Hutch Map ({occupiedCount}/{cages.length} occupied)
+        </button>
+        <button
+          onClick={() => setTab('inventory')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            tab === 'inventory' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+          }`}
+        >
+          <Package className="w-3.5 h-3.5" /> Feed &amp; Supply Inventory ({inventory.length})
+        </button>
+      </div>
+
+      {/* TAB 1: CAGES */}
+      {tab === 'cages' && (
+        <div className="space-y-6">
+          {cages.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
+              No cages mapped yet. Click <strong>+ Add Cage</strong> to map your barn rows and automatically track rabbit occupancy!
+            </div>
+          ) : (
+            Array.from(sections.entries()).map(([sectionName, list]) => (
+              <section key={sectionName} className="space-y-3">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-stone-500">{sectionName}</h2>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {list.map((c) => {
+                    const occupants = c.occupants || [];
+                    const isEmpty = occupants.length === 0;
+                    const daysSinceSanitized = c.lastSanitizedAt
+                      ? Math.floor((Date.now() - new Date(c.lastSanitizedAt).getTime()) / 86400000)
+                      : null;
+                    const needsClean = daysSinceSanitized !== null && daysSinceSanitized >= 14;
+
+                    return (
+                      <div
+                        key={c.id}
+                        className={`bg-white rounded-2xl border p-4 space-y-3 ${
+                          c.status === 'quarantine'
+                            ? 'border-amber-300 bg-amber-50/30'
+                            : isEmpty
+                              ? 'border-dashed border-stone-300'
+                              : 'border-[#E5E2D8]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-extrabold text-base text-[#1C241E]">{c.code}</span>
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
+                                {CAGE_TYPE_LABELS[c.cageType]}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-500 mt-0.5">
+                              {c.dimensions || 'Standard'} •{' '}
+                              {c.lastSanitizedAt ? (
+                                <span className={needsClean ? 'text-amber-700 font-semibold' : ''}>
+                                  Cleaned {c.lastSanitizedAt} ({daysSinceSanitized}d ago)
+                                </span>
+                              ) : (
+                                'Not sanitized yet'
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button onClick={() => openEditCage(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit cage">
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button onClick={() => deleteCage(c.id)} className="p-1 text-stone-300 hover:text-red-500 cursor-pointer" title="Delete cage">
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Live Occupants */}
+                        {isEmpty ? (
+                          <div className="p-2.5 rounded-xl bg-stone-50 text-xs text-stone-400 text-center">
+                            Empty / Available
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {occupants.map((o) => (
+                              <Link
+                                key={o.id}
+                                to={`/rabbits/${o.id}`}
+                                className="flex items-center justify-between p-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-xs"
+                              >
+                                <span className="font-bold text-[#1B4332]">
+                                  {o.sex === 'buck' ? '♂️' : o.sex === 'doe' ? '♀️' : '🐇'} {o.name}
+                                </span>
+                                <span className="font-mono text-[11px] text-[#2D6A4F]">{o.tattoo || o.breed}</span>
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+
+                        {c.notes && <p className="text-[11px] text-stone-500">{c.notes}</p>}
+
+                        <div className="pt-1 flex justify-end">
+                          <button
+                            onClick={() => markSanitizedToday(c.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-[#EDF6F0] hover:text-[#1B4332] text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Sparkles className="w-3 h-3" /> Sanitized Today
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: INVENTORY */}
+      {tab === 'inventory' && (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {inventory.length === 0 ? (
+            <div className="sm:col-span-2 lg:col-span-3 bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
+              No feed or supplies tracked yet. Click <strong>+ Add Supply Item</strong> to track pellets, hay, shavings, and medications!
+            </div>
+          ) : (
+            inventory.map((item) => {
+              const isLow = item.quantity <= item.reorderLevel;
+              return (
+                <div
+                  key={item.id}
+                  className={`bg-white rounded-2xl border p-4 flex flex-col justify-between space-y-3 ${
+                    isLow ? 'border-amber-400 bg-amber-50/30' : 'border-[#E5E2D8]'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
+                            {item.category}
+                          </span>
+                          {isLow && (
+                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                              Low Stock
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-bold text-sm text-[#1C241E] mt-1">{item.name}</h3>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => openEditInv(item)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit item">
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button onClick={() => deleteInventory(item.id)} className="p-1 text-stone-300 hover:text-red-500 cursor-pointer" title="Delete item">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-stone-500">
+                      Reorder at: ≤ {item.reorderLevel} {item.unit}
+                      {item.unitCostCents ? ` • ${formatCurrency(item.unitCostCents, settings?.currency)}/${item.unit}` : ''}
+                    </div>
+                    {item.supplier && <div className="text-xs text-stone-500">Supplier: {item.supplier}</div>}
+                    {item.notes && <p className="text-[11px] text-stone-500">{item.notes}</p>}
+                  </div>
+
+                  <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
+                    <div className="text-lg font-extrabold text-[#1C241E]">
+                      {item.quantity} <span className="text-xs font-medium text-stone-500">{item.unit}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => adjustQuantity(item.id, -1)}
+                        className="w-8 h-8 rounded-lg bg-stone-100 hover:bg-stone-200 flex items-center justify-center cursor-pointer"
+                        title="Use 1"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => adjustQuantity(item.id, 1)}
+                        className="w-8 h-8 rounded-lg bg-[#1B4332] hover:bg-[#2D6A4F] text-white flex items-center justify-center cursor-pointer"
+                        title="Restock +1"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* Cage Modal */}
+      {showCageModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">{editingCageId ? 'Edit Cage' : 'Add Barn Cage'}</h3>
+              <button onClick={() => setShowCageModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveCage} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <input required placeholder="Cage # (e.g. A-05) *" value={cageForm.code} onChange={(e) => setCageForm({ ...cageForm, code: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+                <input placeholder="Section / Row" value={cageForm.section} onChange={(e) => setCageForm({ ...cageForm, section: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={cageForm.cageType} onChange={(e) => setCageForm({ ...cageForm, cageType: e.target.value as CageType })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                  {(Object.keys(CAGE_TYPE_LABELS) as CageType[]).map((t) => (
+                    <option key={t} value={t}>{CAGE_TYPE_LABELS[t]}</option>
+                  ))}
+                </select>
+                <input placeholder='Dimensions (30" x 36")' value={cageForm.dimensions} onChange={(e) => setCageForm({ ...cageForm, dimensions: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={cageForm.status} onChange={(e) => setCageForm({ ...cageForm, status: e.target.value as any })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                  <option value="active">Active</option>
+                  <option value="quarantine">Quarantine</option>
+                  <option value="maintenance">Maintenance</option>
+                </select>
+                <input type="date" value={cageForm.lastSanitizedAt} onChange={(e) => setCageForm({ ...cageForm, lastSanitizedAt: e.target.value })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
+              </div>
+              <textarea rows={2} placeholder="Notes (baby saver wire, rest mats, J-feeder)..." value={cageForm.notes} onChange={(e) => setCageForm({ ...cageForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setShowCageModal(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Cage</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Inventory Modal */}
+      {showInvModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">{editingInvId ? 'Edit Supply Item' : 'Add Feed / Supply Item'}</h3>
+              <button onClick={() => setShowInvModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveInventory} className="space-y-3">
+              <input required placeholder="Item Name (e.g. 16% Rabbit Pellets 50lb) *" value={invForm.name} onChange={(e) => setInvForm({ ...invForm, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <div className="grid grid-cols-2 gap-2">
+                <select value={invForm.category} onChange={(e) => setInvForm({ ...invForm, category: e.target.value as InventoryCategory })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                  <option value="feed">Feed / Pellets</option>
+                  <option value="hay">Hay / Forage</option>
+                  <option value="bedding">Bedding / Shavings</option>
+                  <option value="medical">Medical / Supplements</option>
+                  <option value="equipment">Cages / Equipment</option>
+                  <option value="supplies">Supplies</option>
+                  <option value="other">Other</option>
+                </select>
+                <input placeholder="Unit (bags, bales, bottles)" value={invForm.unit} onChange={(e) => setInvForm({ ...invForm, unit: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">On Hand</label>
+                  <input type="number" step="0.5" min="0" value={invForm.quantity} onChange={(e) => setInvForm({ ...invForm, quantity: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Reorder At</label>
+                  <input type="number" step="0.5" min="0" value={invForm.reorderLevel} onChange={(e) => setInvForm({ ...invForm, reorderLevel: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Cost ($/unit)</label>
+                  <input type="number" step="0.01" min="0" value={invForm.unitCostDollars} onChange={(e) => setInvForm({ ...invForm, unitCostDollars: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+              </div>
+              <input placeholder="Supplier / Feed Store" value={invForm.supplier} onChange={(e) => setInvForm({ ...invForm, supplier: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <textarea rows={2} placeholder="Storage location, batch notes..." value={invForm.notes} onChange={(e) => setInvForm({ ...invForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setShowInvModal(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Item</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

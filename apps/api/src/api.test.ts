@@ -334,4 +334,54 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(communityRoutes.status).toBe(200);
     expect(communityRoutes.body.some((r: any) => r.id === routeId)).toBe(true);
   });
+
+  it('supports litter journal logs, batch kit weigh-ins, barn cages, inventory, and production reports', async () => {
+    const logRes = await request(app)
+      .post(`/api/v1/litters/${litterId}/logs`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ eventType: 'eyes_opened', eventDate: '2026-11-11', title: 'All 4 kits opened eyes' });
+    expect(logRes.status).toBe(201);
+
+    const batchRes = await request(app)
+      .post(`/api/v1/litters/${litterId}/batch-weights`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        recordedAt: '2026-12-06',
+        entries: [{ kitId, weightGrams: 710 }],
+      });
+    expect(batchRes.status).toBe(201);
+    expect(batchRes.body.loggedCount).toBe(1);
+
+    const cageRes = await request(app)
+      .post('/api/v1/barn/cages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: 'C-01', section: 'Show Row C', cageType: 'breeder_buck' });
+    expect(cageRes.status).toBe(201);
+
+    const cagesList = await request(app)
+      .get('/api/v1/barn/cages')
+      .set('Authorization', `Bearer ${token}`);
+    expect(cagesList.status).toBe(200);
+    expect(cagesList.body.some((c: any) => c.code === 'C-01')).toBe(true);
+
+    const invRes = await request(app)
+      .post('/api/v1/barn/inventory')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: '18% Breeder Pellets', category: 'feed', quantity: 5, unit: 'bags', reorderLevel: 2 });
+    expect(invRes.status).toBe(201);
+
+    const decRes = await request(app)
+      .put(`/api/v1/barn/inventory/${invRes.body.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ delta: -1 });
+    expect(decRes.status).toBe(200);
+    expect(decRes.body.quantity).toBe(4);
+
+    const repRes = await request(app)
+      .get('/api/v1/reports/production')
+      .set('Authorization', `Bearer ${token}`);
+    expect(repRes.status).toBe(200);
+    expect(repRes.body.overview.totalLitters).toBeGreaterThanOrEqual(3);
+    expect(repRes.body.breederLeaderboard.length).toBeGreaterThanOrEqual(2);
+  });
 });

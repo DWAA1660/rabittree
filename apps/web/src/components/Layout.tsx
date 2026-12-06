@@ -3,11 +3,13 @@ import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
   Award,
   Baby,
+  BarChart3,
   BookOpen,
   CalendarCheck,
   DollarSign,
   ExternalLink,
   GitFork,
+  Grid,
   HeartPulse,
   HelpCircle,
   Home,
@@ -36,10 +38,12 @@ const NAV_ITEMS = [
   { to: '/ocr-import', label: 'OCR Photo Import', icon: ScanLine },
   { to: '/tasks', label: 'Tasks & Chains', icon: CalendarCheck },
   { to: '/deliveries', label: 'Routes & Pickups', icon: Truck },
+  { to: '/barn', label: 'Barn & Inventory', icon: Grid },
   { to: '/cage-cards', label: 'Cage Cards & QR', icon: QrCode },
   { to: '/health', label: 'Health', icon: HeartPulse },
   { to: '/shows', label: 'Shows & Legs', icon: Award },
   { to: '/finances', label: 'Finances & CRM', icon: DollarSign },
+  { to: '/reports', label: 'Reports & Yield', icon: BarChart3 },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 

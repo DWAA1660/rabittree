@@ -321,4 +321,36 @@ export function seedDemoRabbitry(db: DB, userId: string): void {
     'Bringing printed 4-gen pedigree + transition bag of pellets.',
     now
   );
+
+  // Sample Litter Observation Journal entries
+  const insertLitterLog = db.prepare(`
+    INSERT INTO litter_logs (id, litter_id, user_id, event_type, event_date, title, notes, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertLitterLog.run(newId('llg'), litter1, userId, 'fur_pulled', addDays(kindle1, -1), 'Clover built a dense fur nest', 'Plenty of hay and pulled fur lined neatly in the back of the box.', now);
+  insertLitterLog.run(newId('llg'), litter1, userId, 'eyes_opened', addDays(kindle1, 10), 'All 5 kits opened eyes cleanly', 'Zero nest box eye issues; clean bright eyes across the whole litter.', now);
+  insertLitterLog.run(newId('llg'), litter1, userId, 'out_of_nest', addDays(kindle1, 16), 'Kits exploring cage & nibbling hay/pellets', 'Removed nest box after checking everyone could reach the water crock.', now);
+
+  // Sample Barn Cages
+  const insertCage = db.prepare(`
+    INSERT INTO barn_cages (id, user_id, code, section, cage_type, dimensions, last_sanitized_at, status, notes, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertCage.run(newId('cge'), userId, 'A-01', 'Show Row A', 'breeder_buck', '24" x 30"', addDays(today, -6), 'active', 'Solid floor rest mat installed', now);
+  insertCage.run(newId('cge'), userId, 'A-02', 'Show Row A', 'breeder_doe', '30" x 30"', addDays(today, -12), 'active', 'Baby saver wire installed', now);
+  insertCage.run(newId('cge'), userId, 'A-03', 'Show Row A', 'breeder_doe', '30" x 30"', addDays(today, -18), 'active', '', now);
+  insertCage.run(newId('cge'), userId, 'A-04', 'Show Row A', 'grow_out', '30" x 36"', addDays(today, -4), 'active', 'Junior grow-out & sales cage', now);
+  insertCage.run(newId('cge'), userId, 'B-01', 'Meat Row B', 'breeder_buck', '30" x 36"', addDays(today, -9), 'active', 'Heavy 14-gauge floor wire', now);
+  insertCage.run(newId('cge'), userId, 'B-02', 'Meat Row B', 'kindling', '30" x 42"', addDays(today, -15), 'active', 'Extra room for 8–10 kit New Zealand litters', now);
+  insertCage.run(newId('cge'), userId, 'Q-01', 'Isolation', 'quarantine', '24" x 30"', addDays(today, -2), 'quarantine', '30-day isolation hutch for incoming stock', now);
+
+  // Sample Feed & Supply Inventory
+  const insertInv = db.prepare(`
+    INSERT INTO inventory_items (id, user_id, name, category, quantity, unit, reorder_level, unit_cost_cents, supplier, last_restocked_at, notes, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertInv.run(newId('inv'), userId, '16% Show Rabbit Pellets (50 lb)', 'feed', 2, 'bags', 2, 1850, 'Countryside Feed & Mill', addDays(today, -14), 'Reorder when down to 2 bags!', now);
+  insertInv.run(newId('inv'), userId, '2nd Cutting Timothy Hay', 'hay', 4, 'bales', 2, 1200, 'Local Hay Farm', addDays(today, -20), 'Stored dry in barn loft', now);
+  insertInv.run(newId('inv'), userId, 'Kiln-Dried Pine Shavings', 'bedding', 3, 'bags', 1, 750, 'Countryside Feed & Mill', addDays(today, -10), 'For trays & nest boxes', now);
+  insertInv.run(newId('inv'), userId, 'Ivermectin 1% + 1mL Syringes', 'medical', 1, 'bottle', 1, 2400, 'Valley Exotics Vet', addDays(today, -30), 'Check expiration before show season', now);
 }
