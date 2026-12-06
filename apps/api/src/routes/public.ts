@@ -76,8 +76,33 @@ export function createPublicRouter(db: DB): Router {
       ORDER BY r.updated_at DESC
     `).all(settings.userId).map(mapRabbit);
 
+    const posts = db.prepare(`
+      SELECT p.*,
+        (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) as likes_count,
+        (SELECT COUNT(*) FROM post_comments pc WHERE pc.post_id = p.id) as comments_count
+      FROM community_posts p
+      WHERE p.user_id = ?
+      ORDER BY p.created_at DESC
+      LIMIT 12
+    `).all(settings.userId).map((p: any) => ({
+      id: p.id,
+      postType: p.post_type,
+      title: p.title,
+      body: p.body,
+      photoUrl: p.photo_url,
+      breedTag: p.breed_tag,
+      likesCount: Number(p.likes_count || 0),
+      commentsCount: Number(p.comments_count || 0),
+      createdAt: p.created_at,
+    }));
+
+    const followersCount = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM rabbitry_connections WHERE following_user_id = ?').get(settings.userId) as any)?.c || 0
+    );
+
     res.json({
       rabbitry: {
+        userId: settings.userId,
         name: settings.name,
         slug: settings.slug,
         prefix: settings.prefix,
@@ -90,8 +115,10 @@ export function createPublicRouter(db: DB): Router {
         bio: settings.bio,
         weightUnit: settings.weightUnit,
         currency: settings.currency,
+        followersCount,
       },
       availableRabbits,
+      posts,
     });
   });
 

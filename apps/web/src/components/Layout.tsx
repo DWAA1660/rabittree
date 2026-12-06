@@ -14,6 +14,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   QrCode,
   Rabbit as RabbitIcon,
   ScanLine,
@@ -27,6 +28,7 @@ import { PageHelpBanner } from './PageHelpBanner';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/community', label: 'Community', icon: MessageSquare },
   { to: '/rabbits', label: 'Breeders', icon: RabbitIcon },
   { to: '/litters', label: 'Litters & Kits', icon: Baby },
   { to: '/pedigrees', label: 'Pedigrees & Lab', icon: GitFork },

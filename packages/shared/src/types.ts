@@ -304,3 +304,93 @@ export interface PedigreeAnalysis {
     contributionPercent: number;
   }>;
 }
+
+export type CommunityPostType =
+  | 'update'
+  | 'for_sale'
+  | 'litter_announcement'
+  | 'show_win'
+  | 'question'
+  | 'transport';
+
+export interface PostComment {
+  id: string;
+  postId: string;
+  userId: string;
+  authorRabbitryName: string;
+  authorSlug: string;
+  authorOwnerName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface CommunityPost {
+  id: string;
+  userId: string;
+  authorRabbitryName: string;
+  authorSlug: string;
+  authorOwnerName: string;
+  authorLocation: string;
+  postType: CommunityPostType;
+  title: string;
+  body: string;
+  photoUrl: string | null;
+  rabbitId: string | null;
+  rabbitSummary: {
+    id: string;
+    prefix: string;
+    name: string;
+    breed: string;
+    variety: string;
+    sex: Sex;
+    priceCents: number | null;
+    shareToken: string;
+    photoUrl: string | null;
+  } | null;
+  breedTag: string;
+  locationTag: string;
+  likesCount: number;
+  likedByMe: boolean;
+  commentsCount: number;
+  comments: PostComment[];
+  isFollowingAuthor: boolean;
+  createdAt: string;
+}
+
+export interface BreederDirectoryItem {
+  userId: string;
+  rabbitryName: string;
+  slug: string;
+  prefix: string;
+  ownerName: string;
+  location: string;
+  bio: string;
+  arbaNumber: string;
+  breeds: string[];
+  forSaleCount: number;
+  postsCount: number;
+  followersCount: number;
+  isFollowing: boolean;
+  isMe: boolean;
+}
+
+export interface DirectMessage {
+  id: string;
+  senderUserId: string;
+  recipientUserId: string;
+  rabbitId: string | null;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface MessageThread {
+  otherUserId: string;
+  rabbitryName: string;
+  slug: string;
+  ownerName: string;
+  location: string;
+  lastMessage: string;
+  lastMessageAt: string;
+  unreadCount: number;
+}

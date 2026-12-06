@@ -302,5 +302,55 @@ export function runMigrations(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_tx_user_date ON transactions(user_id, date);
+
+    CREATE TABLE IF NOT EXISTS community_posts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      post_type TEXT NOT NULL DEFAULT 'update',
+      title TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL,
+      photo_url TEXT,
+      rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      breed_tag TEXT NOT NULL DEFAULT '',
+      location_tag TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_posts_created ON community_posts(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_posts_user ON community_posts(user_id);
+
+    CREATE TABLE IF NOT EXISTS post_likes (
+      post_id TEXT NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (post_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS post_comments (
+      id TEXT PRIMARY KEY,
+      post_id TEXT NOT NULL REFERENCES community_posts(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_comments_post ON post_comments(post_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS rabbitry_connections (
+      follower_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      following_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (follower_user_id, following_user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS direct_messages (
+      id TEXT PRIMARY KEY,
+      sender_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      recipient_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      body TEXT NOT NULL,
+      read_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_dm_pair ON direct_messages(sender_user_id, recipient_user_id, created_at);
   `);
 }

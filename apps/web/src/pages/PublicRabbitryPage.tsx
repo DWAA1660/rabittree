@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { GitFork, Mail, MapPin, Phone } from 'lucide-react';
+import { GitFork, Mail, MapPin, MessageSquare, Phone, Users } from 'lucide-react';
 import { formatCurrency, formatWeight, type Rabbit, type WeightUnit } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
 interface PublicRabbitryPayload {
   rabbitry: {
+    userId: string;
     name: string;
     slug: string;
     prefix: string;
@@ -17,12 +19,25 @@ interface PublicRabbitryPayload {
     bio: string;
     weightUnit: WeightUnit;
     currency: string;
+    followersCount?: number;
   };
   availableRabbits: Rabbit[];
+  posts?: Array<{
+    id: string;
+    postType: string;
+    title: string;
+    body: string;
+    photoUrl: string | null;
+    breedTag: string;
+    likesCount: number;
+    commentsCount: number;
+    createdAt: string;
+  }>;
 }
 
 export function PublicRabbitryPage() {
   const { slug } = useParams();
+  const { user } = useAuth();
   const [data, setData] = useState<PublicRabbitryPayload | null>(null);
   const [error, setError] = useState('');
 
@@ -40,34 +55,48 @@ export function PublicRabbitryPage() {
     return <div className="min-h-screen flex items-center justify-center text-stone-500">Loading rabbitry showcase...</div>;
   }
 
-  const { rabbitry, availableRabbits } = data;
+  const { rabbitry, availableRabbits, posts = [] } = data;
 
   return (
     <div className="min-h-screen bg-[#F6F5F0]">
       <header className="bg-[#1B4332] text-white py-10 px-4">
-        <div className="max-w-5xl mx-auto space-y-3">
-          <div className="text-xs uppercase tracking-widest text-[#B7E4C7] font-bold">
-            RabbitTree Breeder Showcase {rabbitry.arbaNumber ? `• ARBA #${rabbitry.arbaNumber}` : ''}
-          </div>
-          <h1 className="text-3xl font-bold">{rabbitry.name}</h1>
-          {rabbitry.bio && <p className="text-sm text-[#D8F3DC] max-w-2xl">{rabbitry.bio}</p>}
-          <div className="flex flex-wrap gap-4 text-xs text-[#D8F3DC] pt-1">
-            {rabbitry.location && (
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-3">
+            <div className="text-xs uppercase tracking-widest text-[#B7E4C7] font-bold">
+              RabbitTree Breeder Showcase {rabbitry.arbaNumber ? `• ARBA #${rabbitry.arbaNumber}` : ''}
+            </div>
+            <h1 className="text-3xl font-bold">{rabbitry.name}</h1>
+            {rabbitry.bio && <p className="text-sm text-[#D8F3DC] max-w-2xl">{rabbitry.bio}</p>}
+            <div className="flex flex-wrap gap-4 text-xs text-[#D8F3DC] pt-1">
+              {rabbitry.location && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5" /> {rabbitry.location}
+                </span>
+              )}
+              {rabbitry.email && (
+                <a href={`mailto:${rabbitry.email}`} className="inline-flex items-center gap-1 hover:underline">
+                  <Mail className="w-3.5 h-3.5" /> {rabbitry.email}
+                </a>
+              )}
+              {rabbitry.phone && (
+                <span className="inline-flex items-center gap-1">
+                  <Phone className="w-3.5 h-3.5" /> {rabbitry.phone}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1">
-                <MapPin className="w-3.5 h-3.5" /> {rabbitry.location}
+                <Users className="w-3.5 h-3.5" /> {rabbitry.followersCount || 0} connected
               </span>
-            )}
-            {rabbitry.email && (
-              <a href={`mailto:${rabbitry.email}`} className="inline-flex items-center gap-1 hover:underline">
-                <Mail className="w-3.5 h-3.5" /> {rabbitry.email}
-              </a>
-            )}
-            {rabbitry.phone && (
-              <span className="inline-flex items-center gap-1">
-                <Phone className="w-3.5 h-3.5" /> {rabbitry.phone}
-              </span>
-            )}
+            </div>
           </div>
+
+          {user && user.id !== rabbitry.userId && (
+            <Link
+              to={`/community?tab=messages&message=${rabbitry.userId}`}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#D8F3DC] text-[#1B4332] text-xs font-bold hover:bg-white shrink-0"
+            >
+              <MessageSquare className="w-4 h-4" /> Message Rabbitry
+            </Link>
+          )}
         </div>
       </header>
 
@@ -121,6 +150,29 @@ export function PublicRabbitryPage() {
               </div>
             ))}
           </div>
+        )}
+
+        {posts.length > 0 && (
+          <section className="space-y-4 pt-4">
+            <h2 className="text-xl font-bold text-[#1C241E]">Recent Barn Posts ({posts.length})</h2>
+            <div className="grid md:grid-cols-2 gap-4">
+              {posts.map((p) => (
+                <div key={p.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold uppercase text-[#1B4332]">
+                      {p.breedTag ? `#${p.breedTag}` : p.postType.replace('_', ' ')}
+                    </span>
+                    <span className="text-stone-400">{p.createdAt.slice(0, 10)}</span>
+                  </div>
+                  {p.title && <h3 className="font-bold text-sm text-[#1C241E]">{p.title}</h3>}
+                  <p className="text-xs text-stone-600 whitespace-pre-wrap">{p.body}</p>
+                  {p.photoUrl && (
+                    <img src={apiUrl(p.photoUrl)} alt={p.title || 'Post'} className="rounded-xl max-h-56 w-full object-cover" />
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
         )}
       </main>
     </div>

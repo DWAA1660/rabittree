@@ -209,4 +209,77 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(pedRes.body.tree.sire.name).toBe('Creekside Blaze');
     expect(pedRes.body.tree.dam.name).toBe('Creekside Starlight');
   });
+
+  it('lets rabbitries publish posts, like, comment, connect, and send direct messages', async () => {
+    // Register a second rabbitry to test cross-rabbitry community interactions
+    const user2Res = await request(app)
+      .post('/api/v1/auth/register')
+      .send({
+        email: 'owner@sunburstlops.test',
+        password: 'password123',
+        ownerName: 'Sarah Jenkins',
+        rabbitryName: 'Sunburst Lops',
+        prefix: 'Sunburst',
+      });
+    expect(user2Res.status).toBe(201);
+    const token2 = user2Res.body.token;
+    const user2Id = user2Res.body.user.id;
+
+    // User 2 creates a post
+    const postRes = await request(app)
+      .post('/api/v1/community/posts')
+      .set('Authorization', `Bearer ${token2}`)
+      .send({
+        postType: 'litter_announcement',
+        title: '6 Healthy Holland Lop Kits Kindled!',
+        body: 'Just checked the nest box — 6 vigorous torts and brokens with full bellies.',
+        breedTag: 'Holland Lop',
+      });
+    expect(postRes.status).toBe(201);
+    const postId = postRes.body.id;
+
+    // User 1 connects/follows User 2, likes the post, comments, and sends a direct message
+    const connectRes = await request(app)
+      .post(`/api/v1/community/connect/${user2Id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(connectRes.status).toBe(200);
+    expect(connectRes.body.following).toBe(true);
+
+    const likeRes = await request(app)
+      .post(`/api/v1/community/posts/${postId}/like`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(likeRes.status).toBe(200);
+    expect(likeRes.body.likesCount).toBe(1);
+
+    const commentRes = await request(app)
+      .post(`/api/v1/community/posts/${postId}/comments`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ body: 'Congrats Sarah! Let us know if you have a broken doe available.' });
+    expect(commentRes.status).toBe(201);
+
+    const feedRes = await request(app)
+      .get('/api/v1/community/posts?tab=following&breed=Holland%20Lop')
+      .set('Authorization', `Bearer ${token}`);
+    expect(feedRes.status).toBe(200);
+    expect(feedRes.body.some((p: any) => p.id === postId && p.likesCount === 1 && p.commentsCount === 1)).toBe(true);
+
+    const breedsRes = await request(app)
+      .get('/api/v1/community/breeds')
+      .set('Authorization', `Bearer ${token}`);
+    expect(breedsRes.status).toBe(200);
+    expect(breedsRes.body.some((g: any) => g.breed === 'Holland Lop' && g.postsCount >= 1)).toBe(true);
+
+    const msgRes = await request(app)
+      .post('/api/v1/community/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ recipientUserId: user2Id, body: 'Hi Sarah! Are you heading to the Greeley show?' });
+    expect(msgRes.status).toBe(201);
+
+    const threadsRes = await request(app)
+      .get('/api/v1/community/messages/threads')
+      .set('Authorization', `Bearer ${token2}`);
+    expect(threadsRes.status).toBe(200);
+    expect(threadsRes.body).toHaveLength(1);
+    expect(threadsRes.body[0].unreadCount).toBe(1);
+  });
 });

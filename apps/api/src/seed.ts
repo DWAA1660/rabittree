@@ -239,4 +239,35 @@ export function seedDemoRabbitry(db: DB, userId: string): void {
   insertTx.run(newId('txn'), userId, 'income', 'Manure & Compost', 4500, addDays(today, -12), '3 sacks garden rabbit gold fertilizer', null, null, null, now);
   insertTx.run(newId('txn'), userId, 'income', 'Rabbit Sales', 12500, addDays(today, -5), 'Deposit on L-2026-01 Broken Black Tort doe', doe1, litter1, c1, now);
   insertTx.run(newId('txn'), userId, 'expense', 'Hay & Bedding', 2200, addDays(today, -3), 'Pine shavings & nest box straw', null, litter2, c2, now);
+
+  // Sample community posts so demo accounts immediately see rich posts in the Barn Feed
+  const insertPost = db.prepare(`
+    INSERT INTO community_posts (
+      id, user_id, post_type, title, body, rabbit_id, breed_tag, location_tag, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  insertPost.run(
+    newId('pst'),
+    userId,
+    'for_sale',
+    'Broken Blue Tort Holland Lop Junior Doe Available',
+    'Juniper is ready for her new barn! Sweet temperament, nice compact shoulders, and full multi-generation pedigree attached below. Message us if you would like to reserve or coordinate show transport.',
+    junior1,
+    'Holland Lop',
+    'Colorado Front Range',
+    now,
+    now
+  );
+  insertPost.run(
+    newId('pst'),
+    userId,
+    'show_win',
+    'Bramble earned his 3rd ARBA Leg!',
+    'Thrilled to share that Meadowbrook Bramble took BOS in a competitive 22-rabbit Holland Lop class at the Front Range Fall Classic — officially qualifying for Grand Champion!',
+    buck1,
+    'Holland Lop',
+    'Greeley, CO',
+    now,
+    now
+  );
 }

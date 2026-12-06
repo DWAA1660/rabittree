@@ -36,6 +36,21 @@ export interface PageHelpGuide {
 
 export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   {
+    id: 'community-connect',
+    title: 'Rabbitry Posts, Breeder Network & Messaging',
+    badge: 'New',
+    category: 'Business & Mobile',
+    summary:
+      'Share barn updates, litter announcements, show wins, and available rabbits — follow other rabbitries and message breeders directly.',
+    highlights: [
+      'Browse the All Breeds feed or jump into Breed-Specific Groups (Holland Lop, Mini Rex, New Zealand, 50+ ARBA breeds)',
+      'Publish posts with photos and clickable linked rabbit cards (with live 8-gen pedigrees)',
+      'Connect with other rabbitries in the Breeder Directory and message breeders directly',
+    ],
+    route: '/community',
+    isNew: true,
+  },
+  {
     id: 'herd-management',
     title: 'Complete Herd & Breeder Profiles',
     badge: 'Everbreed Parity',
@@ -194,6 +209,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.4.0',
+    date: '2026-12-06',
+    title: 'Rabbitry Community Feed, Breeder Connections & Direct Messages',
+    items: [
+      'Added Community Barn Feed with an "All Breeds" group plus dedicated Breed Groups so breeders can filter and post by breed',
+      'Added post composer supporting photos, clickable linked rabbit cards, likes, and comments',
+      'Added Breeder Directory to discover/connect with other rabbitries, Direct Messaging, and posts on Public Showcase pages (/r/slug)',
+    ],
+  },
+  {
     version: '0.3.0',
     date: '2026-12-06',
     title: 'Feature Showcase Home Page & Interactive Help Center',
@@ -239,6 +264,22 @@ export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
     tips: [
       'Every KPI card is clickable — click Active Herd, Active Litters, Barn Tasks, or Net Profit to jump directly to that section.',
       'If you lose Wi-Fi in the barn, RabbitTree switches to Offline Barn Mode so you can still view cached records.',
+    ],
+  },
+  {
+    routePattern: '/community',
+    title: 'Community Feed, Connections & Direct Messages',
+    shortDescription:
+      'Publish updates from your rabbitry, discover and follow other breeders, comment on posts, and message rabbitries directly.',
+    steps: [
+      'Use the Breed Groups panel on the left to view the "All Breeds" feed or filter into a specific ARBA Breed Group (e.g. Holland Lop, New Zealand, Mini Rex).',
+      'Use the Post Composer to share updates, litter announcements, show wins, for-sale rabbits, questions, or transport requests with photos and linked rabbit cards.',
+      'Open the "Connect" tab to search rabbitries by breed or location and click "Connect" to follow their posts.',
+      'Use the "Messages" tab (or click "Message" on any rabbitry) to chat directly with other breeders about sales, stud services, or transport.',
+    ],
+    tips: [
+      'Posts you publish here also appear automatically on your public rabbitry showcase page (/r/your-slug).',
+      'Switch the feed filter to "Following" to focus strictly on updates from rabbitries you connected with.',
     ],
   },
   {
