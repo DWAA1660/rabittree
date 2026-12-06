@@ -2,6 +2,8 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
+import { HomePage } from './pages/HomePage';
+import { HelpCenterPage } from './pages/HelpCenterPage';
 import { AuthPage } from './pages/AuthPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { RabbitsPage } from './pages/RabbitsPage';
@@ -19,6 +21,19 @@ import { SettingsPage } from './pages/SettingsPage';
 import { PublicPedigreePage } from './pages/PublicPedigreePage';
 import { PublicRabbitryPage } from './pages/PublicRabbitryPage';
 
+function RootRoute() {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#F6F5F0] flex items-center justify-center text-stone-500 text-sm">
+        Loading RabbitTree...
+      </div>
+    );
+  }
+  if (!user) return <HomePage />;
+  return <Layout />;
+}
+
 function ProtectedShell() {
   const { user, loading } = useAuth();
   if (loading) {
@@ -28,8 +43,15 @@ function ProtectedShell() {
       </div>
     );
   }
-  if (!user) return <AuthPage />;
+  if (!user) return <Navigate to="/auth" replace />;
   return <Layout />;
+}
+
+function AuthRoute() {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (user) return <Navigate to="/" replace />;
+  return <AuthPage />;
 }
 
 export function App() {
@@ -37,13 +59,20 @@ export function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public Unauthenticated Routes */}
+          {/* Public Showcase, Help Center, Auth & Shared Links */}
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/help" element={<HelpCenterPage />} />
+          <Route path="/auth" element={<AuthRoute />} />
           <Route path="/p/:shareToken" element={<PublicPedigreePage />} />
           <Route path="/r/:slug" element={<PublicRabbitryPage />} />
 
+          {/* Root: Interactive Home Page when signed out, Dashboard when signed in */}
+          <Route path="/" element={<RootRoute />}>
+            <Route index element={<DashboardPage />} />
+          </Route>
+
           {/* Authenticated Rabbitry App */}
           <Route element={<ProtectedShell />}>
-            <Route path="/" element={<DashboardPage />} />
             <Route path="/rabbits" element={<RabbitsPage />} />
             <Route path="/rabbits/:id" element={<RabbitDetailPage />} />
             <Route path="/pedigrees" element={<PedigreesPage />} />

@@ -1,0 +1,451 @@
+/**
+ * Single source of truth for RabbitTree's Feature Showcase (Home Page),
+ * What's New Changelog, and Context-Aware In-App Help Center.
+ *
+ * Whenever a new feature is added to RabbitTree, update RABBITTREE_FEATURES,
+ * RABBITTREE_CHANGELOG, and PAGE_HELP_GUIDES here so the Home Page and Help Menus
+ * stay automatically in sync.
+ */
+
+export interface FeatureCatalogItem {
+  id: string;
+  title: string;
+  badge: string;
+  category: 'Core Herd' | 'Genetics & Pedigrees' | 'Breeding & Barn' | 'Business & Mobile';
+  summary: string;
+  highlights: string[];
+  route: string;
+  isNew?: boolean;
+}
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  items: string[];
+}
+
+export interface PageHelpGuide {
+  routePattern: string; // exact path or prefix match
+  title: string;
+  shortDescription: string;
+  steps: string[];
+  tips: string[];
+  glossary?: Array<{ term: string; definition: string }>;
+}
+
+export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
+  {
+    id: 'herd-management',
+    title: 'Complete Herd & Breeder Profiles',
+    badge: 'Everbreed Parity',
+    category: 'Core Herd',
+    summary:
+      'Keep every buck, doe, junior, and external pedigree ancestor organized with tattoos, cages, photos, weights, and status history.',
+    highlights: [
+      '50+ ARBA-recognized breeds built in with searchable selector',
+      'Weight progression charts in ARBA lbs/oz, decimal lbs, kg, or grams',
+      'Instant per-breeder ROI and offspring lineage tracking',
+    ],
+    route: '/rabbits',
+  },
+  {
+    id: 'ocr-pedigree-import',
+    title: 'OCR Photo Pedigree Auto-Import',
+    badge: 'New',
+    category: 'Genetics & Pedigrees',
+    summary:
+      'Snap a photo, upload an image, or press Ctrl+V on a screenshot of a paper ARBA/Evans pedigree to auto-extract up to 4 generations.',
+    highlights: [
+      'Runs free locally with Tesseract.js (plus optional Vision AI boost)',
+      'Auto-detects both labeled pedigrees and horizontal multi-column sheets',
+      'Create a new rabbit + pedigree tree or attach directly to an existing rabbit',
+    ],
+    route: '/ocr-import',
+    isNew: true,
+  },
+  {
+    id: 'pedigrees-coi',
+    title: '4–8 Generation Pedigrees & Wright COI',
+    badge: 'ARBA Ready',
+    category: 'Genetics & Pedigrees',
+    summary:
+      'Build interactive pedigrees up to 8 generations deep, print branded 4-generation ARBA PDF certificates, and share live web links.',
+    highlights: [
+      'Automatic Wright Coefficient of Inbreeding (COI %) & shared ancestor list',
+      'Inline "+ Add" buttons right on empty pedigree slots for fast entry',
+      'One-click JSON pedigree transfers between RabbitTree breeders',
+    ],
+    route: '/pedigrees',
+  },
+  {
+    id: 'genetics-lab',
+    title: 'Test-Mating & Coat Color Genetics Lab',
+    badge: 'Punnett Engine',
+    category: 'Genetics & Pedigrees',
+    summary:
+      'Test-pair any buck and doe before breeding to preview projected COI %, shared ancestors, and predicted kit coat colors.',
+    highlights: [
+      'Full 7-locus coat genetics engine (A, B, C, D, E, En Broken, V Vienna)',
+      'Automatic ARBA variety naming from genotype strings (e.g. aa BB CC Dd ee)',
+      'Instant probability bars for every possible kit color outcome',
+    ],
+    route: '/pedigrees',
+  },
+  {
+    id: 'litters-kits',
+    title: 'Litters, Kit Growth Curves & Harvest Yield',
+    badge: 'Meat & Show',
+    category: 'Breeding & Barn',
+    summary:
+      'Track every litter from fall-offs and palpation through kindling, weaning, individual kit weights, dress-out yield, and promotions.',
+    highlights: [
+      'Auto-generate individual kit rosters on kindling with per-kit statuses',
+      'Multi-kit growth curve charts comparing weight gain by age in days',
+      'Live/dressed harvest dress-out % & one-click "Promote Kit to Breeder"',
+    ],
+    route: '/litters',
+  },
+  {
+    id: 'breed-chains-ical',
+    title: 'Automated Breed Chains & Calendar Sync',
+    badge: 'iCal / .ics',
+    category: 'Breeding & Barn',
+    summary:
+      'Recording a breeding automatically schedules palpation, nest box placement, kindling, weaning, and sexing milestones.',
+    highlights: [
+      'Standard ARBA 31-day & Meat Production breed chains built in',
+      'Recurring barn chores (daily, weekly, biweekly, monthly) auto-respawn',
+      'Subscribe via .ics link in Apple Calendar, Google Calendar, or Outlook',
+    ],
+    route: '/tasks',
+  },
+  {
+    id: 'qr-cage-cards',
+    title: 'Printable QR Cage Cards & Camera Scanner',
+    badge: 'Barn Ready',
+    category: 'Breeding & Barn',
+    summary:
+      'Design and print 2-up cage cards with scannable QR codes, then scan any hutch card with your phone to jump straight to that rabbit.',
+    highlights: [
+      'Color-coded Buck/Doe headers with cage #, tattoo, parents, and genotype',
+      'Live camera QR scanner + instant ear-tattoo manual lookup',
+      'Clean print stylesheet for crisp cards from any browser',
+    ],
+    route: '/cage-cards',
+  },
+  {
+    id: 'health-withdrawal',
+    title: 'Health Log & Meat Withdrawal Alerts',
+    badge: 'Safety First',
+    category: 'Breeding & Barn',
+    summary:
+      'Record treatments, medications, vaccines, illnesses, and vet visits with automatic withdrawal countdown alerts on your dashboard.',
+    highlights: [
+      'Tracks withdrawal days and flags clear dates for meat rabbits',
+      'Automatically creates follow-up reminder tasks when follow-up date is set',
+      'Optionally logs medical costs straight into your expense ledger',
+    ],
+    route: '/health',
+  },
+  {
+    id: 'shows-legs',
+    title: 'ARBA Show Log & Grand Champion Legs',
+    badge: 'Show String',
+    category: 'Business & Mobile',
+    summary:
+      'Log shows, judges, placements, and coop remarks with automatic ARBA Grand Champion eligibility calculation.',
+    highlights: [
+      'Tracks BIS, RIS, BOB, BOS, BOV, BOSV, and class placements',
+      'Auto-checks GC criteria: 3+ legs, at least 1 senior leg, 2+ unique judges',
+      'Displays earned leg badges right on breeder cards and pedigrees',
+    ],
+    route: '/shows',
+  },
+  {
+    id: 'finances-crm',
+    title: 'Finances, Breeder ROI & Waitlist CRM',
+    badge: 'Accounting',
+    category: 'Business & Mobile',
+    summary:
+      'Monitor feed, show, and equipment expenses against rabbit, meat, and manure revenue with per-breeder profitability.',
+    highlights: [
+      'Monthly Income vs. Expenses cashflow charts',
+      'Per-breeder net ROI breakdown linked to individual rabbits and litters',
+      'Buyer, waitlist, feed supplier, and rabbit-savvy vet contacts directory',
+    ],
+    route: '/finances',
+  },
+  {
+    id: 'public-showcase-mobile',
+    title: 'Public Showcase, Backups & Web/iOS/Android',
+    badge: 'Cross-Platform',
+    category: 'Business & Mobile',
+    summary:
+      'Publish an automatic For-Sale rabbitry page, export JSON/CSV backups anytime, and run on Web, iOS, and Android from your own VPS.',
+    highlights: [
+      'Shareable public rabbitry showcase (/r/your-slug) with live pedigree links',
+      'Offline Barn Mode caches records when Wi-Fi drops at the hutches',
+      'Self-hosted single-process Node.js server with zero subscription fees',
+    ],
+    route: '/settings',
+  },
+];
+
+export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.3.0',
+    date: '2026-12-06',
+    title: 'Feature Showcase Home Page & Interactive Help Center',
+    items: [
+      'Added interactive public Home Page with live Coat Color Genetics demo & feature explorer',
+      'Added context-aware Help Drawer (?) on every screen with step-by-step guides & glossary',
+      'Added full searchable Help Center (/help) and inline dismissible page guidance banners',
+    ],
+  },
+  {
+    version: '0.2.0',
+    date: '2026-12-06',
+    title: 'OCR Photo Pedigree Auto-Import & Built-in SQLite',
+    items: [
+      'Added OCR Photo Pedigree Auto-Import using Tesseract.js with spatial & labeled 4-gen parsing',
+      'Added Batch Scan mode, clipboard screenshot paste (Ctrl+V), and attach-to-existing-rabbit support',
+      'Switched backend database to Node built-in node:sqlite for zero-compile Pterodactyl deployment',
+    ],
+  },
+  {
+    version: '0.1.0',
+    date: '2026-12-06',
+    title: 'Initial RabbitTree Release — Full Everbreed Parity',
+    items: [
+      'Launched Breeders, 4–8 Gen Pedigrees, Wright COI, Coat Genetics Lab, Litters & Kit Growth Charts',
+      'Launched Automated Breed Chains, iCal (.ics) Sync, Printable QR Cage Cards, Health & ARBA Shows',
+      'Launched Financial Ledger, Per-Breeder ROI, Contacts CRM, and Public For-Sale Showcase',
+    ],
+  },
+];
+
+export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
+  {
+    routePattern: '/',
+    title: 'Dashboard Overview',
+    shortDescription:
+      'Your daily barn command center showing active herd counts, due/overdue chores, upcoming kindlings, meat withdrawal alerts, and profit summary.',
+    steps: [
+      'Check the top alert banner first for any active medication withdrawal windows before harvesting.',
+      'Click the circle next to any upcoming barn task to check it off (recurring chores automatically schedule the next due date).',
+      'Use the top Quick Action buttons to add a rabbit, scan a paper pedigree photo, record a breeding, or print QR cage cards.',
+    ],
+    tips: [
+      'Every KPI card is clickable — click Active Herd, Active Litters, Barn Tasks, or Net Profit to jump directly to that section.',
+      'If you lose Wi-Fi in the barn, RabbitTree switches to Offline Barn Mode so you can still view cached records.',
+    ],
+  },
+  {
+    routePattern: '/rabbits',
+    title: 'Breeders & Herd Directory',
+    shortDescription:
+      'Manage every rabbit in your barn. Filter by sex, status, or search by name, ear tattoo, breed, color variety, or cage number.',
+    steps: [
+      'Click "+ Add Rabbit" to enter a new breeder manually, or "OCR Photo Import" to scan a paper pedigree photo.',
+      'Check "Show pedigree-only ancestors" if you want to browse external grandparents/great-grandparents stored only for pedigree trees.',
+      'Click any rabbit card to open its full profile, interactive 4–8 generation pedigree, weight chart, litters, and QR code.',
+    ],
+    tips: [
+      'When entering a genotype (e.g., "aa BB CC Dd ee Enen"), RabbitTree automatically decodes the coat color phenotype underneath the input.',
+      'Setting a rabbit status to "For Sale" automatically displays it on your Public Rabbitry Showcase page.',
+    ],
+    glossary: [
+      { term: 'External Ancestor', definition: 'A rabbit you do not own (e.g., a great-grandsire) saved solely so it appears in pedigrees without cluttering your active herd count.' },
+      { term: 'Ear Tattoo', definition: 'Unique permanent ID in the rabbit’s left ear used by ARBA shows and RabbitTree’s instant barn lookup.' },
+    ],
+  },
+  {
+    routePattern: '/rabbits/',
+    title: 'Rabbit Profile & Pedigree Certificate',
+    shortDescription:
+      'Full individual record for one rabbit including photo upload, interactive 4–8 gen pedigree, weight curve, offspring, health logs, show legs, and net ROI.',
+    steps: [
+      'Hover or tap the rabbit’s avatar in the top-left to upload a photo straight from your phone or computer.',
+      'Open the "Pedigree (4–8 Gen)" tab to inspect ancestors, click "+ Add" on any blank Sire/Dam slot, or click "Scan Pedigree Photo (OCR)" to auto-fill its tree.',
+      'Click "Print 4-Gen PDF" for an ARBA-formatted printable certificate, or "Share 8-Gen Link" to copy a live web pedigree link for buyers.',
+    ],
+    tips: [
+      'Click "Transfer JSON" on the Pedigree tab to export a portable file another RabbitTree user can import in one click.',
+      'Log weights on the Weights tab to track junior growth toward ARBA senior weight standards.',
+    ],
+    glossary: [
+      { term: 'Wright COI %', definition: 'Coefficient of Inbreeding — measures the probability that two alleles at a locus are identical by descent from shared ancestors (0% = outcross, 25% = full-sibling mating).' },
+    ],
+  },
+  {
+    routePattern: '/ocr-import',
+    title: 'OCR Photo Pedigree Auto-Import',
+    shortDescription:
+      'Turn photos or screenshots of paper ARBA pedigrees, Evans sheets, or cage cards into structured digital rabbit & multi-generation pedigree records.',
+    steps: [
+      'Tap "Take Photo" on mobile, "Choose Image" on desktop, drag-and-drop a file, or press Ctrl+V to paste a screenshot.',
+      'Wait a few seconds while Tesseract.js reads the text and maps bounding boxes into Subject, Parents, Grandparents, and Great-Grandparents.',
+      'Choose whether to create a brand-new rabbit OR attach the scanned pedigree to an existing rabbit in your herd.',
+      'Review and tweak any OCR typos (especially ear tattoos like 0 vs O), then click "Auto-Import Rabbit & Pedigree".',
+    ],
+    tips: [
+      'Keep "Enhance contrast" checked for faint ink, xeroxed pedigrees, or dim barn lighting.',
+      'Turn on "Batch mode" when digitizing a binder of paper pedigrees so you stay on this page between scans.',
+      'You can also expand "Show / Edit Extracted OCR Text" to paste raw text copied from a PDF or Evans software and click "Re-Parse Text".',
+    ],
+  },
+  {
+    routePattern: '/pedigrees',
+    title: 'Pedigree Studio & Test-Mating Lab',
+    shortDescription:
+      'Simulate potential pairings before breeding to evaluate inbreeding (COI %), inspect the projected 4-generation pedigree, and predict kit coat colors.',
+    steps: [
+      'Choose any Buck (Sire) and Doe (Dam) in the pair selector at the top.',
+      'Check the Wright COI % badge and Shared Ancestors list to verify your linebreeding or outcrossing goals.',
+      'Review the Punnett Square probability bars to see every expected kit coat color based on both parents’ genotypes.',
+      'Scroll down to import a RabbitTree JSON pedigree file received from another breeder.',
+    ],
+    tips: [
+      'Enter accurate genotypes on your bucks and does (e.g., "aa BB CC Dd ee Enen") for the sharpest color predictions.',
+      'Unknown alleles can be written with an underscore (e.g., "A_ B_ C_ D_ E_").',
+    ],
+    glossary: [
+      { term: 'A / B / C / D / E Loci', definition: 'The 5 core rabbit coat color genes: Agouti (A), Black/Chocolate (B), Color/Shaded/REW (C), Dense/Dilute (D), and Extension/Tort/Steel (E).' },
+      { term: 'En & V Loci', definition: 'En controls Broken/Charlie spotting patterns (Enen = Broken, EnEn = Charlie). V controls Vienna/Blue-Eyed White (vv = BEW, Vv = Vienna carrier).' },
+    ],
+  },
+  {
+    routePattern: '/litters',
+    title: 'Litters & Breeding Records',
+    shortDescription:
+      'Record breedings to kick off automated Breed Chains, monitor due dates, and track litters from kindling through weaning or harvest.',
+    steps: [
+      'Click "+ Record Breeding", select the Sire, Dam, Bred Date, fall-offs, and your preferred Breed Chain template.',
+      'RabbitTree automatically calculates expected palpation (+14 days) and kindling (+31 days) dates and populates your Tasks list.',
+      'Click any litter card to record palpation results, log kindling counts, weigh individual kits, or promote keepers to breeders.',
+    ],
+    tips: [
+      'Use the "Meat Production Schedule" chain for commercial fryers, or "Standard ARBA Breed Chain" for show stock.',
+    ],
+  },
+  {
+    routePattern: '/litters/',
+    title: 'Litter Detail, Kit Weights & Promotions',
+    shortDescription:
+      'Track every individual kit in a litter with tattoos, sexing, growth curves, harvest dress-out percentages, and one-click promotion to your main herd.',
+    steps: [
+      'Record palpation (Positive/Negative) at day 14, then enter Kindle Date and Born Alive/Dead counts to auto-generate kit rows.',
+      'Click "Weigh" on any kit to log weights — RabbitTree calculates age in days automatically and plots every kit on the growth curve chart.',
+      'Set a kit’s status to "Butchered" to enter Live & Dressed weights and see automatic Dress-Out %.',
+      'Click "Promote" on any keeper kit to graduate it into your Breeders directory with Sire, Dam, DOB, and weight history already linked.',
+    ],
+    tips: [
+      'Inline-edit kit tattoos and varieties directly in the table — changes save automatically when you tap outside the box.',
+    ],
+    glossary: [
+      { term: 'Dress-Out %', definition: 'Dressed carcass weight divided by live weight × 100. Commercial meat rabbits typically yield 55%–62%.' },
+    ],
+  },
+  {
+    routePattern: '/tasks',
+    title: 'Tasks, Breed Chains & Calendar Sync',
+    shortDescription:
+      'Stay ahead of palpations, nest boxes, kindlings, weaning dates, and recurring barn chores — synced directly to your phone’s calendar.',
+    steps: [
+      'Use the quick-add bar to create one-time or recurring barn chores (daily, weekly, biweekly, or monthly).',
+      'Click the circle beside a task to complete it. Recurring tasks automatically create the next scheduled occurrence.',
+      'Click "Copy iCal URL" and add it as a subscribed calendar in Apple Calendar, Google Calendar, or Outlook.',
+      'Switch to the "Breed Chain Templates" tab to inspect the automated day-offset schedules triggered on each breeding.',
+    ],
+    tips: [
+      'On iPhone: Settings → Calendar → Accounts → Add Account → Other → Add Subscribed Calendar, then paste your RabbitTree iCal URL.',
+    ],
+  },
+  {
+    routePattern: '/cage-cards',
+    title: 'Printable QR Cage Cards & Barn Scanner',
+    shortDescription:
+      'Print clean 2-up cage cards with scannable QR codes and use your phone camera or ear tattoo lookup right at the hutches.',
+    steps: [
+      'Toggle which rabbits you want to print and choose whether to show Sire/Dam and Genotype on each card.',
+      'Click "Print Cage Cards" — RabbitTree hides navigation menus automatically for crisp 2-up printing or PDF saving.',
+      'At the barn, type an ear tattoo into Instant Barn Lookup or tap "Scan QR with Camera" to open that rabbit’s profile immediately.',
+    ],
+    tips: [
+      'Laminate printed cage cards or slip them into clear plastic badge holders to keep them dry in the barn.',
+    ],
+  },
+  {
+    routePattern: '/health',
+    title: 'Health & Medical Tracker',
+    shortDescription:
+      'Document treatments, medications, vaccinations, illnesses, and vet visits with built-in meat withdrawal tracking.',
+    steps: [
+      'Select a rabbit, record type, date, and treatment details on the left form.',
+      'Enter Withdrawal Days for any medication given to meat stock — active withdrawal alerts will appear automatically on your Dashboard.',
+      'Add a Follow-Up Date to auto-create a high-priority reminder task, and enter a Cost to automatically log it in your Finance expenses.',
+    ],
+    tips: [
+      'Always verify medication withdrawal periods with your veterinarian for meat animals.',
+    ],
+  },
+  {
+    routePattern: '/shows',
+    title: 'ARBA Shows & Grand Champion Legs',
+    shortDescription:
+      'Track show entries, placements, judges, and automatic ARBA Grand Champion leg qualification progress.',
+    steps: [
+      'Select your rabbit, enter the show name, judge, class (Senior / 6-8 / Junior), placement, and class size.',
+      'Check "ARBA Leg Won" if the win met ARBA requirements (at least 5 rabbits and 3 exhibitors).',
+      'Watch the Grand Champion Leg Tracker cards at the top automatically flag rabbits as "GC Eligible" once they hit 3+ legs with at least 1 senior leg and 2+ unique judges.',
+    ],
+    tips: [
+      'Record judge remarks right after the show so you can reference coat, crown, and type feedback when planning future pairings.',
+    ],
+  },
+  {
+    routePattern: '/finances',
+    title: 'Finances, Breeder ROI & Contacts CRM',
+    shortDescription:
+      'Track every dollar coming in and out of your rabbitry, measure per-breeder profitability, and manage buyers, waitlists, suppliers, and vets.',
+    steps: [
+      'Log Income (rabbit sales, meat, manure, stud fees) and Expenses (feed, hay, cages, shows, medical) on the Ledger tab.',
+      'Link transactions to a specific Rabbit or Contact so RabbitTree can calculate exact Per-Breeder Profitability (ROI).',
+      'Open "Charts & Breeder ROI" to view monthly cashflow bars and see which breeders generate the strongest net return.',
+      'Use the "Contacts & Waitlist" tab to keep buyer inquiries, repeat customers, feed mills, and rabbit vets in one place.',
+    ],
+    tips: [
+      'Export your full ledger as a CSV anytime from Settings for tax prep or spreadsheet analysis.',
+    ],
+  },
+  {
+    routePattern: '/settings',
+    title: 'Rabbitry Settings, Showcase & Backups',
+    shortDescription:
+      'Customize your pedigree branding, preferred weight units, currency, public rabbitry showcase URL, and full data backups.',
+    steps: [
+      'Update your Rabbitry Name, Pedigree Prefix, ARBA #, and contact details — these appear on printed 4-gen pedigrees and your public showcase.',
+      'Choose your preferred weight display unit (ARBA lbs & oz, decimal lbs, kg, or grams) and currency.',
+      'Download a complete JSON backup or CSV spreadsheets of your Rabbits, Litters, and Finances anytime.',
+    ],
+    tips: [
+      'Toggle "Enable Public Rabbitry Showcase" and share your /r/your-slug link on Facebook, Instagram, or your website so buyers can browse available rabbits and view live 8-gen pedigrees.',
+    ],
+  },
+];
+
+export function getHelpGuideForPath(pathname: string): PageHelpGuide {
+  if (pathname === '/' || pathname === '') {
+    return PAGE_HELP_GUIDES[0];
+  }
+  // Exact match first
+  const exact = PAGE_HELP_GUIDES.find((g) => g.routePattern === pathname);
+  if (exact) return exact;
+  // Prefix match (e.g. /rabbits/rab_123 -> /rabbits/)
+  const prefix = PAGE_HELP_GUIDES.find(
+    (g) => g.routePattern.endsWith('/') && g.routePattern !== '/' && pathname.startsWith(g.routePattern)
+  );
+  if (prefix) return prefix;
+  return PAGE_HELP_GUIDES[0];
+}

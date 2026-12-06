@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
   Award,
   Baby,
+  BookOpen,
   CalendarCheck,
   DollarSign,
   ExternalLink,
   GitFork,
   HeartPulse,
+  HelpCircle,
+  Home,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -19,6 +22,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { HelpDrawer } from './HelpDrawer';
+import { PageHelpBanner } from './PageHelpBanner';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -35,10 +40,18 @@ const NAV_ITEMS = [
 ];
 
 const MOBILE_TABS = NAV_ITEMS.slice(0, 5);
+const TIPS_KEY = 'rabbittree_show_page_tips';
 
 export function Layout() {
   const { settings, user, isOffline, logout } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [showTips, setShowTips] = useState(() => localStorage.getItem(TIPS_KEY) !== 'false');
+
+  function toggleTips(next: boolean) {
+    setShowTips(next);
+    localStorage.setItem(TIPS_KEY, String(next));
+  }
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#F6F5F0]">
@@ -74,7 +87,21 @@ export function Layout() {
           ))}
         </nav>
 
-        <div className="p-3 border-t border-white/10 space-y-2">
+        <div className="p-3 border-t border-white/10 space-y-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <Link
+              to="/home"
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-[#D8F3DC] transition-colors"
+            >
+              <Home className="w-3.5 h-3.5" /> Features
+            </Link>
+            <button
+              onClick={() => setHelpOpen(true)}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-[#D8F3DC] transition-colors cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" /> Help
+            </button>
+          </div>
           {settings?.slug && settings.publicProfileEnabled && (
             <a
               href={`/r/${settings.slug}`}
@@ -86,7 +113,7 @@ export function Layout() {
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}
-          <div className="flex items-center justify-between px-3 py-2 text-xs text-[#B7E4C7]">
+          <div className="flex items-center justify-between px-3 py-1.5 text-xs text-[#B7E4C7]">
             <span className="truncate">{user?.ownerName}</span>
             <button
               onClick={logout}
@@ -110,13 +137,22 @@ export function Layout() {
             <div className="text-[11px] text-[#B7E4C7] truncate">{settings?.name}</div>
           </div>
         </div>
-        <button
-          onClick={() => setDrawerOpen(true)}
-          className="p-2 rounded-lg bg-white/10 hover:bg-white/15"
-          aria-label="Open menu"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setHelpOpen(true)}
+            className="p-2 rounded-lg bg-white/10 hover:bg-white/15"
+            aria-label="Open help"
+          >
+            <HelpCircle className="w-5 h-5" />
+          </button>
+          <button
+            onClick={() => setDrawerOpen(true)}
+            className="p-2 rounded-lg bg-white/10 hover:bg-white/15"
+            aria-label="Open menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        </div>
       </header>
 
       {/* Mobile Drawer */}
@@ -147,6 +183,22 @@ export function Layout() {
                   <span>{label}</span>
                 </NavLink>
               ))}
+              <div className="pt-2 mt-2 border-t border-white/10 space-y-1">
+                <Link
+                  to="/home"
+                  onClick={() => setDrawerOpen(false)}
+                  className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#D8F3DC]/85 hover:bg-white/10"
+                >
+                  <Home className="w-4 h-4" /> Home &amp; Feature Showcase
+                </Link>
+                <Link
+                  to="/help"
+                  onClick={() => setDrawerOpen(false)}
+                  className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#D8F3DC]/85 hover:bg-white/10"
+                >
+                  <BookOpen className="w-4 h-4" /> Help Center
+                </Link>
+              </div>
             </nav>
             <button
               onClick={() => {
@@ -169,7 +221,37 @@ export function Layout() {
             <span>Offline Barn Mode — viewing cached rabbitry records. Reconnect to save changes.</span>
           </div>
         )}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+        {/* Persistent Top Help Bar (Desktop) */}
+        <div className="no-print hidden md:flex items-center justify-end gap-2 px-8 pt-4 max-w-7xl mx-auto">
+          {!showTips && (
+            <button
+              onClick={() => toggleTips(true)}
+              className="text-xs font-medium text-stone-500 hover:text-[#1B4332] px-2.5 py-1 rounded-lg hover:bg-stone-200/60 cursor-pointer"
+            >
+              Show page tips
+            </button>
+          )}
+          <Link
+            to="/help"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 hover:text-[#1B4332] px-2.5 py-1.5 rounded-lg hover:bg-stone-200/60"
+          >
+            <BookOpen className="w-3.5 h-3.5" /> Help Center
+          </Link>
+          <button
+            onClick={() => setHelpOpen(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1B4332] bg-white border border-[#E5E2D8] hover:border-[#1B4332] px-3 py-1.5 rounded-xl shadow-2xs cursor-pointer"
+          >
+            <HelpCircle className="w-3.5 h-3.5" /> Page Help
+          </button>
+        </div>
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 md:py-5">
+          <PageHelpBanner
+            visible={showTips}
+            onHide={() => toggleTips(false)}
+            onOpenHelp={() => setHelpOpen(true)}
+          />
           <Outlet />
         </div>
       </main>
@@ -192,6 +274,9 @@ export function Layout() {
           </NavLink>
         ))}
       </nav>
+
+      {/* Context-Aware Slide-Over Help Menu */}
+      <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

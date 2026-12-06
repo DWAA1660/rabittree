@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export function AuthPage() {
   const { login, register } = useAuth();
-  const [mode, setMode] = useState<'register' | 'login'>('register');
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [mode, setMode] = useState<'register' | 'login'>(
+    searchParams.get('mode') === 'login' ? 'login' : 'register'
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [ownerName, setOwnerName] = useState('');
@@ -23,6 +29,7 @@ export function AuthPage() {
       } else {
         await register({ email, password, ownerName, rabbitryName, prefix, seedDemo });
       }
+      navigate('/', { replace: true });
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
     } finally {
@@ -33,6 +40,14 @@ export function AuthPage() {
   return (
     <div className="min-h-screen bg-[#F6F5F0] flex flex-col justify-center items-center px-4 py-10">
       <div className="w-full max-w-md">
+        <div className="mb-4 flex items-center justify-between text-xs font-semibold text-stone-600">
+          <Link to="/home" className="inline-flex items-center gap-1 hover:text-[#1B4332]">
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to Feature Showcase
+          </Link>
+          <Link to="/help" className="hover:text-[#1B4332]">
+            Help &amp; Guides
+          </Link>
+        </div>
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#1B4332] text-[#D8F3DC] text-2xl shadow-md mb-3">
             🐇
