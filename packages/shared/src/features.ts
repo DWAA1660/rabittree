@@ -271,6 +271,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.16.0',
+    date: '2026-12-06',
+    title: 'Live Notifications Bell & Connected Facebook-Marketplace Style Listing Chat',
+    items: [
+      'Added a live Notifications Bell button in the top bar (Desktop & Mobile) showing unread counts for incoming messages, listing inquiries, pedigree transfers, and route spot requests — with 1-click jump straight into the conversation and Mark All Read',
+      'Upgraded "Message Seller" on For-Sale rabbits and Public Profiles to a Facebook-Marketplace style Quick Inquiry modal with the rabbit listing card attached and 1-tap quick questions ("Is this bunny still available?", pickup/route inquiry, pedigree request)',
+      'Conversations now show the attached rabbit listing card right in the thread list, pinned at the top of the chat, and inline on messages — with 1-click Seller actions inside chat to Mark Sold, Sell & Transfer Pedigree, or schedule pickup',
+    ],
+  },
+  {
     version: '0.15.0',
     date: '2026-12-06',
     title: 'Full Caviary (Guinea Pig) Support, RabbitTree Numbers & Profile QR Codes, and True Offline Barn Sync',

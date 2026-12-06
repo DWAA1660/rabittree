@@ -7,7 +7,10 @@ import type {
   CommunityPost,
   CommunityPostType,
   DirectMessage,
+  MessageListingAttachment,
   MessageThread,
+  NotificationItem,
+  NotificationsPayload,
   PostComment,
 } from '@rabbittree/shared';
 import type { DB } from '../db.js';
@@ -495,7 +498,199 @@ export function createCommunityRouter(db: DB): Router {
     res.json({ following, followersCount: Number(countRow.c || 0) });
   });
 
-  // Direct Messages: List conversation threads
+  const loadListingAttachment = (rabbitId: string | null | undefined): MessageListingAttachment | null => {
+    if (!rabbitId) return null;
+    const r = db.prepare(`
+      SELECT r.id, r.user_id, r.prefix, r.name, r.species, r.breed, r.variety, r.sex, r.status,
+             r.price_cents, r.is_public_for_sale, r.is_pedigree_public, r.share_token, r.photo_url,
+             COALESCE(s.currency, 'USD') as currency
+      FROM rabbits r
+      LEFT JOIN rabbitry_settings s ON s.user_id = r.user_id
+      WHERE r.id = ?
+    `).get(rabbitId) as any;
+    if (!r) return null;
+    return {
+      id: r.id,
+      userId: r.user_id,
+      prefix: r.prefix || '',
+      name: r.name,
+      species: r.species === 'cavy' ? 'cavy' : 'rabbit',
+      breed: r.breed || '',
+      variety: r.variety || '',
+      sex: r.sex || 'unknown',
+      status: r.status || 'active',
+      priceCents: r.price_cents !== null && r.price_cents !== undefined ? Number(r.price_cents) : null,
+      isPublicForSale: Boolean(r.is_public_for_sale),
+      isPedigreePublic: r.is_pedigree_public === undefined ? true : Boolean(r.is_pedigree_public),
+      shareToken: r.share_token,
+      photoUrl: r.photo_url || null,
+      currency: r.currency || 'USD',
+    };
+  };
+
+  // Unified Notifications Feed (Messages, Listing Inquiries, Pedigree Transfers, Route Spot Requests)
+  router.get('/notifications', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const items: NotificationItem[] = [];
+
+    // 1. Direct message threads (unread + recent incoming messages)
+    const incomingMsgs = db.prepare(`
+      SELECT * FROM direct_messages
+      WHERE recipient_user_id = ?
+      ORDER BY created_at DESC
+      LIMIT 150
+    `).all(uid) as any[];
+
+    const getSender = db.prepare('SELECT name, slug, owner_name, avatar_url FROM rabbitry_settings WHERE user_id = ?');
+    const bySender = new Map<
+      string,
+      { latest: any; unreadCount: number; latestListingId: string | null }
+    >();
+    let dmUnreadCount = 0;
+
+    for (const m of incomingMsgs) {
+      const isUnread = !m.read_at;
+      if (isUnread) dmUnreadCount += 1;
+      const existing = bySender.get(m.sender_user_id);
+      if (!existing) {
+        bySender.set(m.sender_user_id, {
+          latest: m,
+          unreadCount: isUnread ? 1 : 0,
+          latestListingId: m.rabbit_id || null,
+        });
+      } else {
+        if (isUnread) existing.unreadCount += 1;
+        if (!existing.latestListingId && m.rabbit_id) existing.latestListingId = m.rabbit_id;
+      }
+    }
+
+    for (const [senderId, info] of bySender.entries()) {
+      const s = getSender.get(senderId) as any;
+      if (!s) continue;
+      const listing = loadListingAttachment(info.latest.rabbit_id || info.latestListingId);
+      const listingName = listing ? `${listing.prefix ? `${listing.prefix} ` : ''}${listing.name}` : '';
+      const qs = new URLSearchParams({ tab: 'messages', message: senderId });
+      if (listing) qs.set('rabbit', listing.id);
+      items.push({
+        id: `dm_${senderId}_${info.latest.id}`,
+        kind: 'message',
+        title: s.name,
+        subtitle: listing
+          ? `About ${listingName}${listing.priceCents ? ` ($${(listing.priceCents / 100).toFixed(0)})` : ''}`
+          : s.owner_name || 'Direct Message',
+        body: info.latest.body,
+        unread: info.unreadCount > 0,
+        unreadCount: info.unreadCount,
+        avatarUrl: s.avatar_url || null,
+        listing,
+        actionUrl: `/community?${qs.toString()}`,
+        createdAt: info.latest.created_at,
+      });
+    }
+
+    // 2. Public Profile Guest Inquiries
+    const inqRows = db.prepare(`
+      SELECT * FROM public_inquiries
+      WHERE recipient_user_id = ?
+      ORDER BY created_at DESC
+      LIMIT 30
+    `).all(uid) as any[];
+    let inquiryUnreadCount = 0;
+    for (const r of inqRows) {
+      const unread = !r.read_at;
+      if (unread) inquiryUnreadCount += 1;
+      const listing = loadListingAttachment(r.rabbit_id);
+      const listingName = listing ? `${listing.prefix ? `${listing.prefix} ` : ''}${listing.name}` : '';
+      items.push({
+        id: `inq_${r.id}`,
+        kind: 'inquiry',
+        title: `${r.sender_name} (Public Inquiry)`,
+        subtitle: listing
+          ? `Listing inquiry: ${listingName}`
+          : [r.sender_email, r.sender_phone].filter(Boolean).join(' • ') || 'Public Profile Message',
+        body: r.body,
+        unread,
+        listing,
+        actionUrl: '/community?tab=messages&box=inquiries',
+        createdAt: r.created_at,
+      });
+    }
+
+    // 3. Pending Incoming Pedigree Transfers
+    const userRow = db.prepare('SELECT email FROM users WHERE id = ?').get(uid) as { email?: string } | undefined;
+    const transferRows = db.prepare(`
+      SELECT t.*, s.name as seller_rabbitry_name, s.avatar_url as seller_avatar_url
+      FROM pedigree_transfers t
+      LEFT JOIN rabbitry_settings s ON s.user_id = t.seller_user_id
+      WHERE t.status = 'pending'
+        AND t.seller_user_id != ?
+        AND (t.recipient_user_id = ? OR (LOWER(t.buyer_email) != '' AND LOWER(t.buyer_email) = LOWER(?)))
+      ORDER BY t.created_at DESC
+      LIMIT 20
+    `).all(uid, uid, userRow?.email || '') as any[];
+    const transferPendingCount = transferRows.length;
+    for (const t of transferRows) {
+      items.push({
+        id: `xfr_${t.id}`,
+        kind: 'transfer',
+        title: `Incoming Pedigree Transfer`,
+        subtitle: `From ${t.seller_rabbitry_name || 'Breeder'}`,
+        body: `${t.rabbit_prefix ? `${t.rabbit_prefix} ` : ''}${t.rabbit_name} (${t.rabbit_breed || 'Rabbit'}) — ready to claim into your barn.`,
+        unread: true,
+        avatarUrl: t.seller_avatar_url || null,
+        actionUrl: `/transfer/${t.transfer_token}`,
+        createdAt: t.created_at,
+      });
+    }
+
+    // 4. Pending Route Spot Reservation Requests on routes this user drives
+    const resRows = db.prepare(`
+      SELECT rr.*, dr.title as route_title, s.name as requester_name, s.avatar_url as requester_avatar_url
+      FROM route_reservations rr
+      JOIN delivery_routes dr ON dr.id = rr.route_id
+      LEFT JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      WHERE dr.user_id = ? AND rr.status = 'pending'
+      ORDER BY rr.created_at DESC
+      LIMIT 20
+    `).all(uid) as any[];
+    const reservationPendingCount = resRows.length;
+    for (const rr of resRows) {
+      items.push({
+        id: `res_${rr.id}`,
+        kind: 'reservation',
+        title: `Route Spot Request (${rr.spots_requested} hole${rr.spots_requested === 1 ? '' : 's'})`,
+        subtitle: `${rr.requester_name || 'Breeder'} • ${rr.route_title}`,
+        body: `${rr.stop_city ? `Stop: ${rr.stop_city}. ` : ''}${rr.rabbit_summary || rr.notes || 'Wants to reserve space on your route.'}`,
+        unread: true,
+        avatarUrl: rr.requester_avatar_url || null,
+        actionUrl: '/deliveries?tab=routes',
+        createdAt: rr.created_at,
+      });
+    }
+
+    items.sort((a, b) => Number(b.unread) - Number(a.unread) || b.createdAt.localeCompare(a.createdAt));
+
+    const payload: NotificationsPayload = {
+      unreadCount: dmUnreadCount + inquiryUnreadCount + transferPendingCount + reservationPendingCount,
+      dmUnreadCount,
+      inquiryUnreadCount,
+      transferPendingCount,
+      reservationPendingCount,
+      items: items.slice(0, 30),
+    };
+    res.json(payload);
+  });
+
+  // Mark all incoming messages and public inquiries as read
+  router.post('/notifications/read-all', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const now = new Date().toISOString();
+    db.prepare('UPDATE direct_messages SET read_at = ? WHERE recipient_user_id = ? AND read_at IS NULL').run(now, uid);
+    db.prepare('UPDATE public_inquiries SET read_at = ? WHERE recipient_user_id = ? AND read_at IS NULL').run(now, uid);
+    res.json({ ok: true });
+  });
+
+  // Direct Messages: List conversation threads (with latest attached rabbit listing!)
   router.get('/community/messages/threads', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const allMsgs = db.prepare(`
@@ -504,7 +699,10 @@ export function createCommunityRouter(db: DB): Router {
       ORDER BY created_at DESC
     `).all(uid, uid) as any[];
 
-    const threadMap = new Map<string, { lastMessage: string; lastMessageAt: string; unreadCount: number }>();
+    const threadMap = new Map<
+      string,
+      { lastMessage: string; lastMessageAt: string; unreadCount: number; latestRabbitId: string | null }
+    >();
     for (const m of allMsgs) {
       const otherId = m.sender_user_id === uid ? m.recipient_user_id : m.sender_user_id;
       const existing = threadMap.get(otherId);
@@ -514,9 +712,13 @@ export function createCommunityRouter(db: DB): Router {
           lastMessage: m.body,
           lastMessageAt: m.created_at,
           unreadCount: isUnread,
+          latestRabbitId: m.rabbit_id || null,
         });
       } else {
         existing.unreadCount += isUnread;
+        if (!existing.latestRabbitId && m.rabbit_id) {
+          existing.latestRabbitId = m.rabbit_id;
+        }
       }
     }
 
@@ -535,6 +737,7 @@ export function createCommunityRouter(db: DB): Router {
         lastMessage: info.lastMessage,
         lastMessageAt: info.lastMessageAt,
         unreadCount: info.unreadCount,
+        latestListing: loadListingAttachment(info.latestRabbitId),
       });
     }
 
@@ -556,6 +759,8 @@ export function createCommunityRouter(db: DB): Router {
         senderName: r.sender_name,
         senderEmail: r.sender_email || '',
         senderPhone: r.sender_phone || '',
+        rabbitId: r.rabbit_id || null,
+        rabbitSummary: loadListingAttachment(r.rabbit_id),
         body: r.body,
         readAt: r.read_at || null,
         createdAt: r.created_at,
@@ -569,7 +774,7 @@ export function createCommunityRouter(db: DB): Router {
     res.json({ ok: true });
   });
 
-  // Direct Messages: Get thread with a specific rabbitry (and mark incoming read)
+  // Direct Messages: Get thread with a specific rabbitry (and mark incoming read + hydrate attached rabbit listings)
   router.get('/community/messages/:otherUserId', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const otherId = String(req.params.otherUserId);
@@ -588,11 +793,19 @@ export function createCommunityRouter(db: DB): Router {
       LIMIT 200
     `).all(uid, otherId, otherId, uid);
 
+    const listingCache = new Map<string, MessageListingAttachment | null>();
+    const getCachedListing = (rid: string | null) => {
+      if (!rid) return null;
+      if (!listingCache.has(rid)) listingCache.set(rid, loadListingAttachment(rid));
+      return listingCache.get(rid) || null;
+    };
+
     const messages: DirectMessage[] = rows.map((m: any) => ({
       id: m.id,
       senderUserId: m.sender_user_id,
       recipientUserId: m.recipient_user_id,
       rabbitId: m.rabbit_id || null,
+      rabbitSummary: getCachedListing(m.rabbit_id || null),
       body: m.body,
       readAt: m.read_at || null,
       createdAt: m.created_at,
@@ -617,7 +830,7 @@ export function createCommunityRouter(db: DB): Router {
     });
   });
 
-  // Direct Messages: Send a message
+  // Direct Messages: Send a message (optionally attaching a rabbit listing card!)
   router.post('/community/messages', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const recipientUserId = String(req.body?.recipientUserId || '');
@@ -651,11 +864,22 @@ export function createCommunityRouter(db: DB): Router {
       senderUserId: uid,
       recipientUserId,
       rabbitId,
+      rabbitSummary: loadListingAttachment(rabbitId),
       body: bodyText.slice(0, 2000),
       readAt: null,
       createdAt: now,
     };
     res.status(201).json(msg);
+  });
+
+  // Lookup a single listing attachment summary by rabbit ID (used when starting a new marketplace chat)
+  router.get('/community/listing-preview/:rabbitId', (req: AuthRequest, res) => {
+    const listing = loadListingAttachment(String(req.params.rabbitId || ''));
+    if (!listing) {
+      res.status(404).json({ error: 'Listing not found' });
+      return;
+    }
+    res.json(listing);
   });
 
   return router;

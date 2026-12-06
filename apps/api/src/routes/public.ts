@@ -550,6 +550,7 @@ export function createPublicRouter(db: DB): Router {
     const senderEmail = String(req.body?.senderEmail || '').trim();
     const senderPhone = String(req.body?.senderPhone || '').trim();
     const bodyText = String(req.body?.body || '').trim();
+    const rabbitId = req.body?.rabbitId ? String(req.body.rabbitId).trim() : null;
 
     if (!senderName || !bodyText) {
       res.status(400).json({ error: 'Your name and message are required' });
@@ -559,9 +560,9 @@ export function createPublicRouter(db: DB): Router {
     const id = newId('inq');
     const now = new Date().toISOString();
     db.prepare(`
-      INSERT INTO public_inquiries (id, recipient_user_id, sender_name, sender_email, sender_phone, body, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(id, settingsRow.user_id, senderName.slice(0, 120), senderEmail.slice(0, 160), senderPhone.slice(0, 40), bodyText.slice(0, 2000), now);
+      INSERT INTO public_inquiries (id, recipient_user_id, sender_name, sender_email, sender_phone, rabbit_id, body, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, settingsRow.user_id, senderName.slice(0, 120), senderEmail.slice(0, 160), senderPhone.slice(0, 40), rabbitId, bodyText.slice(0, 2000), now);
 
     res.status(201).json({ ok: true, id });
   });

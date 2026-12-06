@@ -593,6 +593,7 @@ export function runMigrations(db: DB): void {
   ensureColumn('delivery_routes', 'origin_lon', 'REAL');
   ensureColumn('delivery_routes', 'destination_lat', 'REAL');
   ensureColumn('delivery_routes', 'destination_lon', 'REAL');
+  ensureColumn('public_inquiries', 'rabbit_id', 'TEXT');
 
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_rt_number ON rabbitry_settings(rabbitree_number);');
 

@@ -95,6 +95,7 @@ export function PublicRabbitryPage() {
 
   // Message modal state (works for BOTH signed-in breeders and guests!)
   const [showMessageModal, setShowMessageModal] = useState(false);
+  const [msgRabbit, setMsgRabbit] = useState<PublicForSaleRabbit | null>(null);
   const [msgBody, setMsgBody] = useState('');
   const [guestName, setGuestName] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
@@ -130,9 +131,10 @@ export function PublicRabbitryPage() {
     setFollowersCount(res.followersCount);
   }
 
-  function openMessageModal(prefill?: string) {
+  function openMessageModal(prefill?: string, rabbit?: PublicForSaleRabbit | null) {
     setMsgSentSuccess(false);
     setMsgError('');
+    setMsgRabbit(rabbit || null);
     setMsgBody(prefill || '');
     setShowMessageModal(true);
   }
@@ -144,22 +146,24 @@ export function PublicRabbitryPage() {
     setMsgError('');
     try {
       if (user && user.id !== data.rabbitry.userId) {
-        // Signed-in breeder -> instant Direct Message
+        // Signed-in breeder -> instant Direct Message with attached rabbit listing!
         await apiFetch('/community/messages', {
           method: 'POST',
           body: JSON.stringify({
             recipientUserId: data.rabbitry.userId,
+            rabbitId: msgRabbit?.id || null,
             body: msgBody.trim(),
           }),
         });
       } else {
-        // Guest visitor -> Public Inquiry to breeder's Messages inbox
+        // Guest visitor -> Public Inquiry to breeder's Messages inbox with attached rabbit listing!
         await apiFetch(`/public/rabbitry/${data.rabbitry.slug}/inquire`, {
           method: 'POST',
           body: JSON.stringify({
             senderName: guestName.trim(),
             senderEmail: guestEmail.trim(),
             senderPhone: guestPhone.trim(),
+            rabbitId: msgRabbit?.id || null,
             body: msgBody.trim(),
           }),
         });
@@ -464,7 +468,8 @@ export function PublicRabbitryPage() {
                             type="button"
                             onClick={() =>
                               openMessageModal(
-                                `Hi ${rabbitry.name}, could you share the pedigree for ${r.prefix ? `${r.prefix} ` : ''}${r.name}?`
+                                `Hi ${rabbitry.name}, could you share the pedigree for ${r.prefix ? `${r.prefix} ` : ''}${r.name}?`,
+                                r
                               )
                             }
                             className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-stone-100 text-stone-700 text-xs font-bold hover:bg-stone-200 cursor-pointer"
@@ -484,7 +489,8 @@ export function PublicRabbitryPage() {
                             type="button"
                             onClick={() =>
                               openMessageModal(
-                                `Hi ${rabbitry.name}, I'm interested in ${r.prefix ? `${r.prefix} ` : ''}${r.name} (${r.breed}). Is this rabbit still available?`
+                                `Hi ${rabbitry.name}, I'm interested in ${r.prefix ? `${r.prefix} ` : ''}${r.name} (${r.breed}). Is this rabbit still available?`,
+                                r
                               )
                             }
                             className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl border border-[#E5E2D8] text-[#1C241E] text-xs font-bold hover:bg-stone-50 cursor-pointer"
@@ -668,6 +674,7 @@ export function PublicRabbitryPage() {
       {/* Available Delivery Routes Modal */}
       {routesModalRabbit && (
         <AvailableRoutesModal
+          rabbitId={routesModalRabbit.id}
           rabbitName={`${routesModalRabbit.prefix ? `${routesModalRabbit.prefix} ` : ''}${routesModalRabbit.name}`}
           sellerName={rabbitry.name}
           sellerLocation={rabbitry.location}

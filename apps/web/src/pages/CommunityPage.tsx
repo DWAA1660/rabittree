@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ArrowRightLeft,
   Camera,
   Check,
+  CheckCircle2,
   ExternalLink,
   GitFork,
   Heart,
@@ -18,6 +20,7 @@ import {
   Send,
   Tag,
   Trash2,
+  Truck,
   UserCheck,
   UserPlus,
   Users,
@@ -26,10 +29,12 @@ import {
 import {
   ARBA_BREEDS,
   formatCurrency,
+  formatSexLabel,
   type BreederDirectoryItem,
   type CommunityPost,
   type CommunityPostType,
   type DirectMessage,
+  type MessageListingAttachment,
   type MessageThread,
   type PublicInquiry,
   type Rabbit,
@@ -37,6 +42,8 @@ import {
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { triggerNotificationsRefresh } from '../components/NotificationsMenu';
+import { SellTransferModal } from '../components/SellTransferModal';
 
 interface BreedGroup {
   breed: string;
@@ -161,7 +168,9 @@ export function CommunityPage() {
   const [dirBreed, setDirBreed] = useState('all');
 
   // Messages & Public Inquiries state
-  const [messagesBox, setMessagesBox] = useState<'dms' | 'inquiries'>('dms');
+  const [messagesBox, setMessagesBox] = useState<'dms' | 'inquiries'>(
+    searchParams.get('box') === 'inquiries' ? 'inquiries' : 'dms'
+  );
   const [threads, setThreads] = useState<MessageThread[]>([]);
   const [inquiries, setInquiries] = useState<PublicInquiry[]>([]);
   const [activePartnerId, setActivePartnerId] = useState<string>(searchParams.get('message') || '');
@@ -175,11 +184,38 @@ export function CommunityPage() {
   } | null>(null);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
   const [msgDraft, setMsgDraft] = useState(searchParams.get('draft') || '');
+  const [attachedListing, setAttachedListing] = useState<MessageListingAttachment | null>(null);
+  const [chatTransferTarget, setChatTransferTarget] = useState<{
+    rabbit: Rabbit;
+    buyerName: string;
+    priceCents: number | null;
+  } | null>(null);
 
+  // Stay synced whenever user clicks a Notification or external Marketplace link
   useEffect(() => {
+    const tabParam = searchParams.get('tab') as 'feed' | 'directory' | 'messages' | null;
+    if (tabParam && ['feed', 'directory', 'messages'].includes(tabParam)) {
+      setSection(tabParam);
+    }
+    const boxParam = searchParams.get('box');
+    if (boxParam === 'inquiries') {
+      setMessagesBox('inquiries');
+    } else if (boxParam === 'dms' || searchParams.get('message')) {
+      setMessagesBox('dms');
+    }
+    const msgPartner = searchParams.get('message');
+    if (msgPartner) {
+      setActivePartnerId(msgPartner);
+    }
     const draftParam = searchParams.get('draft');
     if (draftParam) {
       setMsgDraft(draftParam);
+    }
+    const rabbitParam = searchParams.get('rabbit');
+    if (rabbitParam) {
+      apiFetch<MessageListingAttachment>(`/community/listing-preview/${encodeURIComponent(rabbitParam)}`)
+        .then(setAttachedListing)
+        .catch(() => {});
     }
   }, [searchParams]);
 
@@ -219,7 +255,25 @@ export function CommunityPage() {
     setActivePartner(res.partner);
     setMessages(res.messages);
     loadThreadsAndInquiries();
+    triggerNotificationsRefresh();
   }
+
+  useEffect(() => {
+    if (section !== 'messages') return;
+    const timer = window.setInterval(() => {
+      if (!navigator.onLine) return;
+      loadThreadsAndInquiries();
+      if (activePartnerId) {
+        apiFetch<{ partner: any; messages: DirectMessage[] }>(`/community/messages/${activePartnerId}`)
+          .then((res) => {
+            setActivePartner(res.partner);
+            setMessages(res.messages);
+          })
+          .catch(() => {});
+      }
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [section, activePartnerId]);
 
   useEffect(() => {
     apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
@@ -400,17 +454,57 @@ export function CommunityPage() {
     if (!activePartnerId || !msgDraft.trim()) return;
     const sent = await apiFetch<DirectMessage>('/community/messages', {
       method: 'POST',
-      body: JSON.stringify({ recipientUserId: activePartnerId, body: msgDraft.trim() }),
+      body: JSON.stringify({
+        recipientUserId: activePartnerId,
+        rabbitId: attachedListing?.id || null,
+        body: msgDraft.trim(),
+      }),
     });
     setMessages((prev) => [...prev, sent]);
     setMsgDraft('');
+    setAttachedListing(null);
     loadThreadsAndInquiries();
+    triggerNotificationsRefresh();
+  }
+
+  async function handleMarkListingSoldFromChat(listing: MessageListingAttachment) {
+    await apiFetch(`/rabbits/${listing.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ status: 'sold', isPublicForSale: false }),
+    });
+    if (attachedListing?.id === listing.id) {
+      setAttachedListing({ ...listing, status: 'sold', isPublicForSale: false });
+    }
+    if (activePartnerId) {
+      await loadThreadMessages(activePartnerId);
+    }
+    apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
+  }
+
+  function handleOpenTransferFromChat(listing: MessageListingAttachment) {
+    const fullRabbit = myRabbits.find((r) => r.id === listing.id);
+    if (!fullRabbit) return;
+    setChatTransferTarget({
+      rabbit: fullRabbit,
+      buyerName: activePartner?.ownerName || activePartner?.rabbitryName || '',
+      priceCents: listing.priceCents,
+    });
   }
 
   async function handleMarkInquiryRead(id: string) {
     await apiFetch(`/community/inquiries/${id}/read`, { method: 'PUT' });
     setInquiries((prev) => prev.map((inq) => (inq.id === id ? { ...inq, readAt: new Date().toISOString() } : inq)));
+    triggerNotificationsRefresh();
   }
+
+  const latestMessageListing: MessageListingAttachment | null = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].rabbitSummary) return messages[i].rabbitSummary!;
+    }
+    const matchingThread = threads.find((t) => t.otherUserId === activePartnerId);
+    return matchingThread?.latestListing || null;
+  })();
+  const pinnedChatListing = attachedListing || latestMessageListing;
 
   const dmUnread = threads.reduce((acc, t) => acc + t.unreadCount, 0);
   const inquiryUnread = inquiries.filter((i) => !i.readAt).length;
@@ -1277,8 +1371,12 @@ export function CommunityPage() {
                   threads.map((t) => (
                     <button
                       key={t.otherUserId}
-                      onClick={() => setActivePartnerId(t.otherUserId)}
-                      className={`w-full text-left p-3.5 hover:bg-stone-50 cursor-pointer transition flex items-center gap-3 ${
+                      onClick={() => {
+                        setAttachedListing(null);
+                        setActivePartnerId(t.otherUserId);
+                        setSearchParams({ tab: 'messages', message: t.otherUserId });
+                      }}
+                      className={`w-full text-left p-3.5 hover:bg-stone-50 cursor-pointer transition flex items-start gap-3 ${
                         activePartnerId === t.otherUserId ? 'bg-[#EDF6F0]' : ''
                       }`}
                     >
@@ -1287,11 +1385,29 @@ export function CommunityPage() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-sm text-[#1C241E] truncate">{t.rabbitryName}</span>
                           {t.unreadCount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-[#1B4332] text-white text-[10px] font-bold">
+                            <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
                               {t.unreadCount}
                             </span>
                           )}
                         </div>
+                        {t.latestListing && (
+                          <div className="mt-0.5 inline-flex items-center gap-1.5 max-w-full text-[11px] font-semibold text-[#1B4332] bg-white/80 border border-[#B7E4C7] rounded-md px-1.5 py-0.5">
+                            <span className="truncate">
+                              {t.latestListing.species === 'cavy' ? '🐹' : '🐇'}{' '}
+                              {t.latestListing.prefix ? `${t.latestListing.prefix} ` : ''}{t.latestListing.name}
+                            </span>
+                            {t.latestListing.priceCents !== null && (
+                              <span className="text-emerald-700 font-bold shrink-0">
+                                {formatCurrency(t.latestListing.priceCents, t.latestListing.currency)}
+                              </span>
+                            )}
+                            {t.latestListing.status === 'sold' && (
+                              <span className="text-[9px] uppercase font-extrabold px-1 rounded bg-stone-200 text-stone-700 shrink-0">
+                                Sold
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <div className="text-xs text-stone-500 truncate mt-0.5">{t.lastMessage}</div>
                       </div>
                     </button>
@@ -1317,6 +1433,107 @@ export function CommunityPage() {
                       </div>
                     </div>
 
+                    {/* Pinned Marketplace Listing Context Banner (Facebook Marketplace style!) */}
+                    {pinnedChatListing && (
+                      <div className="px-4 py-3 bg-[#EDF6F0]/60 border-b border-[#B7E4C7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-12 h-12 rounded-xl bg-white border border-stone-200 overflow-hidden flex items-center justify-center shrink-0">
+                            {pinnedChatListing.photoUrl ? (
+                              <img
+                                src={apiUrl(pinnedChatListing.photoUrl)}
+                                alt={pinnedChatListing.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span className="text-2xl">{pinnedChatListing.species === 'cavy' ? '🐹' : '🐇'}</span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-sm text-[#1C241E] truncate">
+                                {pinnedChatListing.prefix ? `${pinnedChatListing.prefix} ` : ''}{pinnedChatListing.name}
+                              </span>
+                              <span className="text-xs font-extrabold text-[#1B4332]">
+                                {pinnedChatListing.priceCents !== null
+                                  ? formatCurrency(pinnedChatListing.priceCents, pinnedChatListing.currency)
+                                  : 'Contact for Price'}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                  pinnedChatListing.status === 'sold'
+                                    ? 'bg-stone-200 text-stone-700'
+                                    : pinnedChatListing.status === 'for_sale' || pinnedChatListing.isPublicForSale
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-stone-100 text-stone-600'
+                                }`}
+                              >
+                                {pinnedChatListing.status === 'sold' ? 'Sold' : 'Available'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-600 truncate">
+                              {pinnedChatListing.breed || 'Rabbit'} • {pinnedChatListing.variety || 'Unspecified'} •{' '}
+                              {formatSexLabel(pinnedChatListing.sex, pinnedChatListing.species)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {pinnedChatListing.userId === user?.id ? (
+                            <>
+                              {pinnedChatListing.status !== 'sold' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenTransferFromChat(pinnedChatListing)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-bold cursor-pointer"
+                                  >
+                                    <ArrowRightLeft className="w-3 h-3" /> Sell &amp; Transfer
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkListingSoldFromChat(pinnedChatListing)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" /> Mark Sold
+                                  </button>
+                                </>
+                              )}
+                              <Link
+                                to="/deliveries"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-[11px] font-semibold"
+                              >
+                                <Truck className="w-3 h-3" /> Pickup / Route
+                              </Link>
+                              <Link
+                                to={`/rabbits/${pinnedChatListing.id}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-[#1B4332] text-[11px] font-semibold"
+                              >
+                                Profile
+                              </Link>
+                            </>
+                          ) : (
+                            <>
+                              {pinnedChatListing.isPedigreePublic && (
+                                <Link
+                                  to={`/p/${pinnedChatListing.shareToken}`}
+                                  target="_blank"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-[#B7E4C7] hover:bg-[#D8F3DC] text-[#1B4332] text-[11px] font-bold"
+                                >
+                                  <GitFork className="w-3 h-3" /> 8-Gen Pedigree
+                                </Link>
+                              )}
+                              <Link
+                                to={`/r/${activePartner.slug}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-[11px] font-semibold"
+                              >
+                                Showcase
+                              </Link>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[380px]">
                       {messages.length === 0 ? (
                         <div className="text-center text-xs text-stone-400 py-8">
@@ -1328,14 +1545,62 @@ export function CommunityPage() {
                           return (
                             <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                               <div
-                                className={`max-w-[78%] px-3.5 py-2 rounded-2xl text-sm ${
+                                className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm space-y-2 ${
                                   isMe
                                     ? 'bg-[#1B4332] text-white rounded-br-sm'
                                     : 'bg-stone-100 text-[#1C241E] rounded-bl-sm'
                                 }`}
                               >
-                                <div>{m.body}</div>
-                                <div className={`text-[10px] mt-1 ${isMe ? 'text-[#B7E4C7]' : 'text-stone-400'}`}>
+                                {m.rabbitSummary && (
+                                  <div
+                                    className={`rounded-xl p-2 flex items-center gap-2.5 border ${
+                                      isMe
+                                        ? 'bg-white/10 border-white/20 text-white'
+                                        : 'bg-white border-stone-200 text-[#1C241E]'
+                                    }`}
+                                  >
+                                    <div className="w-10 h-10 rounded-lg bg-stone-100 overflow-hidden flex items-center justify-center shrink-0">
+                                      {m.rabbitSummary.photoUrl ? (
+                                        <img
+                                          src={apiUrl(m.rabbitSummary.photoUrl)}
+                                          alt={m.rabbitSummary.name}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <span className="text-lg">
+                                          {m.rabbitSummary.species === 'cavy' ? '🐹' : '🐇'}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-xs truncate">
+                                          {m.rabbitSummary.prefix ? `${m.rabbitSummary.prefix} ` : ''}
+                                          {m.rabbitSummary.name}
+                                        </span>
+                                        {m.rabbitSummary.priceCents !== null && (
+                                          <span
+                                            className={`text-[11px] font-extrabold shrink-0 ${
+                                              isMe ? 'text-[#D8F3DC]' : 'text-[#1B4332]'
+                                            }`}
+                                          >
+                                            {formatCurrency(m.rabbitSummary.priceCents, m.rabbitSummary.currency)}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div
+                                        className={`text-[10px] truncate ${
+                                          isMe ? 'text-[#B7E4C7]' : 'text-stone-500'
+                                        }`}
+                                      >
+                                        {m.rabbitSummary.breed || 'Rabbit'} • {m.rabbitSummary.variety || 'Unspecified'} •{' '}
+                                        {m.rabbitSummary.status === 'sold' ? 'SOLD' : 'Listing'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="whitespace-pre-wrap">{m.body}</div>
+                                <div className={`text-[10px] ${isMe ? 'text-[#B7E4C7]' : 'text-stone-400'}`}>
                                   {timeAgo(m.createdAt)}
                                 </div>
                               </div>
@@ -1345,19 +1610,39 @@ export function CommunityPage() {
                       )}
                     </div>
 
-                    <form onSubmit={handleSendMessage} className="p-3 border-t border-stone-200 flex gap-2">
-                      <input
-                        value={msgDraft}
-                        onChange={(e) => setMsgDraft(e.target.value)}
-                        placeholder={`Message ${activePartner.rabbitryName}...`}
-                        className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
-                      />
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
-                      >
-                        <Send className="w-3.5 h-3.5" /> Send
-                      </button>
+                    <form onSubmit={handleSendMessage} className="p-3 border-t border-stone-200 space-y-2">
+                      {attachedListing && (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] text-xs">
+                          <span className="font-semibold text-[#1B4332] truncate">
+                            Attaching listing: <strong>{attachedListing.prefix ? `${attachedListing.prefix} ` : ''}{attachedListing.name}</strong>
+                            {attachedListing.priceCents !== null
+                              ? ` (${formatCurrency(attachedListing.priceCents, attachedListing.currency)})`
+                              : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setAttachedListing(null)}
+                            className="p-0.5 rounded hover:bg-white/60 text-stone-600 cursor-pointer shrink-0"
+                            title="Detach listing"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          value={msgDraft}
+                          onChange={(e) => setMsgDraft(e.target.value)}
+                          placeholder={`Message ${activePartner.rabbitryName}...`}
+                          className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                        />
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5" /> Send
+                        </button>
+                      </div>
                     </form>
                   </>
                 ) : (
@@ -1409,6 +1694,19 @@ export function CommunityPage() {
                         <span className="text-xs text-stone-400">{timeAgo(inq.createdAt)}</span>
                       </div>
                       <p className="text-sm text-stone-700 whitespace-pre-wrap">{inq.body}</p>
+                      {inq.rabbitSummary && (
+                        <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-[#B7E4C7] text-xs">
+                          <span>{inq.rabbitSummary.species === 'cavy' ? '🐹' : '🐇'}</span>
+                          <span className="font-bold text-[#1C241E]">
+                            {inq.rabbitSummary.prefix ? `${inq.rabbitSummary.prefix} ` : ''}{inq.rabbitSummary.name}
+                          </span>
+                          {inq.rabbitSummary.priceCents !== null && (
+                            <span className="font-extrabold text-[#1B4332]">
+                              {formatCurrency(inq.rabbitSummary.priceCents, inq.rabbitSummary.currency)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-3 text-xs text-stone-600 pt-0.5">
                         {inq.senderEmail && (
                           <a href={`mailto:${inq.senderEmail}`} className="inline-flex items-center gap-1 text-[#1B4332] font-semibold hover:underline">
@@ -1545,6 +1843,20 @@ export function CommunityPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* SELL & TRANSFER PEDIGREE RIGHT FROM MARKETPLACE CHAT */}
+      {chatTransferTarget && (
+        <SellTransferModal
+          rabbit={chatTransferTarget.rabbit}
+          defaultBuyerName={chatTransferTarget.buyerName}
+          defaultSalePriceCents={chatTransferTarget.priceCents ?? undefined}
+          onClose={() => setChatTransferTarget(null)}
+          onCreated={() => {
+            if (activePartnerId) loadThreadMessages(activePartnerId);
+            apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
+          }}
+        />
       )}
     </div>
   );

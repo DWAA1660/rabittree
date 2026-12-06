@@ -33,6 +33,7 @@ import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
+import { MarketplaceMessageModal, type MarketplaceMessageTarget } from '../components/MarketplaceMessageModal';
 
 interface MarketplaceResponse {
   listings: MarketplaceListing[];
@@ -86,8 +87,9 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     }
   }, [user, settings?.location, settings?.locationLat, settings?.locationLon]);
 
-  // Available Routes Modal
+  // Available Routes Modal & Quick Listing Inquiry Modal
   const [routesModalListing, setRoutesModalListing] = useState<MarketplaceListing | null>(null);
+  const [messageModalTarget, setMessageModalTarget] = useState<MarketplaceMessageTarget | null>(null);
 
   // Quick List / Edit Sale Listing Modal
   const [showListModal, setShowListModal] = useState(false);
@@ -705,12 +707,29 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                           </button>
                         </>
                       ) : user ? (
-                        <Link
-                          to={`/community?tab=messages&message=${r.userId}`}
-                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMessageModalTarget({
+                              rabbitId: r.id,
+                              rabbitName: `${r.prefix ? `${r.prefix} ` : ''}${r.name}`,
+                              species: r.species,
+                              breed: r.breed,
+                              variety: r.variety,
+                              sex: r.sex,
+                              priceCents: r.priceCents,
+                              currency: r.currency,
+                              photoUrl: r.photoUrl,
+                              sellerUserId: r.userId,
+                              sellerName: r.rabbitryName,
+                              sellerLocation: r.rabbitryLocation,
+                              availableRoutesCount: r.availableRoutesCount,
+                            })
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
                         >
                           <MessageSquare className="w-3.5 h-3.5" /> Message Seller
-                        </Link>
+                        </button>
                       ) : (
                         <Link
                           to={`/r/${r.rabbitrySlug}`}
@@ -862,6 +881,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       {/* Available Delivery Routes Modal */}
       {routesModalListing && (
         <AvailableRoutesModal
+          rabbitId={routesModalListing.id}
           rabbitName={`${routesModalListing.prefix ? `${routesModalListing.prefix} ` : ''}${routesModalListing.name}`}
           rabbitPriceCents={routesModalListing.priceCents}
           sellerName={routesModalListing.rabbitryName}
@@ -876,6 +896,14 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           isSignedIn={Boolean(user)}
           isOwner={Boolean(user && user.id === routesModalListing.userId)}
           onClose={() => setRoutesModalListing(null)}
+        />
+      )}
+
+      {/* Facebook Marketplace-Style Quick Listing Message Modal */}
+      {messageModalTarget && (
+        <MarketplaceMessageModal
+          target={messageModalTarget}
+          onClose={() => setMessageModalTarget(null)}
         />
       )}
     </div>

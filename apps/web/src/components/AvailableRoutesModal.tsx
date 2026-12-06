@@ -23,6 +23,7 @@ const ROUTE_TYPE_LABELS: Record<AvailableRouteSummary['routeType'], string> = {
 };
 
 interface AvailableRoutesModalProps {
+  rabbitId?: string;
   rabbitName: string;
   rabbitPriceCents?: number | null;
   sellerName: string;
@@ -41,6 +42,7 @@ interface AvailableRoutesModalProps {
 }
 
 export function AvailableRoutesModal({
+  rabbitId,
   rabbitName,
   rabbitPriceCents,
   sellerName,
@@ -110,7 +112,7 @@ export function AvailableRoutesModal({
             routes.map((rt) => {
               const reserveStop = rt.buyerPickupCity || rt.destination || rt.origin;
               const reserveUrl = `/deliveries?tab=trains&routeId=${encodeURIComponent(rt.id)}&reserveStop=${encodeURIComponent(reserveStop)}&rabbit=${encodeURIComponent(rabbitName)}`;
-              const msgUrl = `/community?tab=messages&message=${encodeURIComponent(sellerUserId)}&draft=${encodeURIComponent(buildMessageDraft(rt))}`;
+              const msgUrl = `/community?tab=messages&message=${encodeURIComponent(sellerUserId)}${rabbitId ? `&rabbit=${encodeURIComponent(rabbitId)}` : ''}&draft=${encodeURIComponent(buildMessageDraft(rt))}`;
 
               return (
                 <div

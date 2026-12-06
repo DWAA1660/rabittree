@@ -399,11 +399,30 @@ export interface BreederDirectoryItem {
   isMe: boolean;
 }
 
+export interface MessageListingAttachment {
+  id: string;
+  userId: string;
+  prefix: string;
+  name: string;
+  species: Species;
+  breed: string;
+  variety: string;
+  sex: Sex;
+  status: RabbitStatus;
+  priceCents: number | null;
+  isPublicForSale: boolean;
+  isPedigreePublic: boolean;
+  shareToken: string;
+  photoUrl: string | null;
+  currency: string;
+}
+
 export interface DirectMessage {
   id: string;
   senderUserId: string;
   recipientUserId: string;
   rabbitId: string | null;
+  rabbitSummary?: MessageListingAttachment | null;
   body: string;
   readAt: string | null;
   createdAt: string;
@@ -419,6 +438,7 @@ export interface MessageThread {
   lastMessage: string;
   lastMessageAt: string;
   unreadCount: number;
+  latestListing?: MessageListingAttachment | null;
 }
 
 export interface PublicInquiry {
@@ -427,9 +447,36 @@ export interface PublicInquiry {
   senderName: string;
   senderEmail: string;
   senderPhone: string;
+  rabbitId?: string | null;
+  rabbitSummary?: MessageListingAttachment | null;
   body: string;
   readAt: string | null;
   createdAt: string;
+}
+
+export type NotificationKind = 'message' | 'inquiry' | 'transfer' | 'reservation';
+
+export interface NotificationItem {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  subtitle: string;
+  body: string;
+  unread: boolean;
+  unreadCount?: number;
+  avatarUrl?: string | null;
+  listing?: MessageListingAttachment | null;
+  actionUrl: string;
+  createdAt: string;
+}
+
+export interface NotificationsPayload {
+  unreadCount: number;
+  dmUnreadCount: number;
+  inquiryUnreadCount: number;
+  transferPendingCount: number;
+  reservationPendingCount: number;
+  items: NotificationItem[];
 }
 
 export type RouteStatus = 'planned' | 'open' | 'in_transit' | 'completed' | 'cancelled';

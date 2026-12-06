@@ -1010,4 +1010,63 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(dirRes.status).toBe(200);
     expect(dirRes.body.some((x: any) => x.rabbitreeNumber === rtNum)).toBe(true);
   });
+
+  it('attaches rabbit listings to marketplace messages and surfaces them in unified notifications', async () => {
+    // Use existing cavy seller & create a buyer
+    const sellerLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'sunnyside@caviary.test',
+      password: 'password123',
+    });
+    expect(sellerLogin.status).toBe(200);
+    const sellerToken = sellerLogin.body.token;
+    const sellerUserId = sellerLogin.body.user.id;
+
+    const sellerRabs = await request(app)
+      .get('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    const listedCavy = sellerRabs.body.find((r: any) => r.name === 'Pippin');
+    expect(listedCavy).toBeTruthy();
+
+    // Buyer messages seller attaching Pippin's listing
+    const msgRes = await request(app)
+      .post('/api/v1/community/messages')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        recipientUserId: sellerUserId,
+        rabbitId: listedCavy.id,
+        body: 'Hi! Is Pippin still available?',
+      });
+    expect(msgRes.status).toBe(201);
+    expect(msgRes.body.rabbitId).toBe(listedCavy.id);
+    expect(msgRes.body.rabbitSummary?.name).toBe('Pippin');
+    expect(msgRes.body.rabbitSummary?.priceCents).toBe(6500);
+
+    // Seller checks unified notifications -> unreadCount >= 1 with Pippin's listing attached!
+    const notifRes = await request(app)
+      .get('/api/v1/notifications')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(notifRes.status).toBe(200);
+    expect(notifRes.body.dmUnreadCount).toBeGreaterThanOrEqual(1);
+    const msgNotif = notifRes.body.items.find((n: any) => n.kind === 'message' && n.listing?.id === listedCavy.id);
+    expect(msgNotif).toBeTruthy();
+    expect(msgNotif.actionUrl).toContain(`rabbit=${listedCavy.id}`);
+
+    // Seller checks threads -> latestListing is Pippin!
+    const threadsRes = await request(app)
+      .get('/api/v1/community/messages/threads')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(threadsRes.status).toBe(200);
+    expect(threadsRes.body[0].latestListing?.id).toBe(listedCavy.id);
+
+    // Mark all read clears unread DM notifications cleanly
+    const readAll = await request(app)
+      .post('/api/v1/notifications/read-all')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(readAll.status).toBe(200);
+
+    const afterRead = await request(app)
+      .get('/api/v1/notifications')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(afterRead.body.dmUnreadCount).toBe(0);
+  });
 });

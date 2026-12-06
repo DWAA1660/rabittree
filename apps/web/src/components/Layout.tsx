@@ -32,6 +32,7 @@ import { useAuth } from '../context/AuthContext';
 import { HelpDrawer } from './HelpDrawer';
 import { PageHelpBanner } from './PageHelpBanner';
 import { RabbitTreeQrCard } from './RabbitTreeQrCard';
+import { NotificationsMenu } from './NotificationsMenu';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Barn', icon: LayoutDashboard, end: true },
@@ -65,6 +66,7 @@ export function Layout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [notifCount, setNotifCount] = useState(0);
   const [showTips, setShowTips] = useState(() => localStorage.getItem(TIPS_KEY) !== 'false');
 
   const terms = getSpeciesTerms(settings?.speciesMode);
@@ -118,7 +120,12 @@ export function Layout() {
               }
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{label}</span>
+              <span className="truncate flex-1">{label}</span>
+              {to === '/community' && notifCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none">
+                  {notifCount > 99 ? '99+' : notifCount}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -185,6 +192,7 @@ export function Layout() {
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          <NotificationsMenu variant="mobile" onCountChange={setNotifCount} />
           {settings?.rabbitreeNumber && (
             <button
               type="button"
@@ -306,6 +314,7 @@ export function Layout() {
               Show page tips
             </button>
           )}
+          <NotificationsMenu variant="desktop" onCountChange={setNotifCount} />
           <Link
             to="/help"
             className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 hover:text-[#1B4332] px-2.5 py-1.5 rounded-lg hover:bg-stone-200/60"
