@@ -815,13 +815,13 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                    Your Pickup Town (used to match nearby delivery routes)
+                    Your Selling / Drop-Off Town (used to match nearby delivery routes)
                   </label>
                   <VerifiedPlaceInput
                     kind="city"
                     value={listSellerCity}
                     verified={listSellerCityVerified}
-                    placeholder="Type your town & click to verify (e.g. Fort Collins, CO)"
+                    placeholder="Search selling town (e.g. Fort Collins, CO)"
                     onChange={(res) => {
                       setListSellerCity(res.value);
                       setListSellerCityVerified(res.verified);
