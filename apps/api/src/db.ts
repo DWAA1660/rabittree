@@ -1,16 +1,77 @@
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type DB = Database.Database;
+export interface StatementWrapper {
+  get: (...params: any[]) => any;
+  all: (...params: any[]) => any[];
+  run: (...params: any[]) => { changes: number; lastInsertRowid: number | bigint };
+}
+
+export interface DB {
+  exec: (sql: string) => void;
+  prepare: (sql: string) => StatementWrapper;
+  transaction: <T>(fn: () => T) => () => T;
+  close: () => void;
+}
+
+function normalizeParams(params: any[]): any[] {
+  return params.map((p) => {
+    if (p === undefined) return null;
+    if (typeof p === 'boolean') return p ? 1 : 0;
+    return p;
+  });
+}
 
 export function createDatabase(dbPath: string): DB {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
-  const db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  const raw = new DatabaseSync(dbPath);
+  raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+  const db: DB = {
+    exec(sql: string) {
+      raw.exec(sql);
+    },
+    prepare(sql: string): StatementWrapper {
+      const stmt = raw.prepare(sql);
+      return {
+        get(...params: any[]) {
+          const row = stmt.get(...normalizeParams(params));
+          return row ? { ...row } : undefined;
+        },
+        all(...params: any[]) {
+          const rows = stmt.all(...normalizeParams(params));
+          return rows.map((r: any) => ({ ...r }));
+        },
+        run(...params: any[]) {
+          const res = stmt.run(...normalizeParams(params));
+          return {
+            changes: Number(res.changes),
+            lastInsertRowid: res.lastInsertRowid,
+          };
+        },
+      };
+    },
+    transaction<T>(fn: () => T): () => T {
+      return () => {
+        raw.exec('BEGIN');
+        try {
+          const result = fn();
+          raw.exec('COMMIT');
+          return result;
+        } catch (err) {
+          raw.exec('ROLLBACK');
+          throw err;
+        }
+      };
+    },
+    close() {
+      raw.close();
+    },
+  };
+
   runMigrations(db);
   return db;
 }
