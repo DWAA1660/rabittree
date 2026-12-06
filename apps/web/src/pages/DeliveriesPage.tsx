@@ -37,6 +37,7 @@ import {
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
+import { FlightDateRangePicker, FlightDateTimePicker } from '../components/FlightDateRangePicker';
 import { SellTransferModal } from '../components/SellTransferModal';
 
 const PICKUP_TYPE_META: Record<PickupType, { label: string; color: string }> = {
@@ -111,6 +112,7 @@ export function DeliveriesPage() {
   const [showNewRoute, setShowNewRoute] = useState(false);
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [routeError, setRouteError] = useState('');
+  const [stopCityCoords, setStopCityCoords] = useState<Record<number, { lat: number | null; lon: number | null }>>({});
   const [routeForm, setRouteForm] = useState({
     title: '',
     routeType: 'show_run' as DeliveryRoute['routeType'],
@@ -315,6 +317,10 @@ export function DeliveriesPage() {
     }
     if (!routeForm.destinationVerified) {
       setRouteError('Please search and click a verified match for the Destination Town.');
+      return;
+    }
+    if (routeForm.returnDate && routeForm.returnDate < routeForm.departureDate) {
+      setRouteError('Return Date must be on or after the Departure Date.');
       return;
     }
 
@@ -1529,26 +1535,26 @@ export function DeliveriesPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Departure Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={routeForm.departureDate}
-                    onChange={(e) => setRouteForm({ ...routeForm, departureDate: e.target.value })}
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Return Date</label>
-                  <input
-                    type="date"
-                    value={routeForm.returnDate}
-                    onChange={(e) => setRouteForm({ ...routeForm, returnDate: e.target.value })}
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
-                  />
-                </div>
+              {/* Flight-Style Interactive Departure & Return Date Range Picker */}
+              <FlightDateRangePicker
+                departureDate={routeForm.departureDate}
+                returnDate={routeForm.returnDate}
+                onChange={({ departureDate, returnDate }) => {
+                  setRouteForm((f) => ({
+                    ...f,
+                    departureDate,
+                    returnDate,
+                    // Auto-sync stop ETAs that were still on the old departure date
+                    stops: f.stops.map((st) =>
+                      st.eta && st.eta.startsWith(f.departureDate)
+                        ? { ...st, eta: `${departureDate}${st.eta.slice(10)}` }
+                        : st
+                    ),
+                  }));
+                }}
+              />
+
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">Carrier Holes</label>
                   <input
@@ -1557,7 +1563,7 @@ export function DeliveriesPage() {
                     max="60"
                     value={routeForm.totalSpots}
                     onChange={(e) => setRouteForm({ ...routeForm, totalSpots: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm"
+                    className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
                   />
                 </div>
                 <div>
@@ -1568,7 +1574,7 @@ export function DeliveriesPage() {
                     step="1"
                     value={routeForm.feeDollars}
                     onChange={(e) => setRouteForm({ ...routeForm, feeDollars: e.target.value })}
-                    className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm"
+                    className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
                   />
                 </div>
               </div>
@@ -1632,31 +1638,39 @@ export function DeliveriesPage() {
                             const stops = [...routeForm.stops];
                             stops[idx] = { ...stops[idx], city: res.value, cityVerified: res.verified };
                             setRouteForm({ ...routeForm, stops });
+                            setStopCityCoords((prev) => ({
+                              ...prev,
+                              [idx]: { lat: res.lat ?? null, lon: res.lon ?? null },
+                            }));
                           }}
                         />
                       </div>
                       <div>
                         <label className="block text-[10px] font-semibold text-stone-500 mb-1">ETA (Date &amp; Time)</label>
-                        <input
-                          type="datetime-local"
+                        <FlightDateTimePicker
                           value={st.eta}
-                          onChange={(e) => {
+                          routeStartDate={routeForm.departureDate}
+                          routeEndDate={routeForm.returnDate || undefined}
+                          onChange={(nextIso) => {
                             const stops = [...routeForm.stops];
-                            stops[idx] = { ...stops[idx], eta: e.target.value };
+                            stops[idx] = { ...stops[idx], eta: nextIso };
                             setRouteForm({ ...routeForm, stops });
                           }}
-                          className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-xs font-medium"
                         />
                       </div>
                     </div>
                     <div>
-                      <label className="block text-[10px] font-semibold text-stone-500 mb-1">Verified Street Address / Meeting Location</label>
+                      <label className="block text-[10px] font-semibold text-stone-500 mb-1">
+                        Verified Street Address, Fairgrounds, or Venue
+                      </label>
                       <VerifiedPlaceInput
                         kind="address"
                         near={st.city}
+                        nearLat={stopCityCoords[idx]?.lat}
+                        nearLon={stopCityCoords[idx]?.lon}
                         value={st.meetingSpot}
                         verified={Boolean(st.addressVerified)}
-                        placeholder="Search & click exact street address, truck stop, or fairgrounds..."
+                        placeholder="Search street, fairgrounds, expo center, Tractor Supply..."
                         onChange={(res) => {
                           const stops = [...routeForm.stops];
                           stops[idx] = {

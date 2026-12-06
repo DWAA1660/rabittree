@@ -9,11 +9,15 @@ interface GeoSuggestion {
   lon: number;
 }
 
+const VENUE_QUICK_CHIPS = ['Fairgrounds', 'Expo Center', 'Tractor Supply', 'Travel Stop', 'Walmart'];
+
 interface VerifiedPlaceInputProps {
   kind: 'city' | 'address';
   value: string;
   verified: boolean;
   near?: string;
+  nearLat?: number | null;
+  nearLon?: number | null;
   placeholder: string;
   required?: boolean;
   onChange: (next: { value: string; verified: boolean; lat?: number | null; lon?: number | null }) => void;
@@ -24,6 +28,8 @@ export function VerifiedPlaceInput({
   value,
   verified,
   near,
+  nearLat,
+  nearLon,
   placeholder,
   required,
   onChange,
@@ -44,22 +50,24 @@ export function VerifiedPlaceInput({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  function handleInputChange(text: string) {
-    onChange({ value: text, verified: false, lat: null, lon: null });
+  function runSearch(queryText: string, immediate = false) {
     if (timerRef.current) window.clearTimeout(timerRef.current);
 
-    if (text.trim().length < 2) {
+    if (queryText.trim().length < 2) {
       setSuggestions([]);
-      setOpen(false);
+      setLoading(false);
       return;
     }
 
     setOpen(true);
     setLoading(true);
+    const delay = immediate ? 0 : 320;
     timerRef.current = window.setTimeout(async () => {
       try {
-        const qs = new URLSearchParams({ q: text.trim(), kind });
+        const qs = new URLSearchParams({ q: queryText.trim(), kind });
         if (near) qs.set('near', near);
+        if (nearLat !== undefined && nearLat !== null) qs.set('nearLat', String(nearLat));
+        if (nearLon !== undefined && nearLon !== null) qs.set('nearLon', String(nearLon));
         const results = await apiFetch<GeoSuggestion[]>(`/geo/search?${qs.toString()}`);
         setSuggestions(results);
       } catch {
@@ -67,7 +75,22 @@ export function VerifiedPlaceInput({
       } finally {
         setLoading(false);
       }
-    }, 350);
+    }, delay);
+  }
+
+  function handleInputChange(text: string) {
+    onChange({ value: text, verified: false, lat: null, lon: null });
+    if (text.trim().length < 2) {
+      setSuggestions([]);
+      setOpen(kind === 'address' && Boolean(near));
+      return;
+    }
+    runSearch(text);
+  }
+
+  function handleQuickChip(chip: string) {
+    onChange({ value: chip, verified: false, lat: null, lon: null });
+    runSearch(chip, true);
   }
 
   function selectSuggestion(s: GeoSuggestion) {
@@ -85,7 +108,11 @@ export function VerifiedPlaceInput({
           value={value}
           onChange={(e) => handleInputChange(e.target.value)}
           onFocus={() => {
-            if (suggestions.length > 0 && !verified) setOpen(true);
+            if (suggestions.length > 0 && !verified) {
+              setOpen(true);
+            } else if (kind === 'address' && !verified && near) {
+              setOpen(true);
+            }
           }}
           placeholder={placeholder}
           className={`w-full pl-8 pr-24 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 ${
@@ -113,14 +140,37 @@ export function VerifiedPlaceInput({
       </div>
 
       {open && (
-        <div className="absolute z-40 mt-1 w-full bg-white rounded-xl border border-stone-200 shadow-lg max-h-56 overflow-y-auto divide-y divide-stone-100">
+        <div className="absolute z-40 mt-1 w-full bg-white rounded-xl border border-stone-200 shadow-lg max-h-64 overflow-y-auto divide-y divide-stone-100">
+          {/* Quick venue search chips for fairgrounds, expo centers, & meetup spots near the chosen town */}
+          {kind === 'address' && near && (
+            <div className="p-2 bg-stone-50 flex flex-wrap items-center gap-1">
+              <span className="text-[10px] font-semibold text-stone-500 mr-1">
+                Near {near.split(',')[0]}:
+              </span>
+              {VENUE_QUICK_CHIPS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => handleQuickChip(chip)}
+                  className="px-2 py-0.5 rounded-full bg-white border border-stone-200 hover:border-[#1B4332] hover:text-[#1B4332] text-[10px] font-semibold text-stone-700 cursor-pointer"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          )}
+
           {loading && suggestions.length === 0 ? (
             <div className="px-3 py-2.5 text-xs text-stone-500 flex items-center gap-2">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Searching verified {kind === 'city' ? 'towns' : 'addresses'}...
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Searching verified {kind === 'city' ? 'towns' : 'venues & addresses'}...
+            </div>
+          ) : value.trim().length < 2 ? (
+            <div className="px-3 py-2 text-[11px] text-stone-500">
+              Type a street address, fairgrounds, expo center, park, or business name — or tap a quick search above.
             </div>
           ) : suggestions.length === 0 ? (
             <div className="px-3 py-2.5 text-xs text-stone-500">
-              No {kind === 'city' ? 'town' : 'address'} matches found — try adding state or street number.
+              No {kind === 'city' ? 'town' : 'venue or street'} matches found — try typing the county name, venue name (e.g. &ldquo;County Fairgrounds&rdquo;), or street number.
             </div>
           ) : (
             suggestions.map((s, idx) => (

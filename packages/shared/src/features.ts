@@ -270,6 +270,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.12.2',
+    date: '2026-12-06',
+    title: 'Flight-Style Route Date Range Picker & Fairgrounds/Venue Search',
+    items: [
+      'Replaced native date inputs on Route Planning with an interactive airport-flight style 2-month Departure & Return Date Range Picker (with working month/year navigation, auto-focus on the Departure month when selecting Return, range highlighting, and strict return >= departure validation)',
+      'Added interactive Stop ETA Date & Time Pickers with quick-tap time slots',
+      'Upgraded Verified Location search with Photon + Nominatim proximity-biased POI search plus 1-tap quick chips (Fairgrounds, Expo Center, Tractor Supply, Travel Stop, Walmart) so breeders find showgrounds, venues, and streets effortlessly',
+    ],
+  },
+  {
     version: '0.12.1',
     date: '2026-12-06',
     title: 'Mobile Navigation & Small-Phone Responsiveness Overhaul',

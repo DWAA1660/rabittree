@@ -392,6 +392,19 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
   });
 
   it('supports route spot reservations, driver approval, and broadcast announcements to reserved riders', async () => {
+    // Reject invalid return date earlier than departure date
+    const badDateRes = await request(app)
+      .post('/api/v1/deliveries/routes')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Invalid Date Route',
+        departureDate: '2026-12-22',
+        returnDate: '2026-12-20',
+        origin: 'Boulder, Colorado',
+        destination: 'Cheyenne, Wyoming',
+      });
+    expect(badDateRes.status).toBe(400);
+
     const driverRouteRes = await request(app)
       .post('/api/v1/deliveries/routes')
       .set('Authorization', `Bearer ${token}`)

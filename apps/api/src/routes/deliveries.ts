@@ -18,6 +18,7 @@ interface GeoSuggestion {
 }
 
 const geoCache = new Map<string, { ts: number; results: GeoSuggestion[] }>();
+const cityCoordCache = new Map<string, { lat: number; lon: number }>();
 const GEO_CACHE_TTL_MS = 1000 * 60 * 30;
 
 function formatCityLabel(item: any): { label: string; secondary: string } {
@@ -34,12 +35,57 @@ function formatAddressLabel(item: any): { label: string; secondary: string } {
   const addr = item.address || {};
   const street = [addr.house_number, addr.road].filter(Boolean).join(' ');
   const place = item.name && item.name !== street && item.name !== addr.road ? item.name : '';
-  const town = addr.city || addr.town || addr.village || addr.hamlet || '';
+  const town = addr.city || addr.town || addr.village || addr.hamlet || addr.county || '';
   const stateZip = [addr.state, addr.postcode].filter(Boolean).join(' ');
-  const parts = [place, street, town, stateZip].filter(Boolean);
-  const label = parts.length >= 2 ? parts.join(', ') : String(item.display_name || '');
-  const secondary = item.type ? String(item.type).replace(/_/g, ' ') : '';
+  const addrLine = [street, town, stateZip].filter(Boolean).join(', ');
+  const label = place && addrLine ? `${place} — ${addrLine}` : addrLine || place || String(item.display_name || '');
+  const rawType = item.type ? String(item.type).replace(/_/g, ' ') : '';
+  const rawClass = item.class ? String(item.class).replace(/_/g, ' ') : '';
+  const secondary =
+    place && rawType && rawType !== 'yes'
+      ? `${rawType}${rawClass && rawClass !== rawType ? ` • ${rawClass}` : ''}`
+      : rawType && rawType !== 'yes'
+        ? rawType
+        : 'Street / Location';
   return { label, secondary };
+}
+
+function formatPhotonFeature(f: any, kind: 'city' | 'address'): GeoSuggestion | null {
+  const props = f?.properties || {};
+  const coords = f?.geometry?.coordinates;
+  if (!Array.isArray(coords) || coords.length < 2) return null;
+  const lon = Number(coords[0]);
+  const lat = Number(coords[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+  if (kind === 'city') {
+    const town = props.city || props.name || props.town || props.village || '';
+    const state = props.state || '';
+    const label = [town, state].filter(Boolean).join(', ');
+    if (!label) return null;
+    const secondary = [props.county, props.countrycode].filter(Boolean).join(' • ');
+    return { label, secondary, lat, lon };
+  }
+
+  const street = [props.housenumber, props.street].filter(Boolean).join(' ');
+  const place = props.name && props.name !== street && props.name !== props.street ? props.name : '';
+  const town = props.city || props.locality || props.county || '';
+  const stateZip = [props.state, props.postcode].filter(Boolean).join(' ');
+  const addrLine = [street, town, stateZip].filter(Boolean).join(', ');
+  const label = place && addrLine ? `${place} — ${addrLine}` : addrLine || place;
+  if (!label) return null;
+  const rawVal = props.osm_value && props.osm_value !== 'yes' ? String(props.osm_value).replace(/_/g, ' ') : '';
+  const rawKey = props.osm_key ? String(props.osm_key).replace(/_/g, ' ') : '';
+  const secondary = rawVal
+    ? `${rawVal}${rawKey && rawKey !== rawVal ? ` • ${rawKey}` : ''}`
+    : rawKey || 'Location';
+  return { label, secondary, lat, lon };
+}
+
+function approxDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const dLat = (lat2 - lat1) * 111;
+  const dLon = (lon2 - lon1) * 111 * Math.cos((lat1 * Math.PI) / 180);
+  return Math.hypot(dLat, dLon);
 }
 
 function mapRoute(row: any): DeliveryRoute {
@@ -140,69 +186,144 @@ export function createDeliveriesRouter(db: DB): Router {
   const router = Router();
   router.use(requireAuth);
 
-  // Geocoding autocomplete & verification proxy (OpenStreetMap Nominatim — free, cached)
+  // Geocoding autocomplete & verification proxy (Photon POI/venue + OpenStreetMap Nominatim — free, cached)
   router.get('/geo/search', async (req: AuthRequest, res) => {
     const q = String(req.query.q || '').trim();
     const kind = String(req.query.kind || 'city') === 'address' ? 'address' : 'city';
     const near = String(req.query.near || '').trim();
+    let nearLat = req.query.nearLat !== undefined ? Number(req.query.nearLat) : NaN;
+    let nearLon = req.query.nearLon !== undefined ? Number(req.query.nearLon) : NaN;
 
     if (q.length < 2) {
       res.json([]);
       return;
     }
 
-    const effectiveQuery = kind === 'address' && near && !q.toLowerCase().includes(near.split(',')[0].toLowerCase())
-      ? `${q}, ${near}`
-      : q;
-    const cacheKey = `${kind}:${effectiveQuery.toLowerCase()}`;
+    const cacheKey = `${kind}:${q.toLowerCase()}|${near.toLowerCase()}|${Number.isFinite(nearLat) ? nearLat.toFixed(2) : ''}`;
     const cached = geoCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < GEO_CACHE_TTL_MS) {
       res.json(cached.results);
       return;
     }
 
+    const headers = {
+      'User-Agent': 'RabbitTree/0.12 (Rabbitry Transport Route Planner)',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+
     try {
-      const url = new URL('https://nominatim.openstreetmap.org/search');
-      url.searchParams.set('format', 'jsonv2');
-      url.searchParams.set('addressdetails', '1');
-      url.searchParams.set('limit', '6');
-      url.searchParams.set('q', effectiveQuery);
+      // Resolve town coordinates once if "near" was passed without explicit lat/lon (great for fairgrounds & venues!)
+      if (kind === 'address' && near && (!Number.isFinite(nearLat) || !Number.isFinite(nearLon))) {
+        const nearKey = near.toLowerCase();
+        const cachedCoord = cityCoordCache.get(nearKey);
+        if (cachedCoord) {
+          nearLat = cachedCoord.lat;
+          nearLon = cachedCoord.lon;
+        } else {
+          try {
+            const cUrl = new URL('https://nominatim.openstreetmap.org/search');
+            cUrl.searchParams.set('format', 'jsonv2');
+            cUrl.searchParams.set('limit', '1');
+            cUrl.searchParams.set('q', near);
+            const cResp = await fetch(cUrl.toString(), { headers, signal: AbortSignal.timeout(2500) });
+            if (cResp.ok) {
+              const cRows = (await cResp.json()) as any[];
+              if (cRows[0]) {
+                nearLat = Number(cRows[0].lat);
+                nearLon = Number(cRows[0].lon);
+                if (Number.isFinite(nearLat) && Number.isFinite(nearLon)) {
+                  cityCoordCache.set(nearKey, { lat: nearLat, lon: nearLon });
+                }
+              }
+            }
+          } catch {
+            // Continue without bias
+          }
+        }
+      }
+
+      const hasBias = Number.isFinite(nearLat) && Number.isFinite(nearLon);
+
+      // Query 1: Nominatim (great for exact street addresses & towns, plus viewbox bias near town)
+      const nomQuery =
+        kind === 'address' && near && !q.toLowerCase().includes(near.split(',')[0].toLowerCase())
+          ? `${q}, ${near}`
+          : q;
+
+      const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
+      nomUrl.searchParams.set('format', 'jsonv2');
+      nomUrl.searchParams.set('addressdetails', '1');
+      nomUrl.searchParams.set('limit', '7');
+      nomUrl.searchParams.set('q', nomQuery);
       if (kind === 'city') {
-        url.searchParams.set('featuretype', 'settlement');
+        nomUrl.searchParams.set('featuretype', 'settlement');
+      } else if (hasBias) {
+        // ~40-mile viewbox around the town so nearby fairgrounds, expo centers & streets rank first
+        const pad = 0.55;
+        nomUrl.searchParams.set('viewbox', `${nearLon - pad},${nearLat + pad},${nearLon + pad},${nearLat - pad}`);
+        nomUrl.searchParams.set('bounded', '0');
       }
 
-      const resp = await fetch(url.toString(), {
-        headers: {
-          'User-Agent': 'RabbitTree/0.8 (Rabbitry Transport Route Planner)',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-        signal: AbortSignal.timeout(5000),
-      });
-
-      if (!resp.ok) {
-        res.json([]);
-        return;
+      // Query 2: Photon (Komoot OSM POI/Venue/Street autocomplete — excels at "fairgrounds", "expo", "Tractor Supply", partial streets!)
+      const photonUrl = new URL('https://photon.komoot.io/api/');
+      photonUrl.searchParams.set('q', kind === 'address' && near && !hasBias ? `${q} ${near}` : q);
+      photonUrl.searchParams.set('limit', '8');
+      photonUrl.searchParams.set('lang', 'en');
+      if (kind === 'address' && hasBias) {
+        photonUrl.searchParams.set('lat', String(nearLat));
+        photonUrl.searchParams.set('lon', String(nearLon));
+      } else if (kind === 'city') {
+        photonUrl.searchParams.append('osm_tag', 'place:city');
+        photonUrl.searchParams.append('osm_tag', 'place:town');
+        photonUrl.searchParams.append('osm_tag', 'place:village');
       }
 
-      const raw = (await resp.json()) as any[];
+      const [nomResult, photonResult] = await Promise.allSettled([
+        fetch(nomUrl.toString(), { headers, signal: AbortSignal.timeout(4500) }).then((r) => (r.ok ? r.json() : [])),
+        fetch(photonUrl.toString(), { headers, signal: AbortSignal.timeout(4000) }).then((r) => (r.ok ? r.json() : null)),
+      ]);
+
+      const combined: GeoSuggestion[] = [];
       const seen = new Set<string>();
-      const results: GeoSuggestion[] = [];
 
-      for (const item of raw) {
-        const formatted = kind === 'city' ? formatCityLabel(item) : formatAddressLabel(item);
-        const dedupeKey = formatted.label.toLowerCase();
-        if (!formatted.label || seen.has(dedupeKey)) continue;
-        seen.add(dedupeKey);
-        results.push({
-          label: formatted.label,
-          secondary: formatted.secondary,
-          lat: Number(item.lat),
-          lon: Number(item.lon),
-        });
+      const pushUnique = (item: GeoSuggestion | null) => {
+        if (!item || !item.label) return;
+        const key = item.label.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        combined.push(item);
+      };
+
+      // For addresses/venues (e.g. fairgrounds, parks, streets), Photon's proximity-biased POI results are super crisp!
+      const photonData = photonResult.status === 'fulfilled' ? (photonResult.value as any) : null;
+      if (Array.isArray(photonData?.features)) {
+        for (const f of photonData.features) {
+          pushUnique(formatPhotonFeature(f, kind));
+        }
       }
 
-      geoCache.set(cacheKey, { ts: Date.now(), results });
-      res.json(results);
+      if (nomResult.status === 'fulfilled' && Array.isArray(nomResult.value)) {
+        for (const item of nomResult.value) {
+          const formatted = kind === 'city' ? formatCityLabel(item) : formatAddressLabel(item);
+          pushUnique({
+            label: formatted.label,
+            secondary: formatted.secondary,
+            lat: Number(item.lat),
+            lon: Number(item.lon),
+          });
+        }
+      }
+
+      // If we have a town coordinate bias, sort closer venues/streets first!
+      if (kind === 'address' && hasBias && combined.length > 1) {
+        combined.sort(
+          (a, b) => approxDistanceKm(nearLat, nearLon, a.lat, a.lon) - approxDistanceKm(nearLat, nearLon, b.lat, b.lon)
+        );
+      }
+
+      const finalResults = combined.slice(0, 8);
+      geoCache.set(cacheKey, { ts: Date.now(), results: finalResults });
+      res.json(finalResults);
     } catch {
       res.json([]);
     }
@@ -265,6 +386,10 @@ export function createDeliveriesRouter(db: DB): Router {
     const b = req.body || {};
     if (!b.title || !b.departureDate || !b.origin || !b.destination) {
       res.status(400).json({ error: 'Title, departure date, origin, and destination are required' });
+      return;
+    }
+    if (b.returnDate && String(b.returnDate) < String(b.departureDate)) {
+      res.status(400).json({ error: 'Return date must be on or after the departure date' });
       return;
     }
 
@@ -340,6 +465,12 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const b = req.body || {};
+    const nextDep = b.departureDate ?? existing.departure_date;
+    const nextRet = b.returnDate !== undefined ? b.returnDate : existing.return_date;
+    if (nextRet && String(nextRet) < String(nextDep)) {
+      res.status(400).json({ error: 'Return date must be on or after the departure date' });
+      return;
+    }
     db.prepare(`
       UPDATE delivery_routes SET
         title = ?, route_type = ?, departure_date = ?, return_date = ?,
