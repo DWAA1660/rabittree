@@ -18,6 +18,7 @@ interface VerifiedPlaceInputProps {
   near?: string;
   nearLat?: number | null;
   nearLon?: number | null;
+  publicSearch?: boolean;
   placeholder: string;
   required?: boolean;
   onChange: (next: { value: string; verified: boolean; lat?: number | null; lon?: number | null }) => void;
@@ -30,6 +31,7 @@ export function VerifiedPlaceInput({
   near,
   nearLat,
   nearLon,
+  publicSearch = false,
   placeholder,
   required,
   onChange,
@@ -39,10 +41,23 @@ export function VerifiedPlaceInput({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    abortRef.current?.abort();
+    requestSeqRef.current += 1;
     setSuggestions([]);
+    setLoading(false);
   }, [near, nearLat, nearLon]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      abortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -56,6 +71,8 @@ export function VerifiedPlaceInput({
 
   function runSearch(queryText: string, immediate = false) {
     if (timerRef.current) window.clearTimeout(timerRef.current);
+    abortRef.current?.abort();
+    const seq = ++requestSeqRef.current;
 
     if (queryText.trim().length < 2) {
       setSuggestions([]);
@@ -67,17 +84,26 @@ export function VerifiedPlaceInput({
     setLoading(true);
     const delay = immediate ? 0 : 320;
     timerRef.current = window.setTimeout(async () => {
+      const controller = new AbortController();
+      abortRef.current = controller;
       try {
         const qs = new URLSearchParams({ q: queryText.trim(), kind });
         if (near) qs.set('near', near);
         if (nearLat !== undefined && nearLat !== null) qs.set('nearLat', String(nearLat));
         if (nearLon !== undefined && nearLon !== null) qs.set('nearLon', String(nearLon));
-        const results = await apiFetch<GeoSuggestion[]>(`/geo/search?${qs.toString()}`);
+        const endpoint = publicSearch && kind === 'city' ? '/public/geo/search' : '/geo/search';
+        const results = await apiFetch<GeoSuggestion[]>(`${endpoint}?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        if (seq !== requestSeqRef.current) return;
         setSuggestions(results);
       } catch {
+        if (seq !== requestSeqRef.current) return;
         setSuggestions([]);
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     }, delay);
   }
@@ -85,7 +111,11 @@ export function VerifiedPlaceInput({
   function handleInputChange(text: string) {
     onChange({ value: text, verified: false, lat: null, lon: null });
     if (text.trim().length < 2) {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      abortRef.current?.abort();
+      requestSeqRef.current += 1;
       setSuggestions([]);
+      setLoading(false);
       setOpen(kind === 'address' && Boolean(near));
       return;
     }
@@ -98,6 +128,10 @@ export function VerifiedPlaceInput({
   }
 
   function selectSuggestion(s: GeoSuggestion) {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    abortRef.current?.abort();
+    requestSeqRef.current += 1;
+    setLoading(false);
     onChange({ value: s.label, verified: true, lat: s.lat, lon: s.lon });
     setSuggestions([]);
     setOpen(false);

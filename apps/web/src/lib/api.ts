@@ -69,6 +69,19 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export function clearApiCache(): void {
+  try {
+    const keysToDelete: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CACHE_PREFIX)) keysToDelete.push(k);
+    }
+    for (const k of keysToDelete) localStorage.removeItem(k);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
 }

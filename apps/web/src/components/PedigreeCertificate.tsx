@@ -1,10 +1,25 @@
-import React, { useState } from 'react';
-import { FileDown, Palette, Printer } from 'lucide-react';
+import React, { useRef, useState } from 'react';
 import {
+  FileDown,
+  Image as ImageIcon,
+  LayoutGrid,
+  Palette,
+  Plus,
+  Printer,
+  Sparkles,
+  Trash2,
+  Upload,
+  UserCheck,
+} from 'lucide-react';
+import {
+  formatSexLabel,
   formatWeight,
   getPedigreeTheme,
+  PEDIGREE_EMBLEMS,
   PEDIGREE_THEMES,
   type PedigreeAnalysis,
+  type PedigreeEmblemId,
+  type PedigreeLayoutStyle,
   type PedigreeNode,
   type PedigreeTheme,
   type PedigreeThemeId,
@@ -13,6 +28,7 @@ import {
 } from '@rabbittree/shared';
 import { apiUrl } from '../lib/api';
 import { PedigreeTree } from './PedigreeTree';
+import { PedigreeEmblem, renderPedigreeEmblemSvgString } from './PedigreeEmblems';
 
 interface RabbitryHeaderInfo {
   name?: string;
@@ -24,6 +40,15 @@ interface RabbitryHeaderInfo {
   phone?: string;
   website?: string;
   avatarUrl?: string | null;
+}
+
+interface SoldToInfo {
+  name: string;
+  address: string;
+  city: string;
+  state: string;
+  zip: string;
+  dateSold: string;
 }
 
 interface PedigreeCertificateProps {
@@ -46,7 +71,215 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildStandaloneHtml(params: {
+function nodeFullName(n: PedigreeNode | null | undefined): string {
+  if (!n) return '';
+  return `${n.prefix ? `${n.prefix} ` : ''}${n.name}`.trim();
+}
+
+function buildClassicSheetHtml(params: {
+  rabbit: Rabbit;
+  tree: PedigreeNode;
+  weightUnit: WeightUnit;
+  theme: PedigreeTheme;
+  rabbitry?: RabbitryHeaderInfo | null;
+  emblemId: PedigreeEmblemId;
+  resolvedLogoUrl: string | null;
+  showSoldTo: boolean;
+  soldTo: SoldToInfo;
+  showWatermark: boolean;
+  showGenotype: boolean;
+  showSignature: boolean;
+}): string {
+  const {
+    rabbit,
+    tree,
+    weightUnit,
+    theme,
+    rabbitry,
+    emblemId,
+    resolvedLogoUrl,
+    showSoldTo,
+    soldTo,
+    showWatermark,
+    showGenotype,
+    showSignature,
+  } = params;
+
+  const rabbitryName = rabbitry?.name || (rabbit.species === 'cavy' ? 'RabbitTree Caviary' : 'RabbitTree Rabbitry');
+  const fullName = `${rabbit.prefix ? `${rabbit.prefix} ` : ''}${rabbit.name}`;
+  const sire = tree.sire ?? null;
+  const dam = tree.dam ?? null;
+
+  const gNodes: Array<{ label: string; role: 'sire' | 'dam'; node: PedigreeNode | null }> = [
+    { label: 'G. Sire', role: 'sire', node: sire?.sire ?? null },
+    { label: 'G. Dam', role: 'dam', node: sire?.dam ?? null },
+    { label: 'G. Sire', role: 'sire', node: dam?.sire ?? null },
+    { label: 'G. Dam', role: 'dam', node: dam?.dam ?? null },
+  ];
+
+  const ggNodes: Array<{ label: string; role: 'sire' | 'dam'; node: PedigreeNode | null }> = [
+    { label: 'G. G. Sire', role: 'sire', node: gNodes[0].node?.sire ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: gNodes[0].node?.dam ?? null },
+    { label: 'G. G. Sire', role: 'sire', node: gNodes[1].node?.sire ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: gNodes[1].node?.dam ?? null },
+    { label: 'G. G. Sire', role: 'sire', node: gNodes[2].node?.sire ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: gNodes[2].node?.dam ?? null },
+    { label: 'G. G. Sire', role: 'sire', node: gNodes[3].node?.sire ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: gNodes[3].node?.dam ?? null },
+  ];
+
+  const renderClassicBox = (
+    titleLabel: string,
+    node: PedigreeNode | null,
+    role: 'sire' | 'dam',
+    compact = false
+  ) => {
+    const bg = role === 'sire' ? theme.sireCardBg : theme.damCardBg;
+    const border = role === 'sire' ? theme.sireCardBorder : theme.damCardBorder;
+    const wStr = node?.weightGrams ? formatWeight(node.weightGrams, weightUnit) : '';
+    const legsStr = node?.legsCount ? String(node.legsCount) : '';
+    const nameStr = nodeFullName(node);
+    return `<div class="abox${compact ? ' compact' : ''}" style="background:${bg};border-color:${border};">
+      <div class="line"><strong>${escapeHtml(titleLabel)}:</strong> <span class="val">${escapeHtml(nameStr)}</span></div>
+      <div class="two">
+        <div><strong>Breed:</strong> <span class="val">${escapeHtml(node?.breed || '')}</span></div>
+        <div><strong>Weight:</strong> <span class="val">${escapeHtml(wStr)}</span></div>
+      </div>
+      <div class="line"><strong>Color:</strong> <span class="val">${escapeHtml(node?.variety || '')}</span></div>
+      <div class="two">
+        <div><strong>Ear #:</strong> <span class="val">${escapeHtml(node?.tattoo || '')}</span></div>
+        <div><strong>Reg #:</strong> <span class="val">${escapeHtml(node?.registrationNumber || '')}</span></div>
+      </div>
+      <div class="two">
+        <div><strong>Legs:</strong> <span class="val">${escapeHtml(legsStr)}</span></div>
+        <div><strong>GC #:</strong> <span class="val">${escapeHtml(node?.gcNumber || '')}</span></div>
+      </div>
+      <div class="line"><strong>DOB:</strong> <span class="val">${escapeHtml(node?.dob || '')}</span></div>
+      ${showGenotype && !compact && node?.genotype ? `<div class="line"><strong>Genotype:</strong> <span class="mono">${escapeHtml(node.genotype)}</span></div>` : ''}
+    </div>`;
+  };
+
+  let centerEmblemHtml = '';
+  if (emblemId === 'custom_logo' && resolvedLogoUrl) {
+    centerEmblemHtml = `<img src="${escapeHtml(resolvedLogoUrl)}" alt="${escapeHtml(rabbitryName)}" style="max-width:170px;max-height:145px;object-fit:contain;" />`;
+  } else if (emblemId !== 'none' && emblemId !== 'custom_logo') {
+    centerEmblemHtml = renderPedigreeEmblemSvgString(emblemId, rabbitryName, theme.accentColor, 170);
+  }
+
+  const contactLines = [
+    rabbitry?.website,
+    rabbitry?.email,
+    [rabbitry?.location, rabbitry?.phone].filter(Boolean).join(' • '),
+  ].filter(Boolean) as string[];
+
+  const soldLine = (label: string, val: string) =>
+    `<div class="sold-row"><strong>${label}:</strong> <span class="uval">${escapeHtml(val || '____________________')}</span></div>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(fullName)} — Official Pedigree</title>
+<style>
+  @page { size: landscape; margin: 0.3in; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body { margin: 0; padding: 16px; background: #f3f2ee; font-family: ${theme.fontFamily}; color: ${theme.cardText}; }
+  .sheet { position: relative; max-width: 1180px; margin: 0 auto; background: ${theme.pageBg}; border: ${theme.borderStyle === 'double' ? '6px double' : '2px solid'} ${theme.borderOuter}; padding: 16px 18px; overflow: hidden; }
+  .watermark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 0; }
+  .watermark span { font-family: ${theme.titleFontFamily}; font-size: 62px; font-weight: 700; color: rgba(0,0,0,0.08); transform: rotate(-30deg); white-space: nowrap; }
+  .grid { position: relative; z-index: 1; display: grid; grid-template-columns: 1.18fr 1fr 1fr 1fr; gap: 0; align-items: stretch; }
+  .col1 { padding-right: 14px; display: flex; flex-direction: column; justify-content: space-between; }
+  .rtitle { font-family: ${theme.titleFontFamily}; font-size: 30px; font-weight: 700; text-align: center; line-height: 1.1; margin: 2px 0 4px; color: ${theme.cardText}; }
+  .rcontact { text-align: center; font-size: 11px; line-height: 1.35; color: ${theme.cardMuted}; }
+  .sold { margin: 12px 0; font-size: 11.5px; line-height: 1.5; }
+  .sold-row strong { font-weight: 700; }
+  .uval { text-decoration: underline; }
+  .subject { background: #FFFFFF; border: 1.5px solid ${theme.cardBorder}; padding: 8px 10px; font-size: 11px; line-height: 1.4; margin: 10px 0; }
+  .cert { margin-top: 14px; font-size: 11px; line-height: 1.45; }
+  .sig-line { margin-top: 12px; display: flex; align-items: flex-end; gap: 6px; font-weight: 700; }
+  .sig-rule { flex: 1; border-bottom: 1.5px solid ${theme.cardText}; height: 14px; }
+  .col2 { display: flex; flex-direction: column; justify-content: space-between; padding: 60px 0 40px; }
+  .center-logo { display: flex; align-items: center; justify-content: center; padding: 14px 6px; min-height: 140px; }
+  .col3 { display: flex; flex-direction: column; justify-content: space-around; gap: 10px; }
+  .col4 { display: grid; grid-template-rows: repeat(8, 1fr); }
+  .abox { border: 1px solid #9ca3af; padding: 6px 8px; font-size: 10.5px; line-height: 1.3; }
+  .abox.compact { padding: 4px 7px; font-size: 9.5px; line-height: 1.22; }
+  .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .two > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .val { text-decoration: underline; }
+  .mono { font-family: monospace; font-size: 9.5px; }
+  @media print { body { padding: 0; background: #fff; } .sheet { max-width: none; border-width: 1px; } }
+</style>
+</head>
+<body>
+<div class="sheet">
+  ${showWatermark ? `<div class="watermark"><span>&copy; ${escapeHtml(rabbitryName)}</span></div>` : ''}
+  <div class="grid">
+    <div class="col1">
+      <div>
+        <div class="rtitle">${escapeHtml(rabbitryName)}</div>
+        <div class="rcontact">${contactLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>
+        ${
+          showSoldTo
+            ? `<div class="sold">
+                ${soldLine('Sold to', soldTo.name)}
+                ${soldLine('Address', soldTo.address)}
+                ${soldLine('City', soldTo.city)}
+                ${soldLine('State', soldTo.state)}
+                ${soldLine('Zip', soldTo.zip)}
+                ${soldLine('Date Sold', soldTo.dateSold)}
+              </div>`
+            : ''
+        }
+      </div>
+      <div class="subject">
+        <div class="line"><strong>Name:</strong> <span class="val">${escapeHtml(fullName)}</span></div>
+        <div class="two">
+          <div><strong>Sex:</strong> <span class="val">${escapeHtml(formatSexLabel(rabbit.sex, rabbit.species))}</span></div>
+          <div><strong>DOB:</strong> <span class="val">${escapeHtml(rabbit.dob || '')}</span></div>
+        </div>
+        <div class="two">
+          <div><strong>Breed:</strong> <span class="val">${escapeHtml(rabbit.breed || '')}</span></div>
+          <div><strong>Weight:</strong> <span class="val">${escapeHtml(rabbit.weightGrams ? formatWeight(rabbit.weightGrams, weightUnit) : '')}</span></div>
+        </div>
+        <div class="line"><strong>Color:</strong> <span class="val">${escapeHtml(rabbit.variety || '')}</span></div>
+        <div class="two">
+          <div><strong>Ear #:</strong> <span class="val">${escapeHtml(rabbit.tattoo || '')}</span></div>
+          <div><strong>Reg #:</strong> <span class="val">${escapeHtml(rabbit.registrationNumber || '')}</span></div>
+        </div>
+        <div class="two">
+          <div><strong>Legs:</strong> <span class="val">${escapeHtml(rabbit.legsCount ? String(rabbit.legsCount) : '')}</span></div>
+          <div><strong>GC #:</strong> <span class="val">${escapeHtml(rabbit.gcNumber || '')}</span></div>
+        </div>
+        ${showGenotype && rabbit.genotype ? `<div class="line"><strong>Genotype:</strong> <span class="mono">${escapeHtml(rabbit.genotype)}</span></div>` : ''}
+      </div>
+      <div class="cert">
+        <div><strong>I hereby certify that this pedigree is correct to the best of my knowledge and belief.</strong></div>
+        ${showSignature ? `<div class="sig-line"><span>Signed:</span><span class="sig-rule"></span></div>` : ''}
+      </div>
+    </div>
+
+    <div class="col2">
+      ${renderClassicBox('Sire', sire, 'sire', false)}
+      <div class="center-logo">${centerEmblemHtml}</div>
+      ${renderClassicBox('Dam', dam, 'dam', false)}
+    </div>
+
+    <div class="col3">
+      ${gNodes.map((g) => renderClassicBox(g.label, g.node, g.role, false)).join('')}
+    </div>
+
+    <div class="col4">
+      ${ggNodes.map((gg) => renderClassicBox(gg.label, gg.node, gg.role, true)).join('')}
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+function buildModernBannerHtml(params: {
   rabbit: Rabbit;
   tree: PedigreeNode;
   analysis?: PedigreeAnalysis | null;
@@ -192,22 +425,82 @@ export function PedigreeCertificate({
   onAddParent,
   onBeforePrint,
 }: PedigreeCertificateProps) {
+  const [layoutStyle, setLayoutStyle] = useState<PedigreeLayoutStyle>(() => {
+    const saved = localStorage.getItem('rabbittree_pedigree_layout') as PedigreeLayoutStyle | null;
+    return saved === 'modern_banner' || saved === 'classic_sheet' ? saved : 'classic_sheet';
+  });
   const [themeId, setThemeId] = useState<PedigreeThemeId>(() => {
     const saved = localStorage.getItem('rabbittree_pedigree_theme') as PedigreeThemeId | null;
-    return saved && PEDIGREE_THEMES.some((t) => t.id === saved) ? saved : 'classic_forest';
+    return saved && PEDIGREE_THEMES.some((t) => t.id === saved) ? saved : 'sage_rose_classic';
+  });
+  const [emblemId, setEmblemId] = useState<PedigreeEmblemId>(() => {
+    const saved = localStorage.getItem('rabbittree_pedigree_emblem') as PedigreeEmblemId | null;
+    if (saved && PEDIGREE_EMBLEMS.some((e) => e.id === saved)) return saved;
+    return rabbitry?.avatarUrl ? 'custom_logo' : 'mountain';
+  });
+  const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string>(() => {
+    return localStorage.getItem('rabbittree_pedigree_custom_logo') || '';
   });
   const [showPhoto, setShowPhoto] = useState(true);
   const [showBreederOnCards, setShowBreederOnCards] = useState(true);
-  const [showGenotype, setShowGenotype] = useState(true);
+  const [showGenotype, setShowGenotype] = useState(false);
   const [showSignature, setShowSignature] = useState(true);
+  const [showWatermark, setShowWatermark] = useState(true);
+  const [showSoldTo, setShowSoldTo] = useState(true);
+  const [showSoldToEditor, setShowSoldToEditor] = useState(false);
+  const [soldTo, setSoldTo] = useState<SoldToInfo>({
+    name: '',
+    address: '',
+    city: '',
+    state: '',
+    zip: '',
+    dateSold: '',
+  });
+  const logoFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const theme = getPedigreeTheme(themeId);
   const fullName = `${rabbit.prefix ? `${rabbit.prefix} ` : ''}${rabbit.name}`;
+  const rabbitryName = rabbitry?.name || (rabbit.species === 'cavy' ? 'RabbitTree Caviary' : 'RabbitTree Rabbitry');
   const breederDisplay = rabbit.breederName || rabbitry?.name || rabbitry?.ownerName || '';
+  const resolvedLogoUrl = customLogoDataUrl || (rabbitry?.avatarUrl ? apiUrl(rabbitry.avatarUrl) : null);
+
+  function selectLayout(next: PedigreeLayoutStyle) {
+    setLayoutStyle(next);
+    localStorage.setItem('rabbittree_pedigree_layout', next);
+  }
 
   function selectTheme(id: PedigreeThemeId) {
     setThemeId(id);
     localStorage.setItem('rabbittree_pedigree_theme', id);
+  }
+
+  function selectEmblem(id: PedigreeEmblemId) {
+    setEmblemId(id);
+    localStorage.setItem('rabbittree_pedigree_emblem', id);
+  }
+
+  function handleUploadLogo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      try {
+        localStorage.setItem('rabbittree_pedigree_custom_logo', dataUrl);
+      } catch {
+        // Ignore storage quota overflow; still use in-memory for current session
+      }
+      setCustomLogoDataUrl(dataUrl);
+      selectEmblem('custom_logo');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  function clearCustomLogo() {
+    localStorage.removeItem('rabbittree_pedigree_custom_logo');
+    setCustomLogoDataUrl('');
   }
 
   function handlePrint() {
@@ -216,19 +509,35 @@ export function PedigreeCertificate({
   }
 
   function handleExportHtml() {
-    const html = buildStandaloneHtml({
-      rabbit,
-      tree,
-      analysis,
-      generations,
-      weightUnit,
-      theme,
-      rabbitry,
-      breederDisplay,
-      showBreederOnCards,
-      showGenotype,
-      showSignature,
-    });
+    const html =
+      layoutStyle === 'classic_sheet'
+        ? buildClassicSheetHtml({
+            rabbit,
+            tree,
+            weightUnit,
+            theme,
+            rabbitry,
+            emblemId,
+            resolvedLogoUrl,
+            showSoldTo,
+            soldTo,
+            showWatermark,
+            showGenotype,
+            showSignature,
+          })
+        : buildModernBannerHtml({
+            rabbit,
+            tree,
+            analysis,
+            generations,
+            weightUnit,
+            theme,
+            rabbitry,
+            breederDisplay,
+            showBreederOnCards,
+            showGenotype,
+            showSignature,
+          });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -238,14 +547,201 @@ export function PedigreeCertificate({
     URL.revokeObjectURL(url);
   }
 
+  // Extract 4-gen ancestors for Classic ARBA Sheet
+  const sire = tree.sire ?? null;
+  const dam = tree.dam ?? null;
+  const grandparents: Array<{
+    label: string;
+    role: 'sire' | 'dam';
+    node: PedigreeNode | null;
+    childId: string | null;
+  }> = [
+    { label: 'G. Sire', role: 'sire', node: sire?.sire ?? null, childId: sire?.id ?? null },
+    { label: 'G. Dam', role: 'dam', node: sire?.dam ?? null, childId: sire?.id ?? null },
+    { label: 'G. Sire', role: 'sire', node: dam?.sire ?? null, childId: dam?.id ?? null },
+    { label: 'G. Dam', role: 'dam', node: dam?.dam ?? null, childId: dam?.id ?? null },
+  ];
+  const greatGrandparents: Array<{
+    label: string;
+    role: 'sire' | 'dam';
+    node: PedigreeNode | null;
+    childId: string | null;
+  }> = [
+    { label: 'G. G. Sire', role: 'sire', node: grandparents[0].node?.sire ?? null, childId: grandparents[0].node?.id ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: grandparents[0].node?.dam ?? null, childId: grandparents[0].node?.id ?? null },
+    { label: 'G. G. Sire', role: 'sire', node: grandparents[1].node?.sire ?? null, childId: grandparents[1].node?.id ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: grandparents[1].node?.dam ?? null, childId: grandparents[1].node?.id ?? null },
+    { label: 'G. G. Sire', role: 'sire', node: grandparents[2].node?.sire ?? null, childId: grandparents[2].node?.id ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: grandparents[2].node?.dam ?? null, childId: grandparents[2].node?.id ?? null },
+    { label: 'G. G. Sire', role: 'sire', node: grandparents[3].node?.sire ?? null, childId: grandparents[3].node?.id ?? null },
+    { label: 'G. G. Dam', role: 'dam', node: grandparents[3].node?.dam ?? null, childId: grandparents[3].node?.id ?? null },
+  ];
+
+  const contactLines = [
+    rabbitry?.website,
+    rabbitry?.email,
+    [rabbitry?.location, rabbitry?.phone].filter(Boolean).join(' • '),
+  ].filter(Boolean) as string[];
+
+  function renderClassicAncestorBox(params: {
+    label: string;
+    node: PedigreeNode | null;
+    role: 'sire' | 'dam';
+    childId: string | null;
+    compact?: boolean;
+  }) {
+    const { label, node, role, childId, compact = false } = params;
+    const bg = role === 'sire' ? theme.sireCardBg : theme.damCardBg;
+    const border = role === 'sire' ? theme.sireCardBorder : theme.damCardBorder;
+    const canAdd = !readOnly && !node && Boolean(childId && onAddParent);
+
+    return (
+      <div
+        className={`relative border text-left ${compact ? 'px-2 py-1 text-[9.5px] leading-[1.22]' : 'px-2.5 py-1.5 text-[10.5px] leading-[1.32]'}`}
+        style={{ backgroundColor: bg, borderColor: border, color: theme.cardText }}
+      >
+        <div className="flex items-center justify-between gap-1 truncate">
+          <div className="truncate">
+            <strong>{label}:</strong>{' '}
+            <span className={node ? 'underline' : 'opacity-60'}>
+              {node ? nodeFullName(node) : ''}
+            </span>
+          </div>
+          {canAdd && (
+            <button
+              type="button"
+              onClick={() => onAddParent!(childId!, role)}
+              className="no-print inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/80 hover:bg-white text-[9px] font-bold text-[#1B4332] border border-black/15 cursor-pointer shrink-0"
+            >
+              <Plus className="w-2.5 h-2.5" /> Add
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          <div className="truncate">
+            <strong>Breed:</strong> <span className="underline">{node?.breed || ''}</span>
+          </div>
+          <div className="truncate">
+            <strong>Weight:</strong>{' '}
+            <span className="underline">
+              {node?.weightGrams ? formatWeight(node.weightGrams, weightUnit) : ''}
+            </span>
+          </div>
+        </div>
+        <div className="truncate">
+          <strong>Color:</strong> <span className="underline">{node?.variety || ''}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          <div className="truncate">
+            <strong>Ear #:</strong> <span className="underline">{node?.tattoo || ''}</span>
+          </div>
+          <div className="truncate">
+            <strong>Reg #:</strong> <span className="underline">{node?.registrationNumber || ''}</span>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          <div className="truncate">
+            <strong>Legs:</strong>{' '}
+            <span className="underline">{node?.legsCount ? String(node.legsCount) : ''}</span>
+          </div>
+          <div className="truncate">
+            <strong>GC #:</strong> <span className="underline">{node?.gcNumber || ''}</span>
+          </div>
+        </div>
+        <div className="truncate">
+          <strong>DOB:</strong> <span className="underline">{node?.dob || ''}</span>
+        </div>
+        {showGenotype && !compact && node?.genotype && (
+          <div className="truncate">
+            <strong>Genotype:</strong> <span className="font-mono text-[9.5px]">{node.genotype}</span>
+          </div>
+        )}
+        {showBreederOnCards && !compact && node?.breederName && (
+          <div className="truncate">
+            <strong>Breeder:</strong> <span>{node.breederName}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderEmblemVisual(size = 165) {
+    if (emblemId === 'none') return null;
+    if (emblemId === 'custom_logo') {
+      if (resolvedLogoUrl) {
+        return (
+          <img
+            src={resolvedLogoUrl}
+            alt={rabbitryName}
+            style={{ maxWidth: `${size}px`, maxHeight: `${Math.round(size * 0.85)}px` }}
+            className="object-contain mx-auto"
+          />
+        );
+      }
+      if (readOnly) return null;
+      return (
+        <button
+          type="button"
+          onClick={() => logoFileInputRef.current?.click()}
+          className="no-print flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-xl border-2 border-dashed border-stone-300 hover:border-[#1B4332] text-stone-500 hover:text-[#1B4332] transition cursor-pointer"
+        >
+          <Upload className="w-5 h-5" />
+          <span className="text-[11px] font-bold">Upload Your Logo</span>
+          <span className="text-[10px] text-stone-400">or choose a premade emblem above</span>
+        </button>
+      );
+    }
+    return (
+      <PedigreeEmblem
+        emblemId={emblemId}
+        rabbitryName={rabbitryName}
+        accentColor={theme.accentColor}
+        width={size}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {/* Theme Selector & Export Controls (Hidden in Print) */}
-      <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-3">
+      {/* Hidden file input for custom logo upload */}
+      <input
+        ref={logoFileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleUploadLogo}
+        className="hidden"
+      />
+
+      {/* Pedigree Template, Logo/Emblem & Export Controls (Hidden in Print) */}
+      <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#1C241E]">
-            <Palette className="w-4 h-4 text-[#1B4332]" /> Pedigree Theme &amp; Export Style
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#1C241E]">
+              <Palette className="w-4 h-4 text-[#1B4332]" /> Pedigree Template &amp; Logo Studio
+            </div>
+            {/* Layout Style Switcher */}
+            <div className="inline-flex rounded-xl bg-stone-100 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => selectLayout('classic_sheet')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition ${
+                  layoutStyle === 'classic_sheet' ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
+                }`}
+              >
+                <LayoutGrid className="w-3 h-3" /> Classic ARBA Sheet
+              </button>
+              <button
+                type="button"
+                onClick={() => selectLayout('modern_banner')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition ${
+                  layoutStyle === 'modern_banner' ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
+                }`}
+              >
+                Modern Tree ({generations}-Gen)
+              </button>
+            </div>
           </div>
+
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -259,206 +755,548 @@ export function PedigreeCertificate({
               onClick={handlePrint}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" /> Print / Save Themed PDF
+              <Printer className="w-3.5 h-3.5" /> Print / Save PDF
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-          {PEDIGREE_THEMES.map((t) => {
-            const active = t.id === theme.id;
-            return (
+        {/* Premade Color Templates */}
+        <div>
+          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
+            Premade Color Templates
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+            {PEDIGREE_THEMES.map((t) => {
+              const active = t.id === theme.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => selectTheme(t.id)}
+                  className={`text-left p-2 rounded-xl border transition cursor-pointer ${
+                    active
+                      ? 'border-[#1B4332] ring-2 ring-[#1B4332]/20 bg-[#EDF6F0]/40'
+                      : 'border-stone-200 hover:border-stone-400 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-1 mb-1">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
+                      style={{ backgroundColor: t.swatchBg }}
+                    />
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
+                      style={{ backgroundColor: t.swatchAccent }}
+                    />
+                  </div>
+                  <div className="text-[10.5px] font-bold text-[#1C241E] leading-tight">{t.name}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Center Logo or Premade Emblem Picker */}
+        <div className="pt-2 border-t border-stone-100 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-[#1B4332]" /> Center Logo or Premade Template Emblem
+            </div>
+            <div className="flex items-center gap-1.5">
               <button
-                key={t.id}
                 type="button"
-                onClick={() => selectTheme(t.id)}
-                className={`text-left p-2.5 rounded-xl border transition cursor-pointer ${
-                  active
-                    ? 'border-[#1B4332] ring-2 ring-[#1B4332]/20 bg-[#EDF6F0]/40'
-                    : 'border-stone-200 hover:border-stone-400 bg-white'
-                }`}
+                onClick={() => logoFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] hover:bg-[#D8F3DC] text-[#1B4332] text-[11px] font-bold cursor-pointer"
               >
-                <div className="flex items-center gap-1.5 mb-1">
-                  <span
-                    className="w-4 h-4 rounded-full border border-black/15 shrink-0"
-                    style={{ backgroundColor: t.swatchBg }}
-                  />
-                  <span
-                    className="w-3 h-3 rounded-full border border-black/15 shrink-0"
-                    style={{ backgroundColor: t.swatchAccent }}
-                  />
-                </div>
-                <div className="text-[11px] font-bold text-[#1C241E] leading-tight">{t.name}</div>
+                <Upload className="w-3 h-3" /> {customLogoDataUrl ? 'Replace Logo' : 'Upload My Logo'}
               </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-stone-100 text-xs text-stone-600">
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showBreederOnCards} onChange={(e) => setShowBreederOnCards(e.target.checked)} className="accent-[#1B4332]" />
-            Show Breeder Name on Cards
-          </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showGenotype} onChange={(e) => setShowGenotype(e.target.checked)} className="accent-[#1B4332]" />
-            Show Genotypes
-          </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showPhoto} onChange={(e) => setShowPhoto(e.target.checked)} className="accent-[#1B4332]" />
-            Show Rabbit Photo
-          </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={showSignature} onChange={(e) => setShowSignature(e.target.checked)} className="accent-[#1B4332]" />
-            Show Breeder Signature Line
-          </label>
-        </div>
-      </div>
-
-      {/* Themed Printable Certificate */}
-      <div
-        className="rounded-2xl overflow-hidden shadow-xs"
-        style={{
-          backgroundColor: theme.pageBg,
-          borderColor: theme.borderOuter,
-          borderWidth: theme.borderStyle === 'double' ? '6px' : '2px',
-          borderStyle: theme.borderStyle,
-          fontFamily: theme.fontFamily,
-          WebkitPrintColorAdjust: 'exact',
-          printColorAdjust: 'exact',
-        }}
-      >
-        {/* Certificate Header */}
-        <div
-          className="px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4"
-          style={{ backgroundColor: theme.headerBg, color: theme.headerText }}
-        >
-          <div className="flex items-center gap-3.5">
-            {showPhoto && rabbit.photoUrl && (
-              <img
-                src={apiUrl(rabbit.photoUrl)}
-                alt={fullName}
-                className="w-14 h-14 rounded-xl object-cover border-2 border-white/40 shrink-0"
-              />
-            )}
-            <div>
-              <div
-                className="text-[10px] font-bold uppercase tracking-widest"
-                style={{ color: theme.headerSubtext }}
-              >
-                {rabbit.species === 'cavy'
-                  ? 'Official Cavy Pedigree Certificate'
-                  : 'Official Rabbit Pedigree Certificate'}
-              </div>
-              <div className="text-xl font-extrabold leading-tight">
-                {rabbitry?.name || (rabbit.species === 'cavy' ? 'RabbitTree Caviary' : 'RabbitTree Rabbitry')}
-              </div>
-              <div className="text-xs mt-0.5" style={{ color: theme.headerSubtext }}>
-                {[
-                  rabbitry?.ownerName,
-                  rabbitry?.location,
-                  rabbitry?.rabbitreeNumber ? `RabbitTree ${rabbitry.rabbitreeNumber}` : '',
-                  rabbitry?.arbaNumber ? `ARBA #${rabbitry.arbaNumber}` : '',
-                  rabbitry?.email,
-                ]
-                  .filter(Boolean)
-                  .join(' • ')}
-              </div>
+              {customLogoDataUrl && (
+                <button
+                  type="button"
+                  onClick={clearCustomLogo}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-red-50 hover:text-red-600 text-stone-600 text-[11px] font-semibold cursor-pointer"
+                  title="Remove custom uploaded logo"
+                >
+                  <Trash2 className="w-3 h-3" /> Clear
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="text-left sm:text-right text-xs space-y-0.5">
-            <div className="font-extrabold text-sm">{fullName}</div>
-            <div style={{ color: theme.headerSubtext }}>
-              {[rabbit.breed, rabbit.variety, rabbit.sex].filter(Boolean).join(' • ')}
-            </div>
-            {breederDisplay && (
-              <div style={{ color: theme.headerSubtext }}>
-                Breeder: <strong style={{ color: theme.headerText }}>{breederDisplay}</strong>
-              </div>
-            )}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+            {PEDIGREE_EMBLEMS.map((em) => {
+              const active = emblemId === em.id;
+              return (
+                <button
+                  key={em.id}
+                  type="button"
+                  onClick={() => selectEmblem(em.id)}
+                  className={`text-left px-2.5 py-1.5 rounded-xl border transition cursor-pointer ${
+                    active
+                      ? 'border-[#1B4332] ring-2 ring-[#1B4332]/20 bg-[#EDF6F0]/60 text-[#1B4332]'
+                      : 'border-stone-200 hover:border-stone-400 bg-white text-stone-700'
+                  }`}
+                >
+                  <div className="text-[10.5px] font-bold leading-tight flex items-center gap-1">
+                    {em.id === 'custom_logo' && <ImageIcon className="w-3 h-3 shrink-0" />}
+                    <span className="truncate">{em.name}</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Subject Quick Facts Strip */}
-        <div
-          className="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs border-b"
-          style={{ borderColor: theme.footerBorder, color: theme.cardMuted }}
-        >
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {rabbit.tattoo && (
-              <span>
-                Ear #: <strong className="font-mono" style={{ color: theme.cardText }}>{rabbit.tattoo}</strong>
-              </span>
+        {/* Display Toggles & Optional Sold-To Fill */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-stone-100 text-xs text-stone-600">
+          <div className="flex flex-wrap items-center gap-4">
+            {layoutStyle === 'classic_sheet' && (
+              <>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="checkbox" checked={showSoldTo} onChange={(e) => setShowSoldTo(e.target.checked)} className="accent-[#1B4332]" />
+                  Show Sold-To Block
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="checkbox" checked={showWatermark} onChange={(e) => setShowWatermark(e.target.checked)} className="accent-[#1B4332]" />
+                  Diagonal Watermark
+                </label>
+              </>
             )}
-            {rabbit.dob && (
-              <span>
-                DOB: <strong style={{ color: theme.cardText }}>{rabbit.dob}</strong>
-              </span>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={showBreederOnCards} onChange={(e) => setShowBreederOnCards(e.target.checked)} className="accent-[#1B4332]" />
+              Show Breeder on Cards
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={showGenotype} onChange={(e) => setShowGenotype(e.target.checked)} className="accent-[#1B4332]" />
+              Show Genotypes
+            </label>
+            {layoutStyle === 'modern_banner' && (
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" checked={showPhoto} onChange={(e) => setShowPhoto(e.target.checked)} className="accent-[#1B4332]" />
+                Show Rabbit Photo
+              </label>
             )}
-            {rabbit.weightGrams ? (
-              <span>
-                Weight: <strong style={{ color: theme.cardText }}>{formatWeight(rabbit.weightGrams, weightUnit)}</strong>
-              </span>
-            ) : null}
-            {rabbit.registrationNumber && (
-              <span>
-                Reg #: <strong style={{ color: theme.cardText }}>{rabbit.registrationNumber}</strong>
-              </span>
-            )}
-            {rabbit.gcNumber && (
-              <span>
-                GC #: <strong style={{ color: theme.accentColor }}>{rabbit.gcNumber}</strong>
-              </span>
-            )}
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={showSignature} onChange={(e) => setShowSignature(e.target.checked)} className="accent-[#1B4332]" />
+              Signature Line
+            </label>
           </div>
-          {analysis && (
-            <div className="flex items-center gap-3">
-              <span>
-                COI: <strong style={{ color: theme.cardText }}>{analysis.coiPercent}%</strong>
-              </span>
-              <span>
-                4-Gen Complete: <strong style={{ color: theme.cardText }}>{analysis.completenessPercent}%</strong>
-              </span>
-            </div>
-          )}
-        </div>
 
-        {/* Interactive / Printable Pedigree Tree */}
-        <div className="p-5">
-          <PedigreeTree
-            tree={tree}
-            generations={generations}
-            weightUnit={weightUnit}
-            theme={theme}
-            showBreeder={showBreederOnCards}
-            showGenotype={showGenotype}
-            readOnly={readOnly}
-            onAddParent={onAddParent}
-          />
-        </div>
-
-        {/* Certificate Certification Footer */}
-        <div
-          className="px-4 sm:px-6 py-3.5 border-t flex flex-wrap items-end justify-between gap-4 text-[11px]"
-          style={{ borderColor: theme.footerBorder, color: theme.cardMuted }}
-        >
-          <div>
-            <div>I hereby certify that this pedigree is true and accurate to the best of my knowledge.</div>
-            <div className="mt-0.5">
-              Generated via RabbitTree • {new Date().toISOString().slice(0, 10)}
-              {breederDisplay ? ` • Breeder: ${breederDisplay}` : ''}
-            </div>
-          </div>
-          {showSignature && (
-            <div
-              className="border-t pt-1 w-full sm:w-auto sm:min-w-[220px] text-center"
-              style={{ borderColor: theme.cardMuted }}
+          {layoutStyle === 'classic_sheet' && showSoldTo && (
+            <button
+              type="button"
+              onClick={() => setShowSoldToEditor((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-bold cursor-pointer"
             >
-              Breeder / Rabbitry Signature
-            </div>
+              <UserCheck className="w-3.5 h-3.5" /> {showSoldToEditor ? 'Hide Buyer Info' : 'Fill Sold-To Buyer Info'}
+            </button>
           )}
         </div>
+
+        {/* Optional Sold-To Buyer Info Form */}
+        {layoutStyle === 'classic_sheet' && showSoldTo && showSoldToEditor && (
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-2 border-t border-stone-100">
+            <input
+              placeholder="Sold to (Buyer Name)"
+              value={soldTo.name}
+              onChange={(e) => setSoldTo({ ...soldTo, name: e.target.value })}
+              className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs col-span-2"
+            />
+            <input
+              placeholder="Street Address"
+              value={soldTo.address}
+              onChange={(e) => setSoldTo({ ...soldTo, address: e.target.value })}
+              className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs col-span-2"
+            />
+            <input
+              placeholder="City"
+              value={soldTo.city}
+              onChange={(e) => setSoldTo({ ...soldTo, city: e.target.value })}
+              className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
+            />
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                placeholder="State"
+                value={soldTo.state}
+                onChange={(e) => setSoldTo({ ...soldTo, state: e.target.value })}
+                className="px-2 py-1.5 rounded-lg border border-stone-300 text-xs"
+              />
+              <input
+                placeholder="Zip"
+                value={soldTo.zip}
+                onChange={(e) => setSoldTo({ ...soldTo, zip: e.target.value })}
+                className="px-2 py-1.5 rounded-lg border border-stone-300 text-xs"
+              />
+            </div>
+            <input
+              type="date"
+              value={soldTo.dateSold}
+              onChange={(e) => setSoldTo({ ...soldTo, dateSold: e.target.value })}
+              className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs col-span-2 sm:col-span-2"
+            />
+          </div>
+        )}
       </div>
+
+      {/* CERTIFICATE PREVIEW & PRINTABLE SHEET */}
+      {layoutStyle === 'classic_sheet' ? (
+        <div className="overflow-x-auto pb-1">
+          <div
+            className="relative min-w-[920px] rounded-xl overflow-hidden shadow-xs p-4 sm:p-5"
+            style={{
+              backgroundColor: theme.pageBg,
+              borderColor: theme.borderOuter,
+              borderWidth: theme.borderStyle === 'double' ? '6px' : '2px',
+              borderStyle: theme.borderStyle,
+              fontFamily: theme.fontFamily,
+              color: theme.cardText,
+              WebkitPrintColorAdjust: 'exact',
+              printColorAdjust: 'exact',
+            }}
+          >
+            {/* Optional Diagonal Watermark */}
+            {showWatermark && (
+              <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0 overflow-hidden">
+                <span
+                  style={{
+                    fontFamily: theme.titleFontFamily,
+                    color: 'rgba(0, 0, 0, 0.085)',
+                    transform: 'rotate(-30deg)',
+                  }}
+                  className="text-5xl sm:text-6xl font-bold whitespace-nowrap"
+                >
+                  © {rabbitryName}
+                </span>
+              </div>
+            )}
+
+            {/* Classic 4-Column ARBA Pedigree Grid */}
+            <div className="relative z-10 grid grid-cols-[1.18fr_1fr_1fr_1fr] items-stretch">
+              {/* Column 1: Rabbitry Header, Sold-To, Root Rabbit Box, Certification */}
+              <div className="pr-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-3">
+                  <div className="text-center">
+                    <div
+                      className="text-2xl sm:text-[28px] font-bold leading-tight"
+                      style={{ fontFamily: theme.titleFontFamily, color: theme.cardText }}
+                    >
+                      {rabbitryName}
+                    </div>
+                    {contactLines.length > 0 && (
+                      <div className="text-[11px] leading-snug mt-1" style={{ color: theme.cardMuted }}>
+                        {contactLines.map((line, i) => (
+                          <div key={i} className="truncate">
+                            {line}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {showSoldTo && (
+                    <div className="text-[11.5px] leading-relaxed space-y-0.5 pt-1">
+                      <div>
+                        <strong>Sold to:</strong>{' '}
+                        <span className="underline">{soldTo.name || '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0'}</span>
+                      </div>
+                      <div>
+                        <strong>Address:</strong>{' '}
+                        <span className="underline">{soldTo.address || '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0'}</span>
+                      </div>
+                      <div>
+                        <strong>City:</strong>{' '}
+                        <span className="underline">{soldTo.city || '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0'}</span>
+                      </div>
+                      <div>
+                        <strong>State:</strong>{' '}
+                        <span className="underline">{soldTo.state || '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0'}</span>
+                      </div>
+                      <div>
+                        <strong>Zip:</strong>{' '}
+                        <span className="underline">{soldTo.zip || '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0'}</span>
+                      </div>
+                      <div>
+                        <strong>Date Sold:</strong>{' '}
+                        <span className="underline">{soldTo.dateSold || '\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0'}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Subject Rabbit Card */}
+                <div
+                  className="bg-white border px-2.5 py-2 text-[11px] leading-snug space-y-0.5"
+                  style={{ borderColor: theme.cardBorder }}
+                >
+                  <div className="truncate">
+                    <strong>Name:</strong> <span className="underline">{fullName}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <div className="truncate">
+                      <strong>Sex:</strong> <span className="underline">{formatSexLabel(rabbit.sex, rabbit.species)}</span>
+                    </div>
+                    <div className="truncate">
+                      <strong>DOB:</strong> <span className="underline">{rabbit.dob || ''}</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <div className="truncate">
+                      <strong>Breed:</strong> <span className="underline">{rabbit.breed || ''}</span>
+                    </div>
+                    <div className="truncate">
+                      <strong>Weight:</strong>{' '}
+                      <span className="underline">
+                        {rabbit.weightGrams ? formatWeight(rabbit.weightGrams, weightUnit) : ''}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="truncate">
+                    <strong>Color:</strong> <span className="underline">{rabbit.variety || ''}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <div className="truncate">
+                      <strong>Ear #:</strong> <span className="underline">{rabbit.tattoo || ''}</span>
+                    </div>
+                    <div className="truncate">
+                      <strong>Reg #:</strong> <span className="underline">{rabbit.registrationNumber || ''}</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <div className="truncate">
+                      <strong>Legs:</strong>{' '}
+                      <span className="underline">{rabbit.legsCount ? String(rabbit.legsCount) : ''}</span>
+                    </div>
+                    <div className="truncate">
+                      <strong>GC #:</strong> <span className="underline">{rabbit.gcNumber || ''}</span>
+                    </div>
+                  </div>
+                  {showGenotype && rabbit.genotype && (
+                    <div className="truncate">
+                      <strong>Genotype:</strong> <span className="font-mono text-[10px]">{rabbit.genotype}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Certification & Signature Line */}
+                <div className="text-[11px] leading-snug space-y-3 pt-2">
+                  <div className="font-bold">
+                    I hereby certify that this pedigree is correct to the best of my knowledge and belief.
+                  </div>
+                  {showSignature && (
+                    <div className="flex items-end gap-1.5 font-bold">
+                      <span>Signed:</span>
+                      <span
+                        className="flex-1 border-b-2 h-3.5"
+                        style={{ borderColor: theme.cardText }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Column 2: Sire + Center Spotlight Logo / Premade Emblem + Dam */}
+              <div className="flex flex-col justify-between py-12">
+                {renderClassicAncestorBox({
+                  label: 'Sire',
+                  node: sire,
+                  role: 'sire',
+                  childId: tree.id,
+                })}
+
+                <div className="my-auto py-4 px-2 flex items-center justify-center min-h-[145px]">
+                  {renderEmblemVisual(170)}
+                </div>
+
+                {renderClassicAncestorBox({
+                  label: 'Dam',
+                  node: dam,
+                  role: 'dam',
+                  childId: tree.id,
+                })}
+              </div>
+
+              {/* Column 3: 4 Grandparents */}
+              <div className="flex flex-col justify-around gap-2.5">
+                {grandparents.map((gp, idx) => (
+                  <div key={idx}>
+                    {renderClassicAncestorBox({
+                      label: gp.label,
+                      node: gp.node,
+                      role: gp.role,
+                      childId: gp.childId,
+                    })}
+                  </div>
+                ))}
+              </div>
+
+              {/* Column 4: 8 Great-Grandparents */}
+              <div className="grid grid-rows-8">
+                {greatGrandparents.map((ggp, idx) => (
+                  <div key={idx} className="flex flex-col justify-center">
+                    {renderClassicAncestorBox({
+                      label: ggp.label,
+                      node: ggp.node,
+                      role: ggp.role,
+                      childId: ggp.childId,
+                      compact: true,
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Modern Banner Certificate (2–8 Generations Interactive Tree) */
+        <div
+          className="rounded-2xl overflow-hidden shadow-xs"
+          style={{
+            backgroundColor: theme.pageBg,
+            borderColor: theme.borderOuter,
+            borderWidth: theme.borderStyle === 'double' ? '6px' : '2px',
+            borderStyle: theme.borderStyle,
+            fontFamily: theme.fontFamily,
+            WebkitPrintColorAdjust: 'exact',
+            printColorAdjust: 'exact',
+          }}
+        >
+          {/* Certificate Header */}
+          <div
+            className="px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4"
+            style={{ backgroundColor: theme.headerBg, color: theme.headerText }}
+          >
+            <div className="flex items-center gap-3.5">
+              {emblemId === 'custom_logo' && resolvedLogoUrl ? (
+                <img
+                  src={resolvedLogoUrl}
+                  alt={rabbitryName}
+                  className="w-14 h-14 rounded-xl object-contain bg-white/95 p-1 shrink-0"
+                />
+              ) : showPhoto && rabbit.photoUrl ? (
+                <img
+                  src={apiUrl(rabbit.photoUrl)}
+                  alt={fullName}
+                  className="w-14 h-14 rounded-xl object-cover border-2 border-white/40 shrink-0"
+                />
+              ) : null}
+              <div>
+                <div
+                  className="text-[10px] font-bold uppercase tracking-widest"
+                  style={{ color: theme.headerSubtext }}
+                >
+                  {rabbit.species === 'cavy'
+                    ? 'Official Cavy Pedigree Certificate'
+                    : 'Official Rabbit Pedigree Certificate'}
+                </div>
+                <div className="text-xl font-extrabold leading-tight">{rabbitryName}</div>
+                <div className="text-xs mt-0.5" style={{ color: theme.headerSubtext }}>
+                  {[
+                    rabbitry?.ownerName,
+                    rabbitry?.location,
+                    rabbitry?.rabbitreeNumber ? `RabbitTree ${rabbitry.rabbitreeNumber}` : '',
+                    rabbitry?.arbaNumber ? `ARBA #${rabbitry.arbaNumber}` : '',
+                    rabbitry?.email,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </div>
+              </div>
+            </div>
+
+            <div className="text-left sm:text-right text-xs space-y-0.5">
+              <div className="font-extrabold text-sm">{fullName}</div>
+              <div style={{ color: theme.headerSubtext }}>
+                {[rabbit.breed, rabbit.variety, rabbit.sex].filter(Boolean).join(' • ')}
+              </div>
+              {breederDisplay && (
+                <div style={{ color: theme.headerSubtext }}>
+                  Breeder: <strong style={{ color: theme.headerText }}>{breederDisplay}</strong>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Subject Quick Facts Strip */}
+          <div
+            className="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs border-b"
+            style={{ borderColor: theme.footerBorder, color: theme.cardMuted }}
+          >
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {rabbit.tattoo && (
+                <span>
+                  Ear #: <strong className="font-mono" style={{ color: theme.cardText }}>{rabbit.tattoo}</strong>
+                </span>
+              )}
+              {rabbit.dob && (
+                <span>
+                  DOB: <strong style={{ color: theme.cardText }}>{rabbit.dob}</strong>
+                </span>
+              )}
+              {rabbit.weightGrams ? (
+                <span>
+                  Weight: <strong style={{ color: theme.cardText }}>{formatWeight(rabbit.weightGrams, weightUnit)}</strong>
+                </span>
+              ) : null}
+              {rabbit.registrationNumber && (
+                <span>
+                  Reg #: <strong style={{ color: theme.cardText }}>{rabbit.registrationNumber}</strong>
+                </span>
+              )}
+              {rabbit.gcNumber && (
+                <span>
+                  GC #: <strong style={{ color: theme.accentColor }}>{rabbit.gcNumber}</strong>
+                </span>
+              )}
+            </div>
+            {analysis && (
+              <div className="flex items-center gap-3">
+                <span>
+                  COI: <strong style={{ color: theme.cardText }}>{analysis.coiPercent}%</strong>
+                </span>
+                <span>
+                  4-Gen Complete: <strong style={{ color: theme.cardText }}>{analysis.completenessPercent}%</strong>
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Interactive / Printable Pedigree Tree */}
+          <div className="p-5">
+            <PedigreeTree
+              tree={tree}
+              generations={generations}
+              weightUnit={weightUnit}
+              theme={theme}
+              showBreeder={showBreederOnCards}
+              showGenotype={showGenotype}
+              readOnly={readOnly}
+              onAddParent={onAddParent}
+            />
+          </div>
+
+          {/* Certificate Certification Footer */}
+          <div
+            className="px-4 sm:px-6 py-3.5 border-t flex flex-wrap items-end justify-between gap-4 text-[11px]"
+            style={{ borderColor: theme.footerBorder, color: theme.cardMuted }}
+          >
+            <div>
+              <div>I hereby certify that this pedigree is true and accurate to the best of my knowledge.</div>
+              <div className="mt-0.5">
+                Generated via RabbitTree • {new Date().toISOString().slice(0, 10)}
+                {breederDisplay ? ` • Breeder: ${breederDisplay}` : ''}
+              </div>
+            </div>
+            {showSignature && (
+              <div
+                className="border-t pt-1 w-full sm:w-auto sm:min-w-[220px] text-center"
+                style={{ borderColor: theme.cardMuted }}
+              >
+                Breeder / Rabbitry Signature
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

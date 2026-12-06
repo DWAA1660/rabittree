@@ -25,6 +25,7 @@ import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PublicPedigreePage } from './pages/PublicPedigreePage';
 import { PublicRabbitryPage } from './pages/PublicRabbitryPage';
+import { PublicRoutePage } from './pages/PublicRoutePage';
 import { TransferClaimPage } from './pages/TransferClaimPage';
 
 function RootRoute() {
@@ -67,6 +68,13 @@ function MarketplaceShell() {
   return <Layout />;
 }
 
+function PublicRouteShell() {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <PublicRoutePage standalone />;
+  return <Layout />;
+}
+
 export function App() {
   return (
     <AuthProvider>
@@ -84,6 +92,11 @@ export function App() {
           {/* For-Sale Marketplace (standalone when logged out, inside app sidebar when signed in) */}
           <Route path="/marketplace" element={<MarketplaceShell />}>
             <Route index element={<MarketplacePage />} />
+          </Route>
+
+          {/* Public Shareable Delivery Route Shopping Page */}
+          <Route path="/routes/:id" element={<PublicRouteShell />}>
+            <Route index element={<PublicRoutePage />} />
           </Route>
 
           {/* Root: Interactive Home Page when signed out, Dashboard when signed in */}

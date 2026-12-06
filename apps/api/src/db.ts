@@ -466,6 +466,20 @@ export function runMigrations(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS idx_route_ann_route ON route_announcements(route_id, created_at);
 
+    CREATE TABLE IF NOT EXISTS rabbit_route_pins (
+      id TEXT PRIMARY KEY,
+      rabbit_id TEXT NOT NULL REFERENCES rabbits(id) ON DELETE CASCADE,
+      route_id TEXT NOT NULL REFERENCES delivery_routes(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      boarding_stop_index INTEGER NOT NULL DEFAULT 0,
+      boarding_stop_city TEXT NOT NULL,
+      boarding_stop_spot TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(rabbit_id, route_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_rabbit_route_pins_rabbit ON rabbit_route_pins(rabbit_id);
+    CREATE INDEX IF NOT EXISTS idx_rabbit_route_pins_route ON rabbit_route_pins(route_id);
+
     CREATE TABLE IF NOT EXISTS public_inquiries (
       id TEXT PRIMARY KEY,
       recipient_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

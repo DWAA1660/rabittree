@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
 import type { RabbitrySettings, SpeciesMode } from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
@@ -15,6 +15,13 @@ export function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [restoreMsg, setRestoreMsg] = useState('');
+
+  useEffect(() => {
+    if (settings) {
+      setForm(settings);
+      setLocationVerified(Boolean(settings.location && settings.locationLat !== null && settings.locationLat !== undefined));
+    }
+  }, [settings?.id, settings?.updatedAt]);
 
   async function handleProfileImageUpload(kind: 'avatar' | 'cover', e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];

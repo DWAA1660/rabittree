@@ -4,20 +4,20 @@ import { ArrowRightLeft, Award, Check, Copy, ExternalLink, Plus, ScanLine, Searc
 import {
   ARBA_BREEDS,
   ARBA_CAVY_BREEDS,
-  describePhenotype,
   formatCurrency,
   formatSexLabel,
   formatWeight,
   getBreedsForSpecies,
   getSpeciesTerms,
   lbsOzToGrams,
-  parseGenotype,
+  lookupRabbitVariety,
   type PedigreeTransfer,
   type Rabbit,
   type Species,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 
 export function RabbitsPage() {
   const { settings } = useAuth();
@@ -39,6 +39,7 @@ export function RabbitsPage() {
   });
   const [showTransfers, setShowTransfers] = useState(false);
   const [copiedTransferId, setCopiedTransferId] = useState<string | null>(null);
+  const [genotypeError, setGenotypeError] = useState('');
 
   // New animal form state
   const [form, setForm] = useState({
@@ -97,6 +98,17 @@ export function RabbitsPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (
+      form.species === 'rabbit' &&
+      form.variety.trim().length > 0 &&
+      !lookupRabbitVariety(form.variety) &&
+      !form.genotype.trim()
+    ) {
+      setGenotypeError('Please enter a genotype for this unknown or developing color.');
+      return;
+    }
+    setGenotypeError('');
+
     const lbs = Number(form.weightLbs || 0);
     const oz = Number(form.weightOz || 0);
     const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
@@ -131,7 +143,25 @@ export function RabbitsPage() {
 
     setShowNew(false);
     setSearchParams({});
-    setForm((f) => ({ ...f, name: '', tattoo: '', variety: '', genotype: '', cage: '', notes: '' }));
+    setForm((f) => ({
+      ...f,
+      name: '',
+      tattoo: '',
+      registrationNumber: '',
+      gcNumber: '',
+      variety: '',
+      genotype: '',
+      dob: '',
+      cage: '',
+      weightLbs: '',
+      weightOz: '',
+      status: 'active',
+      sireId: '',
+      damId: '',
+      priceDollars: '',
+      isPublicForSale: false,
+      notes: '',
+    }));
     load();
   }
 
@@ -613,7 +643,7 @@ export function RabbitsPage() {
                 />
               </div>
 
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Sex</label>
                   <select
@@ -641,54 +671,35 @@ export function RabbitsPage() {
                   </datalist>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Variety / Color</label>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Date of Birth</label>
                   <input
-                    value={form.variety}
-                    onChange={(e) => setForm({ ...form, variety: e.target.value })}
-                    placeholder="e.g. Broken Black Tort"
+                    type="date"
+                    value={form.dob}
+                    onChange={(e) => setForm({ ...form, dob: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Cage #</label>
+                  <input
+                    value={form.cage}
+                    onChange={(e) => setForm({ ...form, cage: e.target.value })}
+                    placeholder="A-05"
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                   />
                 </div>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
-                    Genotype (A B C D E En V)
-                  </label>
-                  <input
-                    value={form.genotype}
-                    onChange={(e) => setForm({ ...form, genotype: e.target.value })}
-                    placeholder="aa BB CC Dd ee Enen"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
-                  />
-                  {form.genotype.trim() && (
-                    <div className="text-[11px] text-emerald-700 mt-1">
-                      Decoded phenotype: <strong>{describePhenotype(parseGenotype(form.genotype))}</strong>
-                    </div>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">Date of Birth</label>
-                    <input
-                      type="date"
-                      value={form.dob}
-                      onChange={(e) => setForm({ ...form, dob: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">Cage #</label>
-                    <input
-                      value={form.cage}
-                      onChange={(e) => setForm({ ...form, cage: e.target.value })}
-                      placeholder="A-05"
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                </div>
-              </div>
+              <VarietyGenotypeFields
+                species={form.species}
+                variety={form.variety}
+                genotype={form.genotype}
+                genotypeError={genotypeError}
+                onChange={({ variety, genotype }) => {
+                  setForm((prev) => ({ ...prev, variety, genotype }));
+                  if (genotype.trim()) setGenotypeError('');
+                }}
+              />
 
               <div className="grid sm:grid-cols-4 gap-3">
                 <div>

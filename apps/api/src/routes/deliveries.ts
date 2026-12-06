@@ -9,6 +9,12 @@ import type {
 import type { DB } from '../db.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
 import { createPedigreeTransferRecord } from './transfers.js';
+import {
+  buildPublicRouteDetail,
+  countAvailableRabbitsForRoutes,
+  hydrateRouteRow,
+  loadPublicRouteById,
+} from '../routeMatching.js';
 
 interface GeoSuggestion {
   label: string;
@@ -533,7 +539,41 @@ export function createDeliveriesRouter(db: DB): Router {
           rt.stops.some((st) => st.city.toLowerCase().includes(q) || st.meetingSpot.toLowerCase().includes(q))
       );
     }
-    res.json(routes);
+
+    // Attach live count of for-sale rabbits that can ride each route
+    const rowById = new Map<string, any>(rows.map((r: any) => [r.id, r]));
+    const hydrated = routes.map((rt) => hydrateRouteRow(rowById.get(rt.id)));
+    const rabbitCounts = countAvailableRabbitsForRoutes(db, hydrated);
+    const enriched = routes.map((rt) => ({
+      ...rt,
+      availableRabbitsCount: rabbitCounts.get(rt.id) || 0,
+    }));
+    res.json(enriched);
+  });
+
+  // Route-First Shopping for authenticated users (also works for driver's own private routes)
+  router.get('/deliveries/routes/:id/rabbits', (req: AuthRequest, res) => {
+    const route = loadPublicRouteById(db, String(req.params.id), req.userId);
+    if (!route) {
+      res.status(404).json({ error: 'Delivery route not found' });
+      return;
+    }
+    const pickupStopIndexRaw =
+      req.query.pickupStopIndex !== undefined && req.query.pickupStopIndex !== ''
+        ? Number(req.query.pickupStopIndex)
+        : null;
+    const maxPriceCents = req.query.maxPriceCents ? Number(req.query.maxPriceCents) : null;
+
+    res.json(
+      buildPublicRouteDetail(db, route, {
+        pickupStopIndex: pickupStopIndexRaw !== null && Number.isFinite(pickupStopIndexRaw) ? pickupStopIndexRaw : null,
+        breed: String(req.query.breed || '').trim(),
+        species: String(req.query.species || 'all'),
+        sex: String(req.query.sex || 'all'),
+        maxPriceCents,
+        q: String(req.query.q || '').trim(),
+      })
+    );
   });
 
   // Create route

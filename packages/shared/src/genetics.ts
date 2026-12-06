@@ -273,3 +273,189 @@ export function predictOffspringColors(
     .filter((o) => o.probability > 0)
     .sort((a, b) => b.probability - a.probability);
 }
+
+export interface RabbitVarietyEntry {
+  name: string;
+  genotype: string;
+  group: 'Self' | 'Shaded' | 'Agouti' | 'Wide Band' | 'Tan Pattern' | 'Ticked / Steel' | 'Harlequin / Tricolor' | 'Broken';
+  aliases?: string[];
+  allowBrokenPrefix?: boolean;
+}
+
+export const RABBIT_VARIETY_CATALOG: RabbitVarietyEntry[] = [
+  // Self
+  { name: 'Black', genotype: 'aa B_ C_ D_ E_', group: 'Self', aliases: ['Self Black'], allowBrokenPrefix: true },
+  { name: 'Blue', genotype: 'aa B_ C_ dd E_', group: 'Self', aliases: ['Self Blue'], allowBrokenPrefix: true },
+  { name: 'Chocolate', genotype: 'aa bb C_ D_ E_', group: 'Self', aliases: ['Self Chocolate'], allowBrokenPrefix: true },
+  { name: 'Lilac', genotype: 'aa bb C_ dd E_', group: 'Self', aliases: ['Self Lilac'], allowBrokenPrefix: true },
+  { name: 'Ruby-Eyed White (REW)', genotype: '__ __ cc __ __', group: 'Self', aliases: ['REW', 'Ruby-Eyed White', 'Ruby Eyed White', 'White (REW)', 'Albino'], allowBrokenPrefix: false },
+  { name: 'Blue-Eyed White (BEW)', genotype: '__ __ __ __ __ vv', group: 'Self', aliases: ['BEW', 'Blue-Eyed White', 'Blue Eyed White', 'White (BEW)'], allowBrokenPrefix: false },
+
+  // Shaded & Tort
+  { name: 'Black Tort', genotype: 'aa B_ C_ D_ ee', group: 'Shaded', aliases: ['Tort', 'Tortoiseshell', 'Black Tortoiseshell'], allowBrokenPrefix: true },
+  { name: 'Blue Tort', genotype: 'aa B_ C_ dd ee', group: 'Shaded', aliases: ['Blue Tortoiseshell'], allowBrokenPrefix: true },
+  { name: 'Chocolate Tort', genotype: 'aa bb C_ D_ ee', group: 'Shaded', aliases: ['Chocolate Tortoiseshell'], allowBrokenPrefix: true },
+  { name: 'Lilac Tort', genotype: 'aa bb C_ dd ee', group: 'Shaded', aliases: ['Lilac Tortoiseshell'], allowBrokenPrefix: true },
+  { name: 'Siamese Sable', genotype: 'aa B_ cchl_ D_ E_', group: 'Shaded', aliases: ['Sable'], allowBrokenPrefix: true },
+  { name: 'Seal', genotype: 'aa B_ cchlcchl D_ E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Smoke Pearl', genotype: 'aa B_ cchl_ dd E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Sable Point', genotype: 'aa B_ cchl_ D_ ee', group: 'Shaded', aliases: ['Siamese Sable Point'], allowBrokenPrefix: true },
+  { name: 'Smoke Pearl Point', genotype: 'aa B_ cchl_ dd ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Frosty', genotype: 'A_ B_ cchd_ D_ ee', group: 'Shaded', aliases: ['Ermine', 'Frosted Pearl', 'Frosty (Ermine)'], allowBrokenPrefix: true },
+  { name: 'Sallander', genotype: 'aa B_ cchd_ D_ ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Black Pointed White', genotype: 'aa B_ ch_ D_ E_', group: 'Shaded', aliases: ['Himalayan', 'Black Himalayan', 'Californian', 'Pointed White'], allowBrokenPrefix: true },
+  { name: 'Blue Pointed White', genotype: 'aa B_ ch_ dd E_', group: 'Shaded', aliases: ['Blue Himalayan'], allowBrokenPrefix: true },
+  { name: 'Chocolate Pointed White', genotype: 'aa bb ch_ D_ E_', group: 'Shaded', aliases: ['Chocolate Himalayan'], allowBrokenPrefix: true },
+  { name: 'Lilac Pointed White', genotype: 'aa bb ch_ dd E_', group: 'Shaded', aliases: ['Lilac Himalayan'], allowBrokenPrefix: true },
+
+  // Agouti
+  { name: 'Chestnut Agouti', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Chestnut', 'Castor', 'Agouti', 'Chestnut Agouti / Castor'], allowBrokenPrefix: true },
+  { name: 'Opal', genotype: 'A_ B_ C_ dd E_', group: 'Agouti', aliases: ['Blue Agouti'], allowBrokenPrefix: true },
+  { name: 'Chocolate Agouti', genotype: 'A_ bb C_ D_ E_', group: 'Agouti', aliases: ['Amber', 'Cinnamon Agouti', 'Chocolate Agouti / Amber'], allowBrokenPrefix: true },
+  { name: 'Lynx', genotype: 'A_ bb C_ dd E_', group: 'Agouti', aliases: ['Lilac Agouti'], allowBrokenPrefix: true },
+  { name: 'Chinchilla', genotype: 'A_ B_ cchd_ D_ E_', group: 'Agouti', aliases: ['Black Chinchilla', 'Chin'], allowBrokenPrefix: true },
+  { name: 'Squirrel', genotype: 'A_ B_ cchd_ dd E_', group: 'Agouti', aliases: ['Blue Chinchilla'], allowBrokenPrefix: true },
+  { name: 'Chocolate Chinchilla', genotype: 'A_ bb cchd_ D_ E_', group: 'Agouti', aliases: ['Chocolate Chin'], allowBrokenPrefix: true },
+  { name: 'Lilac Chinchilla', genotype: 'A_ bb cchd_ dd E_', group: 'Agouti', aliases: ['Lilac Chin'], allowBrokenPrefix: true },
+  { name: 'Sable Agouti', genotype: 'A_ B_ cchl_ D_ E_', group: 'Agouti', aliases: ['Sable Chin'], allowBrokenPrefix: true },
+  { name: 'Smoke Pearl Agouti', genotype: 'A_ B_ cchl_ dd E_', group: 'Agouti', allowBrokenPrefix: true },
+
+  // Wide Band / Non-Extension Agouti
+  { name: 'Orange', genotype: 'A_ B_ C_ D_ ee', group: 'Wide Band', aliases: ['Orange / Red'], allowBrokenPrefix: true },
+  { name: 'Red', genotype: 'A_ B_ C_ D_ ee', group: 'Wide Band', allowBrokenPrefix: true },
+  { name: 'Fawn', genotype: 'A_ B_ C_ dd ee', group: 'Wide Band', aliases: ['Fawn / Cream'], allowBrokenPrefix: true },
+  { name: 'Cream', genotype: 'A_ B_ C_ dd ee', group: 'Wide Band', allowBrokenPrefix: true },
+  { name: 'Chocolate Orange', genotype: 'A_ bb C_ D_ ee', group: 'Wide Band', aliases: ['Chocolate Fawn'], allowBrokenPrefix: true },
+
+  // Tan Pattern (Otter / Marten / Fox)
+  { name: 'Black Otter', genotype: 'at_ B_ C_ D_ E_', group: 'Tan Pattern', aliases: ['Otter'], allowBrokenPrefix: true },
+  { name: 'Blue Otter', genotype: 'at_ B_ C_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Chocolate Otter', genotype: 'at_ bb C_ D_ E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Lilac Otter', genotype: 'at_ bb C_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Black Silver Marten', genotype: 'at_ B_ cchd_ D_ E_', group: 'Tan Pattern', aliases: ['Silver Marten'], allowBrokenPrefix: true },
+  { name: 'Blue Silver Marten', genotype: 'at_ B_ cchd_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Chocolate Silver Marten', genotype: 'at_ bb cchd_ D_ E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Lilac Silver Marten', genotype: 'at_ bb cchd_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Sable Marten', genotype: 'at_ B_ cchl_ D_ E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Smoke Pearl Marten', genotype: 'at_ B_ cchl_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Black Fox', genotype: 'at_ B_ C_ D_ ee', group: 'Tan Pattern', aliases: ['Fox'], allowBrokenPrefix: true },
+  { name: 'Blue Fox', genotype: 'at_ B_ C_ dd ee', group: 'Tan Pattern', allowBrokenPrefix: true },
+
+  // Ticked / Steel
+  { name: 'Black Gold-Tipped Steel', genotype: 'A_ B_ C_ D_ Es_', group: 'Ticked / Steel', aliases: ['Black Steel', 'Gold-Tipped Steel', 'Gold Tipped Steel', 'Steel'], allowBrokenPrefix: true },
+  { name: 'Black Silver-Tipped Steel', genotype: 'A_ B_ cchd_ D_ Es_', group: 'Ticked / Steel', aliases: ['Silver-Tipped Steel', 'Silver Tipped Steel'], allowBrokenPrefix: true },
+  { name: 'Blue Steel', genotype: 'A_ B_ C_ dd Es_', group: 'Ticked / Steel', aliases: ['Blue Gold-Tipped Steel'], allowBrokenPrefix: true },
+  { name: 'Chocolate Steel', genotype: 'A_ bb C_ D_ Es_', group: 'Ticked / Steel', allowBrokenPrefix: true },
+  { name: 'Lilac Steel', genotype: 'A_ bb C_ dd Es_', group: 'Ticked / Steel', allowBrokenPrefix: true },
+
+  // Harlequin / Magpie / Tricolor
+  { name: 'Black Harlequin', genotype: 'A_ B_ C_ D_ ej_', group: 'Harlequin / Tricolor', aliases: ['Harlequin', 'Black Japanese', 'Japanese Harlequin'], allowBrokenPrefix: true },
+  { name: 'Blue Harlequin', genotype: 'A_ B_ C_ dd ej_', group: 'Harlequin / Tricolor', aliases: ['Blue Japanese'], allowBrokenPrefix: true },
+  { name: 'Chocolate Harlequin', genotype: 'A_ bb C_ D_ ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
+  { name: 'Lilac Harlequin', genotype: 'A_ bb C_ dd ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
+  { name: 'Black Magpie', genotype: 'A_ B_ cchd_ D_ ej_', group: 'Harlequin / Tricolor', aliases: ['Magpie'], allowBrokenPrefix: true },
+  { name: 'Blue Magpie', genotype: 'A_ B_ cchd_ dd ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
+  { name: 'Black Tricolor', genotype: 'A_ B_ C_ D_ ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Tricolor', 'Tri', 'Black Tri'], allowBrokenPrefix: false },
+  { name: 'Blue Tricolor', genotype: 'A_ B_ C_ dd ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Blue Tri'], allowBrokenPrefix: false },
+  { name: 'Chocolate Tricolor', genotype: 'A_ bb C_ D_ ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Chocolate Tri'], allowBrokenPrefix: false },
+  { name: 'Lilac Tricolor', genotype: 'A_ bb C_ dd ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Lilac Tri'], allowBrokenPrefix: false },
+];
+
+function normalizeVarietyKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[()]/g, ' ')
+    .replace(/[^a-z0-9\s/-]/g, ' ')
+    .replace(/[-/]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function appendBrokenAllele(genotype: string, allele: 'Enen' | 'EnEn'): string {
+  if (/\ben/i.test(genotype)) return genotype;
+  return `${genotype} ${allele}`;
+}
+
+export function lookupRabbitVariety(input: string | null | undefined): RabbitVarietyEntry | null {
+  const cleaned = normalizeVarietyKey(input || '');
+  if (!cleaned) return null;
+
+  let patternPrefix: 'Broken' | 'Charlie' | null = null;
+  let baseQuery = cleaned;
+  if (cleaned.startsWith('broken ')) {
+    patternPrefix = 'Broken';
+    baseQuery = cleaned.slice(7).trim();
+  } else if (cleaned.startsWith('charlie ')) {
+    patternPrefix = 'Charlie';
+    baseQuery = cleaned.slice(8).trim();
+  }
+
+  for (const entry of RABBIT_VARIETY_CATALOG) {
+    const names = [entry.name, ...(entry.aliases || [])].map(normalizeVarietyKey);
+    if (names.includes(baseQuery)) {
+      if (patternPrefix) {
+        if (entry.allowBrokenPrefix === false) return null;
+        return {
+          ...entry,
+          name: `${patternPrefix} ${entry.name}`,
+          genotype: appendBrokenAllele(entry.genotype, patternPrefix === 'Charlie' ? 'EnEn' : 'Enen'),
+          group: 'Broken',
+        };
+      }
+      return entry;
+    }
+  }
+  return null;
+}
+
+export function searchRabbitVarieties(query: string, limit = 16): RabbitVarietyEntry[] {
+  const cleaned = normalizeVarietyKey(query);
+  if (!cleaned) {
+    return RABBIT_VARIETY_CATALOG.slice(0, limit);
+  }
+
+  let patternPrefix: 'Broken' | 'Charlie' | null = null;
+  let baseQuery = cleaned;
+  if (cleaned === 'broken' || cleaned.startsWith('broken ')) {
+    patternPrefix = 'Broken';
+    baseQuery = cleaned.slice(6).trim();
+  } else if (cleaned === 'charlie' || cleaned.startsWith('charlie ')) {
+    patternPrefix = 'Charlie';
+    baseQuery = cleaned.slice(7).trim();
+  }
+
+  const results: Array<{ entry: RabbitVarietyEntry; score: number }> = [];
+  for (const item of RABBIT_VARIETY_CATALOG) {
+    if (patternPrefix && item.allowBrokenPrefix === false) continue;
+
+    const candidate: RabbitVarietyEntry = patternPrefix
+      ? {
+          ...item,
+          name: `${patternPrefix} ${item.name}`,
+          genotype: appendBrokenAllele(item.genotype, patternPrefix === 'Charlie' ? 'EnEn' : 'Enen'),
+          group: 'Broken',
+        }
+      : item;
+
+    if (patternPrefix && !baseQuery) {
+      results.push({ entry: candidate, score: 1 });
+      continue;
+    }
+
+    const searchTerms = [item.name, ...(item.aliases || [])].map(normalizeVarietyKey);
+    let bestScore = 999;
+    for (const term of searchTerms) {
+      if (term === baseQuery) bestScore = Math.min(bestScore, 0);
+      else if (term.startsWith(baseQuery)) bestScore = Math.min(bestScore, 1);
+      else if (term.includes(baseQuery)) bestScore = Math.min(bestScore, 2);
+      else if (baseQuery.split(' ').every((w) => term.includes(w))) bestScore = Math.min(bestScore, 3);
+    }
+
+    if (bestScore < 999) {
+      results.push({ entry: candidate, score: bestScore });
+    }
+  }
+
+  results.sort((a, b) => a.score - b.score || a.entry.name.localeCompare(b.entry.name));
+  return results.slice(0, limit).map((r) => r.entry);
+}

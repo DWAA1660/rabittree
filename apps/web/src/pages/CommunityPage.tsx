@@ -174,7 +174,14 @@ export function CommunityPage() {
     avatarUrl?: string | null;
   } | null>(null);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
-  const [msgDraft, setMsgDraft] = useState('');
+  const [msgDraft, setMsgDraft] = useState(searchParams.get('draft') || '');
+
+  useEffect(() => {
+    const draftParam = searchParams.get('draft');
+    if (draftParam) {
+      setMsgDraft(draftParam);
+    }
+  }, [searchParams]);
 
   async function loadFeed() {
     const qs = new URLSearchParams();

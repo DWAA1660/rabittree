@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   describePhenotype,
+  lookupRabbitVariety,
   parseGenotype,
   predictOffspringColors,
+  searchRabbitVarieties,
   analyzePedigree,
   buildPedigreeTree,
   formatWeight,
@@ -60,6 +62,23 @@ describe('Rabbit Coat Genetics Engine', () => {
     const blueTort = outcomes.find((o) => o.phenotype === 'Blue Tortoiseshell');
     expect(blackTort?.probability).toBe(75);
     expect(blueTort?.probability).toBe(25);
+  });
+
+  it('matches recognized varieties (including Broken/Charlie & aliases) to standard genotypes and flags unknown colors', () => {
+    expect(lookupRabbitVariety('Black Tort')?.genotype).toBe('aa B_ C_ D_ ee');
+    expect(lookupRabbitVariety('Broken Black Tort')?.genotype).toBe('aa B_ C_ D_ ee Enen');
+    expect(lookupRabbitVariety('Charlie Blue Otter')?.genotype).toBe('at_ B_ C_ dd E_ EnEn');
+    expect(lookupRabbitVariety('REW')?.genotype).toBe('__ __ cc __ __');
+    expect(lookupRabbitVariety('Castor')?.genotype).toBe('A_ B_ C_ D_ E_');
+
+    // Unknown / developing colors return null so UI requires explicit genotype entry
+    expect(lookupRabbitVariety('Developing Velvet Pearl')).toBeNull();
+    expect(lookupRabbitVariety('Unknown Kit Color')).toBeNull();
+
+    // Dropdown search supports Broken prefix filtering
+    const brokenTorts = searchRabbitVarieties('broken tort');
+    expect(brokenTorts.some((e) => e.name === 'Broken Black Tort' && e.genotype === 'aa B_ C_ D_ ee Enen')).toBe(true);
+    expect(brokenTorts.some((e) => e.name === 'Broken Blue Tort' && e.genotype === 'aa B_ C_ dd ee Enen')).toBe(true);
   });
 });
 

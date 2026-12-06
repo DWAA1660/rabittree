@@ -46,6 +46,7 @@ import { useAuth } from '../context/AuthContext';
 import { PedigreeCertificate } from '../components/PedigreeCertificate';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RabbitPhotoLog } from '../components/RabbitPhotoLog';
+import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
 
 interface RabbitDetailPayload {
   rabbit: Rabbit;
@@ -983,6 +984,7 @@ export function RabbitDetailPage() {
                   </span>
                 </div>
               </div>
+              <RabbitRoutePinsEditor rabbitId={rabbit.id} />
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-600 mb-1">Sire (Father)</label>

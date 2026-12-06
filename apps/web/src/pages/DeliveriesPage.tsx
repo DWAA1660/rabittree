@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRightLeft,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   DollarSign,
   ExternalLink,
   MapPin,
@@ -17,6 +19,7 @@ import {
   Printer,
   Search,
   Send,
+  ShoppingBag,
   Trash2,
   Truck,
   Users,
@@ -64,6 +67,16 @@ function formatDateTimeEta(eta: string): string {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+interface RouteStopDraft extends RouteStop {
+  _key: string;
+  cityLat?: number | null;
+  cityLon?: number | null;
+}
+
+function makeStopKey(): string {
+  return `stp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 interface RouteHubPayload {
@@ -116,7 +129,6 @@ export function DeliveriesPage() {
   const [showNewRoute, setShowNewRoute] = useState(false);
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [routeError, setRouteError] = useState('');
-  const [stopCityCoords, setStopCityCoords] = useState<Record<number, { lat: number | null; lon: number | null }>>({});
   const [routeForm, setRouteForm] = useState({
     title: '',
     routeType: 'show_run' as DeliveryRoute['routeType'],
@@ -135,8 +147,19 @@ export function DeliveriesPage() {
     isPublic: true,
     notes: '',
     stops: [
-      { city: '', cityVerified: false, meetingSpot: '', addressVerified: false, lat: null, lon: null, eta: `${new Date().toISOString().slice(0, 10)}T09:00` },
-    ] as RouteStop[],
+      {
+        _key: makeStopKey(),
+        city: '',
+        cityVerified: false,
+        cityLat: null,
+        cityLon: null,
+        meetingSpot: '',
+        addressVerified: false,
+        lat: null,
+        lon: null,
+        eta: `${new Date().toISOString().slice(0, 10)}T09:00`,
+      },
+    ] as RouteStopDraft[],
   });
 
   // Spot Reservation Modal (for Community Rabbit Trains)
@@ -157,6 +180,16 @@ export function DeliveriesPage() {
   const [activeChatName, setActiveChatName] = useState('');
   const [chatMessages, setChatMessages] = useState<DirectMessage[]>([]);
   const [chatDraft, setChatDraft] = useState('');
+  const [copiedRouteId, setCopiedRouteId] = useState<string | null>(null);
+  const autoOpenedReserveRef = useRef(false);
+
+  function copyRouteShareLink(routeId: string) {
+    const url = `${window.location.origin}/routes/${routeId}`;
+    navigator.clipboard?.writeText(url).then(() => {
+      setCopiedRouteId(routeId);
+      setTimeout(() => setCopiedRouteId((prev) => (prev === routeId ? null : prev)), 2000);
+    });
+  }
 
   async function loadAll() {
     const [pk, mr, cr, rabs, cnts] = await Promise.all([
@@ -173,6 +206,25 @@ export function DeliveriesPage() {
     setCommunityRoutes(cr);
     setRabbits(rabs);
     setContacts(cnts);
+
+    // Pre-fill and open the Reserve Spot modal when linked from Marketplace or /routes/:id
+    const targetRouteId = searchParams.get('routeId');
+    if (targetRouteId && !autoOpenedReserveRef.current) {
+      const target = cr.find((rt) => rt.id === targetRouteId);
+      if (target && target.userId !== user?.id) {
+        autoOpenedReserveRef.current = true;
+        const prefillStop = searchParams.get('reserveStop') || target.stops[0]?.city || target.destination;
+        const prefillRabbit = searchParams.get('rabbit') || '';
+        setTab('trains');
+        setReservingRoute(target);
+        setReserveForm({
+          stopCity: prefillStop,
+          spotsRequested: 1,
+          rabbitSummary: prefillRabbit,
+          notes: '',
+        });
+      }
+    }
   }
 
   useEffect(() => {
@@ -230,8 +282,11 @@ export function DeliveriesPage() {
       notes: '',
       stops: [
         {
+          _key: makeStopKey(),
           city: '',
           cityVerified: false,
+          cityLat: null,
+          cityLon: null,
           meetingSpot: '',
           addressVerified: false,
           lat: null,
@@ -267,13 +322,19 @@ export function DeliveriesPage() {
         rt.stops.length > 0
           ? rt.stops.map((s) => ({
               ...s,
+              _key: makeStopKey(),
+              cityLat: s.lat ?? null,
+              cityLon: s.lon ?? null,
               cityVerified: s.cityVerified ?? true,
               addressVerified: s.addressVerified ?? Boolean(s.meetingSpot),
             }))
           : [
               {
+                _key: makeStopKey(),
                 city: '',
                 cityVerified: false,
+                cityLat: null,
+                cityLon: null,
                 meetingSpot: '',
                 addressVerified: false,
                 lat: null,
@@ -372,7 +433,11 @@ export function DeliveriesPage() {
       feePerHoleCents: routeForm.feeDollars ? Math.round(Number(routeForm.feeDollars) * 100) : null,
       isPublic: routeForm.isPublic,
       notes: routeForm.notes,
-      stops: activeStops,
+      stops: activeStops.map(({ _key: _unused, cityLat, cityLon, ...rest }) => ({
+        ...rest,
+        lat: rest.lat ?? cityLat ?? null,
+        lon: rest.lon ?? cityLon ?? null,
+      })),
     };
 
     if (editingRouteId) {
@@ -801,6 +866,31 @@ export function DeliveriesPage() {
                     </div>
 
                     <div className="no-print flex flex-wrap items-center gap-2">
+                      <Link
+                        to={`/routes/${rt.id}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-[#1B4332] text-xs font-bold"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                        Browse Rabbits ({rt.availableRabbitsCount || 0})
+                      </Link>
+                      {rt.isPublic && (
+                        <button
+                          type="button"
+                          onClick={() => copyRouteShareLink(rt.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-xs font-semibold cursor-pointer"
+                          title="Copy shareable route link for Facebook/groups"
+                        >
+                          {copiedRouteId === rt.id ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-600" /> Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" /> Share Link
+                            </>
+                          )}
+                        </button>
+                      )}
                       <button
                         onClick={() => openRouteHub(rt.id)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
@@ -953,7 +1043,32 @@ export function DeliveriesPage() {
                       {rt.notes && <p className="text-xs text-stone-500">{rt.notes}</p>}
                     </div>
 
-                    <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="pt-3 border-t border-stone-100 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Link
+                          to={`/routes/${rt.id}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] text-[#1B4332] text-xs font-bold"
+                        >
+                          <ShoppingBag className="w-3.5 h-3.5" />
+                          Browse For-Sale Rabbits Along Route ({rt.availableRabbitsCount || 0})
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => copyRouteShareLink(rt.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-50 text-stone-600 text-[11px] font-semibold cursor-pointer"
+                        >
+                          {copiedRouteId === rt.id ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-600" /> Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" /> Share Link
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-stone-700">
                         {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / hole` : 'Free / Show Meetup'}
                       </span>
@@ -988,6 +1103,7 @@ export function DeliveriesPage() {
                           <Plus className="w-3.5 h-3.5" /> Reserve Spot
                         </button>
                       )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1018,12 +1134,18 @@ export function DeliveriesPage() {
                   onChange={(e) => setReserveForm({ ...reserveForm, stopCity: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                 >
+                  {reservingRoute.origin &&
+                    !reservingRoute.stops.some((s) => s.city.toLowerCase() === reservingRoute.origin.toLowerCase()) && (
+                      <option value={reservingRoute.origin}>{reservingRoute.origin} (Origin)</option>
+                    )}
                   {reservingRoute.stops.map((s, i) => (
                     <option key={i} value={s.city}>
-                      {s.city} ({formatDateTimeEta(s.eta)})
+                      {s.city} {s.eta ? `(${formatDateTimeEta(s.eta)})` : ''}
                     </option>
                   ))}
-                  <option value={reservingRoute.destination}>{reservingRoute.destination} (Final Destination)</option>
+                  {!reservingRoute.stops.some((s) => s.city.toLowerCase() === reservingRoute.destination.toLowerCase()) && (
+                    <option value={reservingRoute.destination}>{reservingRoute.destination} (Final Destination)</option>
+                  )}
                 </select>
               </div>
               <div>
@@ -1625,8 +1747,11 @@ export function DeliveriesPage() {
                         stops: [
                           ...f.stops,
                           {
+                            _key: makeStopKey(),
                             city: '',
                             cityVerified: false,
+                            cityLat: null,
+                            cityLon: null,
                             meetingSpot: '',
                             addressVerified: false,
                             lat: null,
@@ -1643,14 +1768,14 @@ export function DeliveriesPage() {
                 </div>
 
                 {routeForm.stops.map((st, idx) => (
-                  <div key={idx} className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
+                  <div key={st._key} className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold uppercase text-[#1B4332]">Stop #{idx + 1}</span>
                       {routeForm.stops.length > 1 && (
                         <button
                           type="button"
                           onClick={() =>
-                            setRouteForm((f) => ({ ...f, stops: f.stops.filter((_, i) => i !== idx) }))
+                            setRouteForm((f) => ({ ...f, stops: f.stops.filter((item) => item._key !== st._key) }))
                           }
                           className="text-stone-400 hover:text-red-500 cursor-pointer"
                         >
@@ -1667,12 +1792,23 @@ export function DeliveriesPage() {
                           verified={Boolean(st.cityVerified)}
                           placeholder="Search & click town..."
                           onChange={(res) => {
-                            const stops = [...routeForm.stops];
-                            stops[idx] = { ...stops[idx], city: res.value, cityVerified: res.verified };
-                            setRouteForm({ ...routeForm, stops });
-                            setStopCityCoords((prev) => ({
-                              ...prev,
-                              [idx]: { lat: res.lat ?? null, lon: res.lon ?? null },
+                            setRouteForm((f) => ({
+                              ...f,
+                              stops: f.stops.map((item) => {
+                                if (item._key !== st._key) return item;
+                                const cityChanged = item.city !== res.value;
+                                return {
+                                  ...item,
+                                  city: res.value,
+                                  cityVerified: res.verified,
+                                  cityLat: res.lat ?? null,
+                                  cityLon: res.lon ?? null,
+                                  // Reset street/venue when switching to a different town so old addresses never stick!
+                                  ...(cityChanged
+                                    ? { meetingSpot: '', addressVerified: false, lat: null, lon: null }
+                                    : {}),
+                                };
+                              }),
                             }));
                           }}
                         />
@@ -1684,9 +1820,12 @@ export function DeliveriesPage() {
                           routeStartDate={routeForm.departureDate}
                           routeEndDate={routeForm.returnDate || undefined}
                           onChange={(nextIso) => {
-                            const stops = [...routeForm.stops];
-                            stops[idx] = { ...stops[idx], eta: nextIso };
-                            setRouteForm({ ...routeForm, stops });
+                            setRouteForm((f) => ({
+                              ...f,
+                              stops: f.stops.map((item) =>
+                                item._key === st._key ? { ...item, eta: nextIso } : item
+                              ),
+                            }));
                           }}
                         />
                       </div>
@@ -1698,21 +1837,26 @@ export function DeliveriesPage() {
                       <VerifiedPlaceInput
                         kind="address"
                         near={st.city}
-                        nearLat={stopCityCoords[idx]?.lat}
-                        nearLon={stopCityCoords[idx]?.lon}
+                        nearLat={st.cityLat ?? null}
+                        nearLon={st.cityLon ?? null}
                         value={st.meetingSpot}
                         verified={Boolean(st.addressVerified)}
                         placeholder="Search street, fairgrounds, expo center, Tractor Supply..."
                         onChange={(res) => {
-                          const stops = [...routeForm.stops];
-                          stops[idx] = {
-                            ...stops[idx],
-                            meetingSpot: res.value,
-                            addressVerified: res.verified,
-                            lat: res.lat ?? null,
-                            lon: res.lon ?? null,
-                          };
-                          setRouteForm({ ...routeForm, stops });
+                          setRouteForm((f) => ({
+                            ...f,
+                            stops: f.stops.map((item) =>
+                              item._key === st._key
+                                ? {
+                                    ...item,
+                                    meetingSpot: res.value,
+                                    addressVerified: res.verified,
+                                    lat: res.lat ?? null,
+                                    lon: res.lon ?? null,
+                                  }
+                                : item
+                            ),
+                          }));
                         }}
                       />
                     </div>

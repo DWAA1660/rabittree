@@ -9,13 +9,16 @@ import {
   parseOcrPedigree,
   predictOffspringColors,
   rabbitCreateSchema,
+  rabbitRoutePinSchema,
   rabbitUpdateSchema,
   type Rabbit,
+  type RabbitRoutePin,
 } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapHealth, mapLitter, mapRabbit, mapShow, mapWeightLog } from '../mappers.js';
+import { hydrateRouteRow } from '../routeMatching.js';
 
 function loadUserRabbitMap(db: DB, userId: string): Map<string, Rabbit> {
   const rows = db.prepare(`
@@ -818,6 +821,140 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
 
     const parent = db.prepare('SELECT * FROM rabbits WHERE id = ?').get(parentId);
     res.status(201).json(mapRabbit(parent));
+  });
+
+  // Per-rabbit extra pinned delivery routes (with required boarding stop)
+  router.get('/rabbits/:id/route-pins', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId) as any;
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+
+    const rows = db.prepare(`
+      SELECT p.*,
+        r.title as route_title,
+        r.departure_date as route_departure_date,
+        r.return_date as route_return_date,
+        r.origin as route_origin,
+        r.destination as route_destination,
+        r.fee_per_hole_cents as route_fee_per_hole_cents,
+        (r.total_spots - r.booked_spots) as route_open_spots,
+        s.name as driver_rabbitry_name
+      FROM rabbit_route_pins p
+      JOIN delivery_routes r ON r.id = p.route_id
+      JOIN rabbitry_settings s ON s.user_id = r.user_id
+      WHERE p.rabbit_id = ? AND p.user_id = ?
+      ORDER BY r.departure_date ASC
+    `).all(rab.id, req.userId) as any[];
+
+    const pins: RabbitRoutePin[] = rows.map((row) => ({
+      id: row.id,
+      rabbitId: row.rabbit_id,
+      routeId: row.route_id,
+      boardingStopIndex: Number(row.boarding_stop_index || 0),
+      boardingStopCity: row.boarding_stop_city || '',
+      boardingStopSpot: row.boarding_stop_spot || '',
+      createdAt: row.created_at,
+      routeTitle: row.route_title || '',
+      routeDepartureDate: row.route_departure_date || '',
+      routeReturnDate: row.route_return_date || null,
+      routeOrigin: row.route_origin || '',
+      routeDestination: row.route_destination || '',
+      driverRabbitryName: row.driver_rabbitry_name || '',
+      feePerHoleCents:
+        row.route_fee_per_hole_cents !== null && row.route_fee_per_hole_cents !== undefined
+          ? Number(row.route_fee_per_hole_cents)
+          : null,
+      openSpots: Math.max(0, Number(row.route_open_spots || 0)),
+    }));
+    res.json(pins);
+  });
+
+  router.post('/rabbits/:id/route-pins', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const rab = db.prepare('SELECT id FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+
+    const parsed = rabbitRoutePinSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please select a delivery route and boarding stop', details: parsed.error.flatten() });
+      return;
+    }
+
+    const routeRow = db.prepare(`
+      SELECT r.*, s.name as driver_rabbitry_name, s.slug as driver_slug, s.owner_name as driver_owner_name, s.location as driver_location, s.currency as driver_currency
+      FROM delivery_routes r
+      JOIN rabbitry_settings s ON s.user_id = r.user_id
+      WHERE r.id = ? AND (r.is_public = 1 OR r.user_id = ?) AND r.status IN ('open', 'planned', 'in_transit')
+    `).get(parsed.data.routeId, uid) as any;
+
+    if (!routeRow) {
+      res.status(404).json({ error: 'Open public delivery route not found' });
+      return;
+    }
+
+    const hydrated = hydrateRouteRow(routeRow);
+    const chosenWp = hydrated.waypoints[parsed.data.boardingStopIndex];
+    if (!chosenWp) {
+      res.status(400).json({ error: 'Invalid boarding stop selected for this route' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const existing = db
+      .prepare('SELECT id FROM rabbit_route_pins WHERE rabbit_id = ? AND route_id = ?')
+      .get(rab.id, routeRow.id) as any;
+
+    const pinId = existing ? existing.id : newId('rpin');
+    const stopCity = chosenWp.city || parsed.data.boardingStopCity;
+    const stopSpot = chosenWp.meetingSpot || parsed.data.boardingStopSpot || '';
+
+    if (existing) {
+      db.prepare(`
+        UPDATE rabbit_route_pins
+        SET boarding_stop_index = ?, boarding_stop_city = ?, boarding_stop_spot = ?
+        WHERE id = ?
+      `).run(chosenWp.index, stopCity, stopSpot, pinId);
+    } else {
+      db.prepare(`
+        INSERT INTO rabbit_route_pins (id, rabbit_id, route_id, user_id, boarding_stop_index, boarding_stop_city, boarding_stop_spot, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(pinId, rab.id, routeRow.id, uid, chosenWp.index, stopCity, stopSpot, now);
+    }
+
+    const pin: RabbitRoutePin = {
+      id: pinId,
+      rabbitId: rab.id,
+      routeId: routeRow.id,
+      boardingStopIndex: chosenWp.index,
+      boardingStopCity: stopCity,
+      boardingStopSpot: stopSpot,
+      createdAt: now,
+      routeTitle: hydrated.title,
+      routeDepartureDate: hydrated.departureDate,
+      routeReturnDate: hydrated.returnDate,
+      routeOrigin: hydrated.origin,
+      routeDestination: hydrated.destination,
+      driverRabbitryName: hydrated.driverRabbitryName,
+      feePerHoleCents: hydrated.feePerHoleCents,
+      openSpots: hydrated.openSpots,
+    };
+    res.status(201).json(pin);
+  });
+
+  router.delete('/rabbits/:id/route-pins/:routeId', (req: AuthRequest, res) => {
+    const info = db
+      .prepare('DELETE FROM rabbit_route_pins WHERE rabbit_id = ? AND route_id = ? AND user_id = ?')
+      .run(req.params.id, req.params.routeId, req.userId);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Pinned route not found' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   return router;

@@ -498,6 +498,35 @@ export interface DeliveryRoute {
   pickupsCount?: number;
   reservationsCount?: number;
   myReservationStatus?: RouteReservation['status'] | null;
+  availableRabbitsCount?: number;
+}
+
+export interface RouteWaypoint {
+  index: number;
+  city: string;
+  meetingSpot: string;
+  eta: string;
+  lat: number | null;
+  lon: number | null;
+  kind: 'origin' | 'stop' | 'destination';
+}
+
+export interface RabbitRoutePin {
+  id: string;
+  rabbitId: string;
+  routeId: string;
+  boardingStopIndex: number;
+  boardingStopCity: string;
+  boardingStopSpot: string;
+  createdAt: string;
+  routeTitle?: string;
+  routeDepartureDate?: string;
+  routeReturnDate?: string | null;
+  routeOrigin?: string;
+  routeDestination?: string;
+  driverRabbitryName?: string;
+  feePerHoleCents?: number | null;
+  openSpots?: number;
 }
 
 export interface AvailableRouteSummary {
@@ -506,6 +535,7 @@ export interface AvailableRouteSummary {
   routeType: DeliveryRoute['routeType'];
   departureDate: string;
   returnDate: string | null;
+  isRoundTrip?: boolean;
   origin: string;
   destination: string;
   driverUserId: string;
@@ -518,6 +548,13 @@ export interface AvailableRouteSummary {
   nearestStopSpot: string;
   distanceMiles: number | null;
   isSellerRoute: boolean;
+  isPinned?: boolean;
+  sellerStopIndex?: number;
+  buyerStopIndex?: number | null;
+  buyerPickupCity?: string | null;
+  buyerPickupSpot?: string | null;
+  buyerDistanceMiles?: number | null;
+  direction?: 'outbound' | 'return' | 'same_stop' | null;
   stops: Array<{ city: string; meetingSpot: string; eta: string }>;
 }
 
@@ -532,10 +569,59 @@ export interface MarketplaceListing extends Rabbit {
   effectiveRouteMeetMiles: number;
   availableRoutesCount: number;
   availableRoutes: AvailableRouteSummary[];
+  pinnedRoutes?: RabbitRoutePin[];
+  localPickupDistanceMiles?: number | null;
+  isLocalPickupEligible?: boolean;
   rabbitryEmail: string;
   rabbitryPhone: string;
   weightUnit: WeightUnit;
   currency: string;
+}
+
+export interface RouteAvailableRabbit extends Rabbit {
+  rabbitryName: string;
+  rabbitrySlug: string;
+  rabbitreeNumber?: string;
+  rabbitryOwner: string;
+  rabbitryLocation: string;
+  rabbitryEmail: string;
+  rabbitryPhone: string;
+  weightUnit: WeightUnit;
+  currency: string;
+  effectiveRouteMeetMiles: number;
+  matchType: 'seller_route' | 'pinned' | 'auto_radius';
+  boardingStopIndex: number;
+  boardingStopCity: string;
+  boardingStopSpot: string;
+  sellerDistanceMiles: number | null;
+}
+
+export interface PublicRouteDetail {
+  route: {
+    id: string;
+    userId: string;
+    title: string;
+    routeType: DeliveryRoute['routeType'];
+    departureDate: string;
+    returnDate: string | null;
+    isRoundTrip: boolean;
+    origin: string;
+    destination: string;
+    waypoints: RouteWaypoint[];
+    totalSpots: number;
+    bookedSpots: number;
+    openSpots: number;
+    feePerHoleCents: number | null;
+    status: RouteStatus;
+    notes: string;
+    driverRabbitryName: string;
+    driverSlug: string;
+    driverOwnerName: string;
+    driverLocation: string;
+    currency: string;
+  };
+  listings: RouteAvailableRabbit[];
+  breeds: Array<{ breed: string; count: number }>;
 }
 
 export type PickupType = 'barn_pickup' | 'show_pickup' | 'route_delivery' | 'incoming_pickup';

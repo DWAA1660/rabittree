@@ -1066,6 +1066,9 @@ export function ShowsPage() {
                         cityVerified: res.verified,
                         cityLat: res.lat ?? null,
                         cityLon: res.lon ?? null,
+                        ...(f.city !== res.value
+                          ? { address: '', addressVerified: false, lat: null, lon: null }
+                          : {}),
                       }))
                     }
                   />

@@ -3,6 +3,7 @@ import type { RabbitrySettings, SpeciesMode } from '@rabbittree/shared';
 import {
   ApiError,
   apiFetch,
+  clearApiCache,
   flushOfflineQueue,
   getOfflineQueueCount,
   getToken,
@@ -130,6 +131,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   async function login(email: string, password: string) {
+    clearApiCache();
     const res = await apiFetch<{ token: string; user: UserInfo; settings: RabbitrySettings }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
@@ -153,6 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     speciesMode?: SpeciesMode;
     seedDemo?: boolean;
   }) {
+    clearApiCache();
     const res = await apiFetch<{ token: string; user: UserInfo; settings: RabbitrySettings }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -171,6 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(null);
     setUser(null);
     setSettings(null);
+    clearApiCache();
     localStorage.removeItem(AUTH_CACHE_KEY);
   }
 

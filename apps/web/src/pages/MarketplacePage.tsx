@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
   CheckCircle2,
   GitFork,
+  Globe,
   MapPin,
   MessageSquare,
   Navigation,
   Pencil,
+  Pin,
   Plus,
   Search,
   ShoppingBag,
@@ -30,6 +32,7 @@ import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
+import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
 
 interface MarketplaceResponse {
   listings: MarketplaceListing[];
@@ -60,6 +63,29 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [onlyMine, setOnlyMine] = useState(false);
   const [onlyWithRoutes, setOnlyWithRoutes] = useState(false);
 
+  // Two-sided buyer location filter (auto-filled from signed-in user's saved town on load)
+  const [buyerCity, setBuyerCity] = useState('');
+  const [buyerCityVerified, setBuyerCityVerified] = useState(false);
+  const [buyerLat, setBuyerLat] = useState<number | null>(null);
+  const [buyerLon, setBuyerLon] = useState<number | null>(null);
+  const [buyerMaxMiles, setBuyerMaxMiles] = useState(50);
+  const buyerAutoInitRef = useRef(false);
+
+  const hasActiveBuyerFilter = Boolean(buyerCity.trim() && (buyerCityVerified || (buyerLat !== null && buyerLon !== null)));
+
+  useEffect(() => {
+    if (buyerAutoInitRef.current) return;
+    if (user && settings?.location) {
+      buyerAutoInitRef.current = true;
+      setBuyerCity(settings.location);
+      setBuyerLat(settings.locationLat ?? null);
+      setBuyerLon(settings.locationLon ?? null);
+      setBuyerCityVerified(true);
+      setBuyerMaxMiles(50);
+      setSort('closest');
+    }
+  }, [user, settings?.location, settings?.locationLat, settings?.locationLon]);
+
   // Available Routes Modal
   const [routesModalListing, setRoutesModalListing] = useState<MarketplaceListing | null>(null);
 
@@ -85,6 +111,14 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       if (onlyWithRoutes) qs.set('hasRoutes', 'true');
       if (sort !== 'newest') qs.set('sort', sort);
       if (q.trim()) qs.set('q', q.trim());
+      if (hasActiveBuyerFilter) {
+        qs.set('buyerCity', buyerCity.trim());
+        if (buyerLat !== null && buyerLon !== null) {
+          qs.set('buyerLat', String(buyerLat));
+          qs.set('buyerLon', String(buyerLon));
+        }
+        qs.set('buyerMaxMiles', String(buyerMaxMiles));
+      }
 
       const res = await apiFetch<MarketplaceResponse>(`/public/marketplace?${qs.toString()}`);
       setData(res);
@@ -100,7 +134,24 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   useEffect(() => {
     load();
-  }, [selectedBreed, speciesFilter, sex, sort, onlyWithRoutes, user]);
+  }, [selectedBreed, speciesFilter, sex, sort, onlyWithRoutes, user, buyerCity, buyerCityVerified, buyerLat, buyerLon, buyerMaxMiles]);
+
+  function clearBuyerLocation() {
+    setBuyerCity('');
+    setBuyerCityVerified(false);
+    setBuyerLat(null);
+    setBuyerLon(null);
+    if (sort === 'closest') setSort('newest');
+  }
+
+  function applyMyTown() {
+    if (!settings?.location) return;
+    setBuyerCity(settings.location);
+    setBuyerLat(settings.locationLat ?? null);
+    setBuyerLon(settings.locationLon ?? null);
+    setBuyerCityVerified(true);
+    setSort('closest');
+  }
 
   function initSellerLocationFields() {
     setListSellerCity(settings?.location || '');
@@ -287,6 +338,70 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
         {/* Main Marketplace Listings Column */}
         <div className="lg:col-span-9 space-y-4">
           {/* Filters Bar */}
+          {/* Two-Sided Delivery & Local Pickup Town Filter */}
+          <div className="bg-[#EDF6F0]/70 rounded-2xl border border-[#B7E4C7] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-[#1B4332] flex items-center gap-1.5">
+                <Navigation className="w-3.5 h-3.5 shrink-0" />
+                {hasActiveBuyerFilter ? (
+                  <span>
+                    Deliverable to <strong>{buyerCity}</strong> (within {buyerMaxMiles} mi — Local Pickup &amp; Matching Routes)
+                  </span>
+                ) : (
+                  <span>Browse Nationwide — or enter your town to find local pickup &amp; delivery routes reaching you</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {hasActiveBuyerFilter ? (
+                  <button
+                    type="button"
+                    onClick={clearBuyerLocation}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-[11px] font-bold cursor-pointer"
+                  >
+                    <Globe className="w-3 h-3" /> Show All Locations
+                  </button>
+                ) : user && settings?.location ? (
+                  <button
+                    type="button"
+                    onClick={applyMyTown}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    <MapPin className="w-3 h-3" /> Use My Town ({settings.location.split(',')[0]})
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex-1 min-w-[200px]">
+                <VerifiedPlaceInput
+                  kind="city"
+                  publicSearch={!user}
+                  value={buyerCity}
+                  verified={buyerCityVerified}
+                  placeholder="Enter your town to match local pickup & routes..."
+                  onChange={(res) => {
+                    setBuyerCity(res.value);
+                    setBuyerCityVerified(res.verified);
+                    setBuyerLat(res.lat ?? null);
+                    setBuyerLon(res.lon ?? null);
+                    if (res.verified) setSort('closest');
+                  }}
+                />
+              </div>
+              <select
+                value={String(buyerMaxMiles)}
+                onChange={(e) => setBuyerMaxMiles(Number(e.target.value))}
+                className="px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700"
+              >
+                <option value="25">Within 25 mi</option>
+                <option value="50">Within 50 mi</option>
+                <option value="100">Within 100 mi</option>
+                <option value="150">Within 150 mi</option>
+                <option value="250">Within 250 mi</option>
+              </select>
+            </div>
+          </div>
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -334,6 +449,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               onChange={(e) => setSort(e.target.value)}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
+              {hasActiveBuyerFilter && <option value="closest">Closest to Me</option>}
               <option value="newest">Newest Listed</option>
               <option value="routes_desc">Most Available Routes</option>
               <option value="price_asc">Price: Low to High</option>
@@ -370,15 +486,30 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           ) : visibleListings.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center space-y-2">
               <ShoppingBag className="w-10 h-10 text-stone-300 mx-auto" />
-              <p className="font-semibold text-stone-700">No rabbits currently listed for sale matching these filters.</p>
-              {user && (
-                <button
-                  onClick={openNewListingModal}
-                  className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" /> List One of Your Rabbits
-                </button>
-              )}
+              <p className="font-semibold text-stone-700">
+                {hasActiveBuyerFilter
+                  ? `No rabbits currently reachable within ${buyerMaxMiles} miles of ${buyerCity}.`
+                  : 'No rabbits currently listed for sale matching these filters.'}
+              </p>
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                {hasActiveBuyerFilter && (
+                  <button
+                    type="button"
+                    onClick={clearBuyerLocation}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-xs font-bold cursor-pointer"
+                  >
+                    <Globe className="w-4 h-4" /> Show All Locations Nationwide
+                  </button>
+                )}
+                {user && (
+                  <button
+                    onClick={openNewListingModal}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" /> List One of Your Rabbits
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -451,6 +582,21 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                           )}
                         </div>
 
+                        {/* Local Pickup Match Badge (when buyer location filter is active) */}
+                        {r.isLocalPickupEligible && (
+                          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-bold text-amber-900 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              Local Pickup Available
+                            </span>
+                            {r.localPickupDistanceMiles !== null && r.localPickupDistanceMiles !== undefined && (
+                              <span className="text-[10px] font-semibold text-amber-800">
+                                {r.localPickupDistanceMiles} mi away
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         {/* Available Delivery Routes Badge & Seller Meet Distance */}
                         {r.availableRoutesCount > 0 ? (
                           <button
@@ -461,29 +607,44 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             <div className="flex items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1B4332]">
                                 <Truck className="w-3.5 h-3.5 shrink-0" />
-                                {r.availableRoutesCount} Available Route{r.availableRoutesCount === 1 ? '' : 's'}
+                                {hasActiveBuyerFilter
+                                  ? `${r.availableRoutesCount} Route${r.availableRoutesCount === 1 ? '' : 's'} to ${buyerCity.split(',')[0]}`
+                                  : `${r.availableRoutesCount} Available Route${r.availableRoutesCount === 1 ? '' : 's'}`}
                               </span>
                               <span className="text-[10px] font-bold text-[#1B4332] underline shrink-0">
                                 View routes
                               </span>
                             </div>
-                            <div className="text-[11px] text-stone-600 mt-0.5 flex flex-wrap items-center gap-x-2">
-                              <span>
-                                Seller drives up to <strong>{r.effectiveRouteMeetMiles} mi</strong>
-                              </span>
-                              {r.availableRoutes[0] && (
-                                <span className="inline-flex items-center gap-0.5 text-emerald-800 font-medium">
-                                  •{' '}
-                                  {r.availableRoutes[0].isSellerRoute
-                                    ? 'Own route'
-                                    : r.availableRoutes[0].distanceMiles !== null
-                                      ? `Nearest: ${r.availableRoutes[0].distanceMiles} mi`
-                                      : r.availableRoutes[0].nearestStopCity}
+                            <div className="text-[11px] text-stone-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              {r.availableRoutes[0]?.buyerPickupCity ? (
+                                <span className="text-emerald-900 font-semibold">
+                                  Pickup: {r.availableRoutes[0].buyerPickupCity.split(',')[0]}
+                                  {r.availableRoutes[0].buyerDistanceMiles !== null &&
+                                  r.availableRoutes[0].buyerDistanceMiles !== undefined
+                                    ? ` (${r.availableRoutes[0].buyerDistanceMiles} mi)`
+                                    : ''}
+                                </span>
+                              ) : (
+                                <span>
+                                  Seller drives up to <strong>{r.effectiveRouteMeetMiles} mi</strong>
                                 </span>
                               )}
+                              {r.availableRoutes[0]?.feePerHoleCents !== null &&
+                                r.availableRoutes[0]?.feePerHoleCents !== undefined && (
+                                  <span className="font-semibold text-[#1B4332]">
+                                    • +{formatCurrency(r.availableRoutes[0].feePerHoleCents, r.currency)}/hole
+                                  </span>
+                                )}
+                              {r.availableRoutes[0]?.isPinned ? (
+                                <span className="inline-flex items-center gap-0.5 text-indigo-700 font-bold">
+                                  • <Pin className="w-2.5 h-2.5" /> Seller Pinned
+                                </span>
+                              ) : r.availableRoutes[0]?.isSellerRoute ? (
+                                <span className="text-emerald-800 font-medium">• Own route</span>
+                              ) : null}
                             </div>
                           </button>
-                        ) : (
+                        ) : !r.isLocalPickupEligible ? (
                           <div className="rounded-xl bg-stone-50 border border-stone-200 px-3 py-2 text-[11px] text-stone-600 flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5">
                               <Truck className="w-3.5 h-3.5 text-stone-400 shrink-0" />
@@ -502,11 +663,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                                 onClick={() => openEditListing(r)}
                                 className="text-[10px] font-bold text-[#1B4332] hover:underline shrink-0 cursor-pointer"
                               >
-                                Adjust mi
+                                Adjust / Pin
                               </button>
                             )}
                           </div>
-                        )}
+                        ) : null}
 
                         {r.notes && <p className="text-xs text-stone-600 line-clamp-3">{r.notes}</p>}
                       </div>
@@ -671,6 +832,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 </div>
               </div>
 
+              {listRabbitId && (
+                <RabbitRoutePinsEditor rabbitId={listRabbitId} onChanged={load} />
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Listing Description &amp; Pickup Info</label>
                 <textarea
@@ -698,11 +863,14 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       {routesModalListing && (
         <AvailableRoutesModal
           rabbitName={`${routesModalListing.prefix ? `${routesModalListing.prefix} ` : ''}${routesModalListing.name}`}
+          rabbitPriceCents={routesModalListing.priceCents}
           sellerName={routesModalListing.rabbitryName}
           sellerLocation={routesModalListing.rabbitryLocation}
           sellerUserId={routesModalListing.userId}
           sellerSlug={routesModalListing.rabbitrySlug}
           effectiveRouteMeetMiles={routesModalListing.effectiveRouteMeetMiles}
+          buyerCity={hasActiveBuyerFilter ? buyerCity : undefined}
+          buyerMaxMiles={hasActiveBuyerFilter ? buyerMaxMiles : undefined}
           routes={routesModalListing.availableRoutes}
           currency={routesModalListing.currency}
           isSignedIn={Boolean(user)}

@@ -48,6 +48,13 @@ export const rabbitCreateSchema = z.object({
 
 export const rabbitUpdateSchema = rabbitCreateSchema.partial();
 
+export const rabbitRoutePinSchema = z.object({
+  routeId: z.string().min(1),
+  boardingStopIndex: z.number().int().min(0),
+  boardingStopCity: z.string().min(1).max(120),
+  boardingStopSpot: z.string().max(240).optional().default(''),
+});
+
 export const litterCreateSchema = z.object({
   code: z.string().max(40).optional().default(''),
   species: z.enum(['rabbit', 'cavy']).optional(),

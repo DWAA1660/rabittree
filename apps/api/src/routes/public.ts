@@ -3,191 +3,24 @@ import jwt from 'jsonwebtoken';
 import {
   analyzePedigree,
   buildPedigreeTree,
-  type AvailableRouteSummary,
   type Rabbit,
-  type RouteStop,
 } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId } from '../auth.js';
 import { mapRabbit, mapSettings } from '../mappers.js';
+import {
+  buildPublicRouteDetail,
+  computeLocalPickupDistance,
+  loadActivePublicRoutes,
+  loadAllRabbitPinsMap,
+  loadPublicRouteById,
+  matchAvailableRoutesForListing,
+  type BuyerLocationFilter,
+} from '../routeMatching.js';
 
-function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 3958.7613;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(Math.min(1, a)));
-}
-
-function normalizeCityToken(raw: string): string {
-  return raw.toLowerCase().split(',')[0].replace(/[^a-z0-9\s]/g, '').trim();
-}
-
-interface ActivePublicRoute {
-  id: string;
-  userId: string;
-  title: string;
-  routeType: 'delivery_run' | 'show_run' | 'rabbit_train';
-  departureDate: string;
-  returnDate: string | null;
-  origin: string;
-  originLat: number | null;
-  originLon: number | null;
-  destination: string;
-  destinationLat: number | null;
-  destinationLon: number | null;
-  stops: RouteStop[];
-  totalSpots: number;
-  bookedSpots: number;
-  feePerHoleCents: number | null;
-  driverRabbitryName: string;
-  driverSlug: string;
-}
-
-function loadActivePublicRoutes(db: DB): ActivePublicRoute[] {
-  const today = new Date().toISOString().slice(0, 10);
-  const rows = db.prepare(`
-    SELECT r.*,
-      s.name as driver_rabbitry_name,
-      s.slug as driver_slug
-    FROM delivery_routes r
-    JOIN rabbitry_settings s ON s.user_id = r.user_id
-    WHERE r.is_public = 1
-      AND r.status IN ('open', 'planned')
-      AND r.booked_spots < r.total_spots
-      AND COALESCE(NULLIF(r.return_date, ''), r.departure_date) >= ?
-    ORDER BY r.departure_date ASC
-    LIMIT 250
-  `).all(today) as any[];
-
-  return rows.map((row) => {
-    let stops: RouteStop[] = [];
-    try {
-      stops = JSON.parse(row.stops_json || '[]');
-    } catch {
-      stops = [];
-    }
-    return {
-      id: row.id,
-      userId: row.user_id,
-      title: row.title,
-      routeType: row.route_type || 'delivery_run',
-      departureDate: row.departure_date,
-      returnDate: row.return_date || null,
-      origin: row.origin || '',
-      originLat: row.origin_lat !== null && row.origin_lat !== undefined ? Number(row.origin_lat) : null,
-      originLon: row.origin_lon !== null && row.origin_lon !== undefined ? Number(row.origin_lon) : null,
-      destination: row.destination || '',
-      destinationLat: row.destination_lat !== null && row.destination_lat !== undefined ? Number(row.destination_lat) : null,
-      destinationLon: row.destination_lon !== null && row.destination_lon !== undefined ? Number(row.destination_lon) : null,
-      stops,
-      totalSpots: Number(row.total_spots || 0),
-      bookedSpots: Number(row.booked_spots || 0),
-      feePerHoleCents:
-        row.fee_per_hole_cents !== null && row.fee_per_hole_cents !== undefined
-          ? Number(row.fee_per_hole_cents)
-          : null,
-      driverRabbitryName: row.driver_rabbitry_name || '',
-      driverSlug: row.driver_slug || '',
-    };
-  });
-}
-
-function matchAvailableRoutesForSeller(
-  sellerUserId: string,
-  sellerLocation: string,
-  sellerLat: number | null,
-  sellerLon: number | null,
-  maxMeetMiles: number,
-  activeRoutes: ActivePublicRoute[]
-): AvailableRouteSummary[] {
-  const hasSellerCoords = sellerLat !== null && sellerLon !== null && Number.isFinite(sellerLat) && Number.isFinite(sellerLon);
-  const sellerCityToken = normalizeCityToken(sellerLocation || '');
-  const matched: AvailableRouteSummary[] = [];
-
-  for (const rt of activeRoutes) {
-    const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
-    if (openSpots <= 0) continue;
-
-    const isSellerRoute = rt.userId === sellerUserId;
-    let bestDist: number | null = null;
-    let bestCity = rt.origin;
-    let bestSpot = '';
-
-    if (isSellerRoute) {
-      bestDist = 0;
-      bestCity = rt.origin || rt.stops[0]?.city || '';
-      bestSpot = rt.stops[0]?.meetingSpot || '';
-    } else {
-      const waypoints: Array<{ city: string; spot: string; lat: number | null; lon: number | null }> = [
-        { city: rt.origin, spot: '', lat: rt.originLat, lon: rt.originLon },
-        ...rt.stops.map((st) => ({
-          city: st.city || '',
-          spot: st.meetingSpot || '',
-          lat: st.lat !== undefined && st.lat !== null ? Number(st.lat) : null,
-          lon: st.lon !== undefined && st.lon !== null ? Number(st.lon) : null,
-        })),
-        { city: rt.destination, spot: '', lat: rt.destinationLat, lon: rt.destinationLon },
-      ];
-
-      for (const wp of waypoints) {
-        if (hasSellerCoords && wp.lat !== null && wp.lon !== null && Number.isFinite(wp.lat) && Number.isFinite(wp.lon)) {
-          const dist = Math.round(haversineMiles(sellerLat!, sellerLon!, wp.lat, wp.lon) * 10) / 10;
-          if (bestDist === null || dist < bestDist) {
-            bestDist = dist;
-            bestCity = wp.city;
-            bestSpot = wp.spot;
-          }
-        } else if (sellerCityToken && wp.city && normalizeCityToken(wp.city) === sellerCityToken) {
-          if (bestDist === null || 0 < bestDist) {
-            bestDist = 0;
-            bestCity = wp.city;
-            bestSpot = wp.spot;
-          }
-        }
-      }
-    }
-
-    if (bestDist !== null && bestDist <= maxMeetMiles) {
-      matched.push({
-        id: rt.id,
-        title: rt.title,
-        routeType: rt.routeType,
-        departureDate: rt.departureDate,
-        returnDate: rt.returnDate,
-        origin: rt.origin,
-        destination: rt.destination,
-        driverUserId: rt.userId,
-        driverRabbitryName: rt.driverRabbitryName,
-        driverSlug: rt.driverSlug,
-        openSpots,
-        totalSpots: rt.totalSpots,
-        feePerHoleCents: rt.feePerHoleCents,
-        nearestStopCity: bestCity,
-        nearestStopSpot: bestSpot,
-        distanceMiles: bestDist,
-        isSellerRoute,
-        stops: rt.stops.map((st) => ({
-          city: st.city,
-          meetingSpot: st.meetingSpot,
-          eta: st.eta,
-        })),
-      });
-    }
-  }
-
-  matched.sort(
-    (a, b) =>
-      Number(b.isSellerRoute) - Number(a.isSellerRoute) ||
-      (a.distanceMiles ?? 99999) - (b.distanceMiles ?? 99999) ||
-      a.departureDate.localeCompare(b.departureDate)
-  );
-  return matched;
-}
+const publicGeoCache = new Map<string, { ts: number; results: Array<{ label: string; secondary: string; lat: number; lon: number }> }>();
+const PUBLIC_GEO_TTL_MS = 1000 * 60 * 30;
 
 function icsEscape(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
@@ -279,6 +112,21 @@ export function createPublicRouter(db: DB): Router {
     const hasRoutes = req.query.hasRoutes === 'true';
     const sort = String(req.query.sort || 'newest');
 
+    const buyerCity = String(req.query.buyerCity || '').trim();
+    const buyerLatRaw = req.query.buyerLat !== undefined && req.query.buyerLat !== '' ? Number(req.query.buyerLat) : NaN;
+    const buyerLonRaw = req.query.buyerLon !== undefined && req.query.buyerLon !== '' ? Number(req.query.buyerLon) : NaN;
+    const buyerMaxMilesRaw = req.query.buyerMaxMiles !== undefined && req.query.buyerMaxMiles !== '' ? Number(req.query.buyerMaxMiles) : 50;
+    const buyerMaxMiles = Number.isFinite(buyerMaxMilesRaw) ? Math.max(0, Math.min(2000, buyerMaxMilesRaw)) : 50;
+    const hasBuyerFilter = Boolean(buyerCity || (Number.isFinite(buyerLatRaw) && Number.isFinite(buyerLonRaw)));
+    const buyerFilter: BuyerLocationFilter | null = hasBuyerFilter
+      ? {
+          city: buyerCity,
+          lat: Number.isFinite(buyerLatRaw) ? buyerLatRaw : null,
+          lon: Number.isFinite(buyerLonRaw) ? buyerLonRaw : null,
+          maxMiles: buyerMaxMiles,
+        }
+      : null;
+
     const rows = db.prepare(`
       SELECT r.*,
         s.name as sire_name, d.name as dam_name,
@@ -302,13 +150,7 @@ export function createPublicRouter(db: DB): Router {
     `).all() as any[];
 
     const activeRoutes = loadActivePublicRoutes(db);
-
-    const breedCountsMap = new Map<string, number>();
-    for (const row of rows) {
-      if (row.breed) {
-        breedCountsMap.set(row.breed, (breedCountsMap.get(row.breed) || 0) + 1);
-      }
-    }
+    const pinsByRabbit = loadAllRabbitPinsMap(db);
 
     let listings = rows.map((row) => {
       const rabbit = mapRabbit(row);
@@ -323,13 +165,26 @@ export function createPublicRouter(db: DB): Router {
           ? rabbit.routeMeetMiles
           : defaultMeetMiles;
 
-      const availableRoutes = matchAvailableRoutesForSeller(
-        row.user_id,
-        row.rabbitry_location || '',
-        sellerLat,
-        sellerLon,
-        effectiveRouteMeetMiles,
-        activeRoutes
+      const rabbitPins = pinsByRabbit.get(rabbit.id);
+      const availableRoutes = matchAvailableRoutesForListing(
+        {
+          userId: row.user_id,
+          location: row.rabbitry_location || '',
+          lat: sellerLat,
+          lon: sellerLon,
+          maxMeetMiles: effectiveRouteMeetMiles,
+        },
+        rabbitPins,
+        activeRoutes,
+        buyerFilter
+      );
+
+      const localPickupDistanceMiles = computeLocalPickupDistance(
+        { location: row.rabbitry_location || '', lat: sellerLat, lon: sellerLon },
+        buyerFilter
+      );
+      const isLocalPickupEligible = Boolean(
+        buyerFilter && localPickupDistanceMiles !== null && localPickupDistanceMiles <= buyerFilter.maxMiles
       );
 
       return {
@@ -344,12 +199,26 @@ export function createPublicRouter(db: DB): Router {
         effectiveRouteMeetMiles,
         availableRoutesCount: availableRoutes.length,
         availableRoutes,
+        pinnedRoutes: rabbitPins ? Array.from(rabbitPins.values()) : [],
+        localPickupDistanceMiles,
+        isLocalPickupEligible,
         rabbitryEmail: row.rabbitry_email || '',
         rabbitryPhone: row.rabbitry_phone || '',
         weightUnit: row.weight_unit || 'lbs_oz',
         currency: row.currency || 'USD',
       };
     });
+
+    if (buyerFilter) {
+      listings = listings.filter((l) => l.availableRoutesCount > 0 || l.isLocalPickupEligible);
+    }
+
+    const breedCountsMap = new Map<string, number>();
+    for (const l of listings) {
+      if (l.breed) {
+        breedCountsMap.set(l.breed, (breedCountsMap.get(l.breed) || 0) + 1);
+      }
+    }
 
     if (breed && breed !== 'all') {
       listings = listings.filter((l) => l.breed.toLowerCase() === breed.toLowerCase());
@@ -386,6 +255,16 @@ export function createPublicRouter(db: DB): Router {
       listings.sort((a, b) => (b.priceCents ?? 0) - (a.priceCents ?? 0));
     } else if (sort === 'routes_desc') {
       listings.sort((a, b) => b.availableRoutesCount - a.availableRoutesCount);
+    } else if (sort === 'closest' && buyerFilter) {
+      const bestBuyerDist = (l: (typeof listings)[number]) => {
+        const localDist = l.isLocalPickupEligible && l.localPickupDistanceMiles !== null ? l.localPickupDistanceMiles : Infinity;
+        const routeDist =
+          l.availableRoutes[0]?.buyerDistanceMiles !== undefined && l.availableRoutes[0]?.buyerDistanceMiles !== null
+            ? l.availableRoutes[0].buyerDistanceMiles
+            : Infinity;
+        return Math.min(localDist, routeDist);
+      };
+      listings.sort((a, b) => bestBuyerDist(a) - bestBuyerDist(b));
     }
 
     const breeds = Array.from(breedCountsMap.entries())
@@ -395,9 +274,132 @@ export function createPublicRouter(db: DB): Router {
     res.json({ listings, breeds });
   });
 
+  // Public shareable Route-First Shopping page (/routes/:id) — lists all for-sale rabbits that can ride this route
+  router.get('/public/routes/:id', (req, res) => {
+    let viewerId: string | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
+        viewerId = payload.sub;
+      } catch {
+        viewerId = null;
+      }
+    }
+
+    const route = loadPublicRouteById(db, String(req.params.id), viewerId);
+    if (!route) {
+      res.status(404).json({ error: 'Delivery route not found' });
+      return;
+    }
+
+    const pickupStopIndexRaw =
+      req.query.pickupStopIndex !== undefined && req.query.pickupStopIndex !== ''
+        ? Number(req.query.pickupStopIndex)
+        : null;
+    const maxPriceCents = req.query.maxPriceCents ? Number(req.query.maxPriceCents) : null;
+
+    const detail = buildPublicRouteDetail(db, route, {
+      pickupStopIndex: pickupStopIndexRaw !== null && Number.isFinite(pickupStopIndexRaw) ? pickupStopIndexRaw : null,
+      breed: String(req.query.breed || '').trim(),
+      species: String(req.query.species || 'all'),
+      sex: String(req.query.sex || 'all'),
+      maxPriceCents,
+      q: String(req.query.q || '').trim(),
+    });
+
+    res.json(detail);
+  });
+
+  // Public city autocomplete for logged-out Marketplace buyers selecting their town
+  router.get('/public/geo/search', async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) {
+      res.json([]);
+      return;
+    }
+    const cacheKey = q.toLowerCase();
+    const cached = publicGeoCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < PUBLIC_GEO_TTL_MS) {
+      res.json(cached.results);
+      return;
+    }
+
+    const headers = {
+      'User-Agent': 'RabbitTree/0.12 (Rabbitry Marketplace City Filter)',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+
+    try {
+      const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
+      nomUrl.searchParams.set('format', 'jsonv2');
+      nomUrl.searchParams.set('addressdetails', '1');
+      nomUrl.searchParams.set('featuretype', 'settlement');
+      nomUrl.searchParams.set('limit', '7');
+      nomUrl.searchParams.set('q', q);
+
+      const photonUrl = new URL('https://photon.komoot.io/api/');
+      photonUrl.searchParams.set('q', q);
+      photonUrl.searchParams.set('limit', '8');
+      photonUrl.searchParams.set('lang', 'en');
+      photonUrl.searchParams.append('osm_tag', 'place:city');
+      photonUrl.searchParams.append('osm_tag', 'place:town');
+      photonUrl.searchParams.append('osm_tag', 'place:village');
+
+      const [nomResult, photonResult] = await Promise.allSettled([
+        fetch(nomUrl.toString(), { headers, signal: AbortSignal.timeout(4500) }).then((r) => (r.ok ? r.json() : [])),
+        fetch(photonUrl.toString(), { headers, signal: AbortSignal.timeout(4000) }).then((r) => (r.ok ? r.json() : null)),
+      ]);
+
+      const combined: Array<{ label: string; secondary: string; lat: number; lon: number }> = [];
+      const seen = new Set<string>();
+      const pushUnique = (item: { label: string; secondary: string; lat: number; lon: number } | null) => {
+        if (!item || !item.label || !Number.isFinite(item.lat) || !Number.isFinite(item.lon)) return;
+        const key = item.label.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        combined.push(item);
+      };
+
+      const photonData = photonResult.status === 'fulfilled' ? (photonResult.value as any) : null;
+      if (Array.isArray(photonData?.features)) {
+        for (const f of photonData.features) {
+          const props = f?.properties || {};
+          const coords = f?.geometry?.coordinates;
+          if (!Array.isArray(coords) || coords.length < 2) continue;
+          const town = props.city || props.name || props.town || props.village || '';
+          const state = props.state || '';
+          const label = [town, state].filter(Boolean).join(', ');
+          if (!label) continue;
+          const secondary = [props.county, props.countrycode].filter(Boolean).join(' • ');
+          pushUnique({ label, secondary, lat: Number(coords[1]), lon: Number(coords[0]) });
+        }
+      }
+
+      if (nomResult.status === 'fulfilled' && Array.isArray(nomResult.value)) {
+        for (const item of nomResult.value) {
+          const addr = item.address || {};
+          const town = addr.city || addr.town || addr.village || addr.hamlet || addr.municipality || addr.county || item.name || '';
+          const state = addr.state || addr.region || '';
+          const country = addr.country_code ? String(addr.country_code).toUpperCase() : '';
+          const label = [town, state].filter(Boolean).join(', ') || String(item.display_name || '').split(',').slice(0, 2).join(',').trim();
+          const secondary = [addr.county, country].filter(Boolean).join(' • ');
+          pushUnique({ label, secondary, lat: Number(item.lat), lon: Number(item.lon) });
+        }
+      }
+
+      const finalResults = combined.slice(0, 8);
+      publicGeoCache.set(cacheKey, { ts: Date.now(), results: finalResults });
+      res.json(finalResults);
+    } catch {
+      res.json([]);
+    }
+  });
+
   function buildPublicProfileResponse(settingsRow: any, authHeader: string | undefined) {
     const settings = mapSettings(settingsRow);
     const activeRoutes = loadActivePublicRoutes(db);
+    const pinsByRabbit = loadAllRabbitPinsMap(db);
     const availableRabbits = db.prepare(`
       SELECT r.*, s.name as sire_name, d.name as dam_name,
         (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
@@ -413,12 +415,16 @@ export function createPublicRouter(db: DB): Router {
         rabbit.routeMeetMiles !== null && rabbit.routeMeetMiles !== undefined
           ? rabbit.routeMeetMiles
           : (settings.maxRouteMeetMiles ?? 50);
-      const availableRoutes = matchAvailableRoutesForSeller(
-        settings.userId,
-        settings.location || '',
-        settings.locationLat ?? null,
-        settings.locationLon ?? null,
-        effectiveRouteMeetMiles,
+      const rabbitPins = pinsByRabbit.get(rabbit.id);
+      const availableRoutes = matchAvailableRoutesForListing(
+        {
+          userId: settings.userId,
+          location: settings.location || '',
+          lat: settings.locationLat ?? null,
+          lon: settings.locationLon ?? null,
+          maxMeetMiles: effectiveRouteMeetMiles,
+        },
+        rabbitPins,
         activeRoutes
       );
       return {
@@ -426,6 +432,7 @@ export function createPublicRouter(db: DB): Router {
         effectiveRouteMeetMiles,
         availableRoutesCount: availableRoutes.length,
         availableRoutes,
+        pinnedRoutes: rabbitPins ? Array.from(rabbitPins.values()) : [],
       };
     });
 
