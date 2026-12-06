@@ -57,8 +57,8 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
     summary:
       'Snap a photo, upload an image, or press Ctrl+V on a screenshot of a paper ARBA/Evans pedigree to auto-extract up to 4 generations.',
     highlights: [
-      'Runs free locally with Tesseract.js (plus optional Vision AI boost)',
-      'Auto-detects both labeled pedigrees and horizontal multi-column sheets',
+      'Instant in-browser photo scanning — snap paper pedigrees right from your phone',
+      'Auto-detects both labeled pedigrees and horizontal multi-column ARBA sheets',
       'Create a new rabbit + pedigree tree or attach directly to an existing rabbit',
     ],
     route: '/ocr-import',
@@ -182,11 +182,11 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
     badge: 'Cross-Platform',
     category: 'Business & Mobile',
     summary:
-      'Publish an automatic For-Sale rabbitry page, export JSON/CSV backups anytime, and run on Web, iOS, and Android from your own VPS.',
+      'Publish an automatic For-Sale rabbitry page, export JSON/CSV backups anytime, and access your barn from Web, iOS, or Android.',
     highlights: [
       'Shareable public rabbitry showcase (/r/your-slug) with live pedigree links',
       'Offline Barn Mode caches records when Wi-Fi drops at the hutches',
-      'Self-hosted single-process Node.js server with zero subscription fees',
+      'Full data portability — export all rabbits, litters, and finances anytime',
     ],
     route: '/settings',
   },
@@ -206,11 +206,11 @@ export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
     version: '0.2.0',
     date: '2026-12-06',
-    title: 'OCR Photo Pedigree Auto-Import & Built-in SQLite',
+    title: 'OCR Photo Pedigree Auto-Import',
     items: [
-      'Added OCR Photo Pedigree Auto-Import using Tesseract.js with spatial & labeled 4-gen parsing',
+      'Added OCR Photo Pedigree Auto-Import with spatial & labeled 4-generation tree parsing',
       'Added Batch Scan mode, clipboard screenshot paste (Ctrl+V), and attach-to-existing-rabbit support',
-      'Switched backend database to Node built-in node:sqlite for zero-compile Pterodactyl deployment',
+      'Upgraded backend database engine for faster, rock-solid reliability',
     ],
   },
   {

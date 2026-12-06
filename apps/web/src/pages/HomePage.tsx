@@ -203,7 +203,7 @@ export function HomePage() {
             </span>
             <div>
               <div className="font-bold text-base leading-tight text-[#1C241E]">RabbitTree</div>
-              <div className="text-[10px] font-semibold text-stone-500">v{latestRelease.version} • Open Rabbitry OS</div>
+              <div className="text-[10px] font-semibold text-stone-500">v{latestRelease.version} • Rabbitry Management</div>
             </div>
           </Link>
 
@@ -234,7 +234,7 @@ export function HomePage() {
                   to="/auth?mode=register"
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold shadow-xs"
                 >
-                  Get Started <ArrowRight className="w-4 h-4" />
+                  Sign Up Free <ArrowRight className="w-4 h-4" />
                 </Link>
               </>
             )}
@@ -252,12 +252,12 @@ export function HomePage() {
             </div>
 
             <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.1]">
-              Every record your rabbitry needs — without monthly fees.
+              Modern rabbitry management — built for breeders, free to join.
             </h1>
 
             <p className="text-base sm:text-lg text-[#D8F3DC]/90 leading-relaxed">
-              RabbitTree is a full-parity replacement for Everbreed built for <strong>Web, iOS, and Android</strong>.
-              Track breeders, scan paper pedigrees with OCR, calculate Wright&apos;s COI &amp; coat genetics, automate breed chains, print QR cage cards, log ARBA legs, and measure breeder ROI — all hosted on your own server.
+              RabbitTree brings every barn record together on <strong>Web, iOS, and Android</strong>.
+              Track breeders, scan paper pedigrees from photos, calculate Wright&apos;s COI &amp; coat color genetics, automate breed chains, print QR cage cards, log ARBA legs, and measure breeder ROI — all in one account.
             </p>
 
             <div className="flex flex-wrap gap-3 pt-2">
@@ -265,7 +265,7 @@ export function HomePage() {
                 to={user ? '/' : '/auth?mode=register'}
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#D8F3DC] hover:bg-white text-[#1B4332] font-bold text-sm shadow-md transition"
               >
-                {user ? 'Go to Dashboard' : 'Create Free Rabbitry (with Sample Herd)'}
+                {user ? 'Go to Dashboard' : 'Create Your Free Rabbitry Account'}
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <a
@@ -284,16 +284,49 @@ export function HomePage() {
 
             <div className="pt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs text-[#B7E4C7]">
               <span className="inline-flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4" /> Web PWA + iOS &amp; Android Ready
+                <Smartphone className="w-4 h-4" /> Works on Web, iOS &amp; Android + Offline Barn Mode
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4" /> Self-Hosted SQLite • Full JSON/CSV Ownership
+                <ShieldCheck className="w-4 h-4" /> Your Data Stays Yours • Full JSON &amp; CSV Exports
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <ScanLine className="w-4 h-4" /> Built-In OCR Pedigree Photo Scanner
+                <ScanLine className="w-4 h-4" /> Instant Photo Pedigree Scanner (OCR)
               </span>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Simple 3-Step Onboarding Strip */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-6 relative z-10">
+        <div className="grid md:grid-cols-3 gap-4">
+          {[
+            {
+              step: '1',
+              title: 'Create Your Free Account',
+              desc: 'Sign up in 30 seconds with your rabbitry name and pedigree prefix — optionally load a sample herd to explore first.',
+            },
+            {
+              step: '2',
+              title: 'Add or Photo-Scan Your Herd',
+              desc: 'Enter breeders manually or snap a photo of paper ARBA pedigrees to auto-import up to 4 generations.',
+            },
+            {
+              step: '3',
+              title: 'Run Your Barn From Anywhere',
+              desc: 'Automate breeding schedules, sync tasks to your phone calendar, print QR cage cards, and share public for-sale pages.',
+            },
+          ].map((item) => (
+            <div key={item.step} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 shadow-xs flex gap-3.5">
+              <span className="w-8 h-8 rounded-xl bg-[#EDF6F0] text-[#1B4332] font-extrabold text-sm flex items-center justify-center shrink-0">
+                {item.step}
+              </span>
+              <div>
+                <div className="font-bold text-sm text-[#1C241E]">{item.title}</div>
+                <p className="text-xs text-stone-600 mt-1 leading-relaxed">{item.desc}</p>
+              </div>
+            </div>
+          ))}
         </div>
       </section>
 
@@ -485,7 +518,7 @@ export function HomePage() {
               <div className="space-y-2">
                 <h3 className="font-bold text-lg text-[#1C241E]">OCR Photo Pedigree Auto-Parser</h3>
                 <p className="text-xs text-stone-500">
-                  When you snap or paste a pedigree photo, Tesseract.js extracts text &amp; bounding boxes and RabbitTree immediately maps them into structured fields. Try editing the text below:
+                  Snap or paste a pedigree photo and RabbitTree reads the text &amp; columns to map every rabbit and ancestor automatically. Try editing the sample below:
                 </p>
                 <textarea
                   rows={11}
@@ -641,13 +674,41 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Footer CTA */}
+      {/* Sign-Up Call to Action Banner */}
+      {!user && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-12">
+          <div className="rounded-3xl bg-[#1B4332] text-white p-8 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6">
+            <div className="space-y-2 text-center md:text-left">
+              <h2 className="text-2xl sm:text-3xl font-bold">Ready to organize your rabbitry?</h2>
+              <p className="text-sm text-[#D8F3DC] max-w-xl">
+                Create your free RabbitTree account in seconds — start with an empty barn or load a sample herd to test every feature right away.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3 shrink-0">
+              <Link
+                to="/auth?mode=register"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#D8F3DC] hover:bg-white text-[#1B4332] font-bold text-sm shadow-sm"
+              >
+                Sign Up Free <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link
+                to="/auth?mode=login"
+                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm"
+              >
+                Sign In
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Footer */}
       <footer className="border-t border-[#E5E2D8] bg-white py-10 px-4">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="text-center sm:text-left">
             <div className="font-bold text-base text-[#1C241E]">🐇 RabbitTree</div>
             <p className="text-xs text-stone-500">
-              Self-hosted rabbitry management for Web, iOS &amp; Android — always expanding with every update.
+              Modern rabbitry management for Web, iOS &amp; Android — built for breeders and growing with every update.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -661,7 +722,7 @@ export function HomePage() {
               to={user ? '/' : '/auth?mode=register'}
               className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F]"
             >
-              {user ? 'Back to Dashboard' : 'Launch Your Rabbitry'}
+              {user ? 'Back to Dashboard' : 'Sign Up Free'}
             </Link>
           </div>
         </div>

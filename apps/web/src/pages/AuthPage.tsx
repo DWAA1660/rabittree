@@ -54,7 +54,7 @@ export function AuthPage() {
           </div>
           <h1 className="text-2xl font-bold text-[#1C241E] tracking-tight">RabbitTree</h1>
           <p className="text-sm text-stone-600 mt-1">
-            Self-hosted Rabbitry Management for Web, iOS & Android
+            Modern Rabbitry Management for Web, iOS &amp; Android
           </p>
         </div>
 
