@@ -628,3 +628,48 @@ export interface PedigreeTransfer {
   createdAt: string;
   acceptedAt: string | null;
 }
+
+export type UpcomingShowType =
+  | 'arba_all_breed'
+  | 'double_show'
+  | 'specialty'
+  | 'convention'
+  | 'county_fair'
+  | 'youth_4h';
+
+export interface UpcomingShow {
+  id: string;
+  userId: string;
+  hostRabbitryName: string;
+  hostSlug: string;
+  hostOwnerName: string;
+  title: string;
+  clubName: string;
+  showType: UpcomingShowType;
+  startDate: string;
+  endDate: string | null;
+  city: string;
+  venueName: string;
+  address: string;
+  lat: number | null;
+  lon: number | null;
+  sanctionedBreeds: string[];
+  entryDeadline: string | null;
+  entryFeeText: string;
+  secretaryName: string;
+  secretaryEmail: string;
+  catalogUrl: string;
+  notes: string;
+  attendeesCount: number;
+  interestedCount: number;
+  myRsvp: 'going' | 'interested' | null;
+  distanceMiles: number | null;
+  attendees: Array<{
+    userId: string;
+    rabbitryName: string;
+    slug: string;
+    status: 'going' | 'interested';
+    bringingCount: number;
+  }>;
+  createdAt: string;
+}

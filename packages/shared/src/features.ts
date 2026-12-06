@@ -226,17 +226,18 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   },
   {
     id: 'shows-legs',
-    title: 'ARBA Show Log & Grand Champion Legs',
-    badge: 'Show String',
+    title: 'Upcoming Show Finder, Distance Filter & GC Legs',
+    badge: 'Updated',
     category: 'Business & Mobile',
     summary:
-      'Log shows, judges, placements, and coop remarks with automatic ARBA Grand Champion eligibility calculation.',
+      'Post and discover upcoming ARBA, specialty, and county fair shows near you filtered by location & mile radius, RSVP with fellow breeders, and track Grand Champion legs.',
     highlights: [
-      'Tracks BIS, RIS, BOB, BOS, BOV, BOSV, and class placements',
+      'Post upcoming shows with verified town & fairgrounds addresses, sanctioned breeds, entry deadlines, and show secretary contacts',
+      'Find nearby shows by verified town or GPS with distance radius filters (25–500 mi) and 1-click Going / Interested RSVPs',
       'Auto-checks GC criteria: 3+ legs, at least 1 senior leg, 2+ unique judges',
-      'Displays earned leg badges right on breeder cards and pedigrees',
     ],
     route: '/shows',
+    isNew: true,
   },
   {
     id: 'finances-crm',
@@ -269,6 +270,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 ];
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.13.0',
+    date: '2026-12-06',
+    title: 'Upcoming Community Shows Directory, Nearby Distance Filter & Show RSVPs',
+    items: [
+      'Added Upcoming Shows directory right inside the Shows tab so clubs and breeders can post upcoming ARBA, double/triple, specialty, county fair, and 4-H shows',
+      'Added Nearby Location & Distance Radius filtering (25–500 miles from any verified town or your GPS location) plus Sanctioned Breed filtering and Nearest First sorting',
+      'Added 1-click "Plan to Go" and "Interested" RSVPs showing which RabbitTree breeders are attending, auto-adding show day reminders to your calendar, and linking directly to Show Run route planning',
+    ],
+  },
   {
     version: '0.12.2',
     date: '2026-12-06',

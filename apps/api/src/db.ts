@@ -518,6 +518,40 @@ export function runMigrations(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_rabbit_photos_rabbit ON rabbit_photos(rabbit_id, taken_date DESC, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS upcoming_shows (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      club_name TEXT NOT NULL DEFAULT '',
+      show_type TEXT NOT NULL DEFAULT 'arba_all_breed',
+      start_date TEXT NOT NULL,
+      end_date TEXT,
+      city TEXT NOT NULL,
+      venue_name TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      lat REAL,
+      lon REAL,
+      sanctioned_breeds_json TEXT NOT NULL DEFAULT '[]',
+      entry_deadline TEXT,
+      entry_fee_text TEXT NOT NULL DEFAULT '',
+      secretary_name TEXT NOT NULL DEFAULT '',
+      secretary_email TEXT NOT NULL DEFAULT '',
+      catalog_url TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_upcoming_shows_date ON upcoming_shows(start_date ASC);
+
+    CREATE TABLE IF NOT EXISTS show_rsvps (
+      show_id TEXT NOT NULL REFERENCES upcoming_shows(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'going',
+      bringing_count INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (show_id, user_id)
+    );
   `);
 
   // Safe additive column migrations for existing databases

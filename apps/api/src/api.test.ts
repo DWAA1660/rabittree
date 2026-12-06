@@ -669,4 +669,70 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
       .set('Authorization', `Bearer ${buyerToken}`);
     expect(dupRes.status).toBe(400);
   });
+
+  it('posts upcoming shows, filters nearby shows by location and distance radius, and supports RSVPs', async () => {
+    // Reject end date before start date
+    const badShow = await request(app)
+      .post('/api/v1/shows/upcoming')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Bad Dates Show',
+        startDate: '2026-12-28',
+        endDate: '2026-12-26',
+        city: 'Boulder, Colorado',
+      });
+    expect(badShow.status).toBe(400);
+
+    // Post a nearby show (Longmont, CO ~15 mi from Boulder)
+    const nearShow = await request(app)
+      .post('/api/v1/shows/upcoming')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Boulder County Winter Classic',
+        clubName: 'Front Range RBA',
+        showType: 'double_show',
+        startDate: '2026-12-28',
+        endDate: '2026-12-29',
+        city: 'Longmont, Colorado',
+        venueName: 'Boulder County Fairgrounds',
+        address: '9595 Nelson Rd, Longmont, CO 80501',
+        lat: 40.1516,
+        lon: -105.1342,
+        sanctionedBreeds: ['Holland Lop', 'Mini Rex'],
+        entryFeeText: '$5/open',
+      });
+    expect(nearShow.status).toBe(201);
+    expect(nearShow.body.attendeesCount).toBe(1);
+
+    // Post a far-away show (Kansas City, MO ~550 mi from Boulder)
+    const farShow = await request(app)
+      .post('/api/v1/shows/upcoming')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Midwest Heartland Open',
+        startDate: '2026-12-30',
+        city: 'Kansas City, Missouri',
+        lat: 39.0997,
+        lon: -94.5786,
+      });
+    expect(farShow.status).toBe(201);
+
+    // Filter within 50 miles of Boulder, CO (40.015, -105.2705) -> only the nearby show returns!
+    const nearbyRes = await request(app)
+      .get('/api/v1/shows/upcoming?lat=40.015&lon=-105.2705&radiusMiles=50&sort=distance')
+      .set('Authorization', `Bearer ${token}`);
+    expect(nearbyRes.status).toBe(200);
+    expect(nearbyRes.body.length).toBe(1);
+    expect(nearbyRes.body[0].title).toBe('Boulder County Winter Classic');
+    expect(nearbyRes.body[0].distanceMiles).toBeLessThan(25);
+
+    // Toggle RSVP to interested
+    const rsvpRes = await request(app)
+      .post(`/api/v1/shows/upcoming/${farShow.body.id}/rsvp`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'interested' });
+    expect(rsvpRes.status).toBe(200);
+    expect(rsvpRes.body.myRsvp).toBe('interested');
+    expect(rsvpRes.body.interestedCount).toBe(1);
+  });
 });
