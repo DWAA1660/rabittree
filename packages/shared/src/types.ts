@@ -62,6 +62,8 @@ export interface RabbitrySettings {
   location: string;
   website: string;
   bio: string;
+  avatarUrl: string | null;
+  coverUrl: string | null;
   weightUnit: WeightUnit;
   currency: string;
   publicProfileEnabled: boolean;
@@ -93,6 +95,7 @@ export interface Rabbit {
   litterId: string | null;
   priceCents: number | null;
   isPublicForSale: boolean;
+  isPedigreePublic: boolean;
   photoUrl: string | null;
   notes: string;
   shareToken: string;
@@ -320,6 +323,7 @@ export interface PostComment {
   authorRabbitryName: string;
   authorSlug: string;
   authorOwnerName: string;
+  authorAvatarUrl: string | null;
   body: string;
   createdAt: string;
 }
@@ -331,6 +335,8 @@ export interface CommunityPost {
   authorSlug: string;
   authorOwnerName: string;
   authorLocation: string;
+  authorAvatarUrl: string | null;
+  authorBio: string;
   postType: CommunityPostType;
   title: string;
   body: string;
@@ -365,6 +371,8 @@ export interface BreederDirectoryItem {
   ownerName: string;
   location: string;
   bio: string;
+  avatarUrl: string | null;
+  coverUrl: string | null;
   arbaNumber: string;
   breeds: string[];
   forSaleCount: number;
@@ -390,9 +398,21 @@ export interface MessageThread {
   slug: string;
   ownerName: string;
   location: string;
+  avatarUrl: string | null;
   lastMessage: string;
   lastMessageAt: string;
   unreadCount: number;
+}
+
+export interface PublicInquiry {
+  id: string;
+  recipientUserId: string;
+  senderName: string;
+  senderEmail: string;
+  senderPhone: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
 }
 
 export type RouteStatus = 'planned' | 'open' | 'in_transit' | 'completed' | 'cancelled';

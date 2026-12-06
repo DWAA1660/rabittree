@@ -1,7 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
+import multer from 'multer';
 import { addDays } from '@rabbittree/shared';
 import type { DB } from '../db.js';
-import { requireAuth, slugify, type AuthRequest } from '../auth.js';
+import { config } from '../config.js';
+import { newId, requireAuth, slugify, type AuthRequest } from '../auth.js';
 import { mapLitter, mapSettings, mapTask } from '../mappers.js';
 
 function csvEscape(val: unknown): string {
@@ -13,6 +17,42 @@ function csvEscape(val: unknown): string {
 export function createSettingsRouter(db: DB): Router {
   const router = Router();
   router.use(requireAuth);
+
+  fs.mkdirSync(config.uploadsDir, { recursive: true });
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, config.uploadsDir),
+      filename: (_req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+        cb(null, `${newId('prof')}${ext}`);
+      },
+    }),
+    limits: { fileSize: 8 * 1024 * 1024 },
+  });
+
+  router.post('/settings/avatar', upload.single('photo'), (req: AuthRequest, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Profile photo file is required' });
+      return;
+    }
+    const avatarUrl = `/uploads/${req.file.filename}`;
+    db.prepare('UPDATE rabbitry_settings SET avatar_url = ?, updated_at = ? WHERE user_id = ?')
+      .run(avatarUrl, new Date().toISOString(), req.userId);
+    const updated = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);
+    res.json(mapSettings(updated));
+  });
+
+  router.post('/settings/cover', upload.single('photo'), (req: AuthRequest, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Cover banner file is required' });
+      return;
+    }
+    const coverUrl = `/uploads/${req.file.filename}`;
+    db.prepare('UPDATE rabbitry_settings SET cover_url = ?, updated_at = ? WHERE user_id = ?')
+      .run(coverUrl, new Date().toISOString(), req.userId);
+    const updated = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);
+    res.json(mapSettings(updated));
+  });
 
   router.get('/settings', (req: AuthRequest, res) => {
     const row = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);

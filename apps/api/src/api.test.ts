@@ -467,4 +467,51 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(hubRes.body.announcements).toHaveLength(1);
     expect(hubRes.body.myReservation.status).toBe('approved');
   });
+
+  it('enforces private vs public pedigrees and allows messaging public profiles via guest inquiries', async () => {
+    // Toggle buck's pedigree to Private
+    const privRes = await request(app)
+      .put(`/api/v1/rabbits/${buckId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ isPedigreePublic: false });
+    expect(privRes.status).toBe(200);
+    expect(privRes.body.isPedigreePublic).toBe(false);
+    const shareToken = privRes.body.shareToken;
+
+    // Unauthenticated public viewer gets 403 Private
+    const blockedRes = await request(app).get(`/api/v1/public/pedigree/${shareToken}`);
+    expect(blockedRes.status).toBe(403);
+    expect(blockedRes.body.isPrivate).toBe(true);
+
+    // Owner with Bearer token can still view it
+    const ownerRes = await request(app)
+      .get(`/api/v1/public/pedigree/${shareToken}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(ownerRes.status).toBe(200);
+
+    // Toggle back to Public -> accessible again
+    await request(app)
+      .put(`/api/v1/rabbits/${buckId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ isPedigreePublic: true });
+    const pubAgain = await request(app).get(`/api/v1/public/pedigree/${shareToken}`);
+    expect(pubAgain.status).toBe(200);
+
+    // Guest visitor messages public profile
+    const inqRes = await request(app)
+      .post(`/api/v1/public/rabbitry/${slug}/inquire`)
+      .send({
+        senderName: 'Morgan Guest',
+        senderEmail: 'morgan@example.com',
+        body: 'Hi! Are you accepting waitlist reservations for spring Holland Lops?',
+      });
+    expect(inqRes.status).toBe(201);
+
+    const listInq = await request(app)
+      .get('/api/v1/community/inquiries')
+      .set('Authorization', `Bearer ${token}`);
+    expect(listInq.status).toBe(200);
+    expect(listInq.body).toHaveLength(1);
+    expect(listInq.body[0].senderName).toBe('Morgan Guest');
+  });
 });

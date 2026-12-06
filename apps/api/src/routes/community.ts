@@ -27,7 +27,7 @@ function hydratePosts(db: DB, rows: any[], viewerUserId: string | null): Communi
   if (rows.length === 0) return [];
 
   const getComments = db.prepare(`
-    SELECT c.*, s.name as rabbitry_name, s.slug as rabbitry_slug, s.owner_name
+    SELECT c.*, s.name as rabbitry_name, s.slug as rabbitry_slug, s.owner_name, s.avatar_url
     FROM post_comments c
     JOIN rabbitry_settings s ON s.user_id = c.user_id
     WHERE c.post_id = ?
@@ -35,7 +35,7 @@ function hydratePosts(db: DB, rows: any[], viewerUserId: string | null): Communi
   `);
 
   const getRabbit = db.prepare(`
-    SELECT id, prefix, name, breed, variety, sex, price_cents, share_token, photo_url
+    SELECT id, prefix, name, breed, variety, sex, price_cents, share_token, photo_url, is_pedigree_public
     FROM rabbits WHERE id = ?
   `);
 
@@ -47,6 +47,7 @@ function hydratePosts(db: DB, rows: any[], viewerUserId: string | null): Communi
       authorRabbitryName: c.rabbitry_name,
       authorSlug: c.rabbitry_slug,
       authorOwnerName: c.owner_name,
+      authorAvatarUrl: c.avatar_url || null,
       body: c.body,
       createdAt: c.created_at,
     }));
@@ -60,6 +61,8 @@ function hydratePosts(db: DB, rows: any[], viewerUserId: string | null): Communi
       authorSlug: row.rabbitry_slug,
       authorOwnerName: row.owner_name,
       authorLocation: row.author_location || '',
+      authorAvatarUrl: row.author_avatar_url || null,
+      authorBio: row.author_bio || '',
       postType: row.post_type,
       title: row.title || '',
       body: row.body,
@@ -195,6 +198,8 @@ export function createCommunityRouter(db: DB): Router {
         s.slug as rabbitry_slug,
         s.owner_name,
         s.location as author_location,
+        s.avatar_url as author_avatar_url,
+        s.bio as author_bio,
         (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) as likes_count,
         EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) as liked_by_me,
         EXISTS(SELECT 1 FROM rabbitry_connections rc WHERE rc.follower_user_id = ? AND rc.following_user_id = p.user_id) as is_following_author
@@ -254,6 +259,8 @@ export function createCommunityRouter(db: DB): Router {
         s.slug as rabbitry_slug,
         s.owner_name,
         s.location as author_location,
+        s.avatar_url as author_avatar_url,
+        s.bio as author_bio,
         0 as likes_count,
         0 as liked_by_me,
         0 as is_following_author
@@ -363,7 +370,7 @@ export function createCommunityRouter(db: DB): Router {
       .run(id, postId, uid, bodyText.slice(0, 1000), now);
 
     const row = db.prepare(`
-      SELECT c.*, s.name as rabbitry_name, s.slug as rabbitry_slug, s.owner_name
+      SELECT c.*, s.name as rabbitry_name, s.slug as rabbitry_slug, s.owner_name, s.avatar_url
       FROM post_comments c
       JOIN rabbitry_settings s ON s.user_id = c.user_id
       WHERE c.id = ?
@@ -376,6 +383,7 @@ export function createCommunityRouter(db: DB): Router {
       authorRabbitryName: row.rabbitry_name,
       authorSlug: row.rabbitry_slug,
       authorOwnerName: row.owner_name,
+      authorAvatarUrl: row.avatar_url || null,
       body: row.body,
       createdAt: row.created_at,
     };
@@ -424,6 +432,8 @@ export function createCommunityRouter(db: DB): Router {
       ownerName: row.owner_name,
       location: row.location || '',
       bio: row.bio || '',
+      avatarUrl: row.avatar_url || null,
+      coverUrl: row.cover_url || null,
       arbaNumber: row.arba_number || '',
       breeds: breedsStmt.all(row.user_id).map((b: any) => b.breed),
       forSaleCount: Number(row.for_sale_count || 0),
@@ -507,7 +517,7 @@ export function createCommunityRouter(db: DB): Router {
       }
     }
 
-    const getSettings = db.prepare('SELECT user_id, name, slug, owner_name, location FROM rabbitry_settings WHERE user_id = ?');
+    const getSettings = db.prepare('SELECT user_id, name, slug, owner_name, location, avatar_url FROM rabbitry_settings WHERE user_id = ?');
     const threads: MessageThread[] = [];
     for (const [otherUserId, info] of threadMap.entries()) {
       const s = getSettings.get(otherUserId) as any;
@@ -518,6 +528,7 @@ export function createCommunityRouter(db: DB): Router {
         slug: s.slug,
         ownerName: s.owner_name,
         location: s.location || '',
+        avatarUrl: s.avatar_url || null,
         lastMessage: info.lastMessage,
         lastMessageAt: info.lastMessageAt,
         unreadCount: info.unreadCount,
@@ -525,6 +536,34 @@ export function createCommunityRouter(db: DB): Router {
     }
 
     res.json(threads);
+  });
+
+  // Public Guest Inquiries received via /r/:slug
+  router.get('/community/inquiries', (req: AuthRequest, res) => {
+    const rows = db.prepare(`
+      SELECT * FROM public_inquiries
+      WHERE recipient_user_id = ?
+      ORDER BY created_at DESC
+      LIMIT 100
+    `).all(req.userId);
+    res.json(
+      rows.map((r: any) => ({
+        id: r.id,
+        recipientUserId: r.recipient_user_id,
+        senderName: r.sender_name,
+        senderEmail: r.sender_email || '',
+        senderPhone: r.sender_phone || '',
+        body: r.body,
+        readAt: r.read_at || null,
+        createdAt: r.created_at,
+      }))
+    );
+  });
+
+  router.put('/community/inquiries/:id/read', (req: AuthRequest, res) => {
+    db.prepare('UPDATE public_inquiries SET read_at = ? WHERE id = ? AND recipient_user_id = ?')
+      .run(new Date().toISOString(), req.params.id, req.userId);
+    res.json({ ok: true });
   });
 
   // Direct Messages: Get thread with a specific rabbitry (and mark incoming read)
@@ -557,7 +596,7 @@ export function createCommunityRouter(db: DB): Router {
     }));
 
     const partner = db
-      .prepare('SELECT user_id, name, slug, owner_name, location FROM rabbitry_settings WHERE user_id = ?')
+      .prepare('SELECT user_id, name, slug, owner_name, location, avatar_url FROM rabbitry_settings WHERE user_id = ?')
       .get(otherId) as any;
 
     res.json({
@@ -568,6 +607,7 @@ export function createCommunityRouter(db: DB): Router {
             slug: partner.slug,
             ownerName: partner.owner_name,
             location: partner.location || '',
+            avatarUrl: partner.avatar_url || null,
           }
         : null,
       messages,

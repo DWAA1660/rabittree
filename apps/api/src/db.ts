@@ -99,6 +99,8 @@ export function runMigrations(db: DB): void {
       location TEXT NOT NULL DEFAULT '',
       website TEXT NOT NULL DEFAULT '',
       bio TEXT NOT NULL DEFAULT '',
+      avatar_url TEXT,
+      cover_url TEXT,
       weight_unit TEXT NOT NULL DEFAULT 'lbs_oz',
       currency TEXT NOT NULL DEFAULT 'USD',
       public_profile_enabled INTEGER NOT NULL DEFAULT 1,
@@ -130,6 +132,7 @@ export function runMigrations(db: DB): void {
       litter_id TEXT,
       price_cents INTEGER,
       is_public_for_sale INTEGER NOT NULL DEFAULT 0,
+      is_pedigree_public INTEGER NOT NULL DEFAULT 1,
       photo_url TEXT,
       notes TEXT NOT NULL DEFAULT '',
       share_token TEXT NOT NULL UNIQUE,
@@ -461,5 +464,28 @@ export function runMigrations(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_route_ann_route ON route_announcements(route_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS public_inquiries (
+      id TEXT PRIMARY KEY,
+      recipient_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      sender_name TEXT NOT NULL,
+      sender_email TEXT NOT NULL DEFAULT '',
+      sender_phone TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL,
+      read_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_inquiries_recipient ON public_inquiries(recipient_user_id, created_at DESC);
   `);
+
+  // Safe additive column migrations for existing databases
+  const ensureColumn = (table: string, col: string, ddl: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+    }
+  };
+  ensureColumn('rabbitry_settings', 'avatar_url', 'TEXT');
+  ensureColumn('rabbitry_settings', 'cover_url', 'TEXT');
+  ensureColumn('rabbits', 'is_pedigree_public', 'INTEGER NOT NULL DEFAULT 1');
 }

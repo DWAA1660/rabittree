@@ -2,13 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Camera,
+  Check,
   ExternalLink,
   GitFork,
   Heart,
+  ImagePlus,
+  Inbox,
+  Mail,
   MapPin,
   MessageCircle,
   MessageSquare,
   Pencil,
+  Phone,
   Search,
   Send,
   Tag,
@@ -26,7 +31,9 @@ import {
   type CommunityPostType,
   type DirectMessage,
   type MessageThread,
+  type PublicInquiry,
   type Rabbit,
+  type RabbitrySettings,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -63,8 +70,46 @@ function timeAgo(iso: string): string {
   return iso.slice(0, 10);
 }
 
+function Avatar({
+  url,
+  name,
+  size = 'md',
+}: {
+  url?: string | null;
+  name: string;
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+}) {
+  const dims =
+    size === 'xs'
+      ? 'w-6 h-6 text-[10px]'
+      : size === 'sm'
+        ? 'w-8 h-8 text-xs'
+        : size === 'lg'
+          ? 'w-14 h-14 text-base'
+          : size === 'xl'
+            ? 'w-16 h-16 text-lg'
+            : 'w-10 h-10 text-xs';
+  const initials = (name || 'RT').trim().slice(0, 2).toUpperCase();
+  if (url) {
+    return (
+      <img
+        src={apiUrl(url)}
+        alt={name}
+        className={`${dims} rounded-full object-cover border border-stone-200 bg-white shrink-0`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${dims} rounded-full bg-[#EDF6F0] text-[#1B4332] border border-[#B7E4C7] font-bold flex items-center justify-center shrink-0`}
+    >
+      {initials}
+    </div>
+  );
+}
+
 export function CommunityPage() {
-  const { user, settings } = useAuth();
+  const { user, settings, setSettings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (searchParams.get('tab') as 'feed' | 'directory' | 'messages') || 'feed';
   const [section, setSection] = useState<'feed' | 'directory' | 'messages'>(initialTab);
@@ -77,6 +122,16 @@ export function CommunityPage() {
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchQ, setSearchQ] = useState('');
   const [myRabbits, setMyRabbits] = useState<Rabbit[]>([]);
+
+  // Quick Profile Bio / Avatar / Cover editing
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [showBioModal, setShowBioModal] = useState(false);
+  const [bioDraft, setBioDraft] = useState('');
+  const [locationDraft, setLocationDraft] = useState('');
+  const [savingBio, setSavingBio] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
 
   // Composer state
   const [postType, setPostType] = useState<CommunityPostType>('update');
@@ -105,8 +160,10 @@ export function CommunityPage() {
   const [dirSearch, setDirSearch] = useState('');
   const [dirBreed, setDirBreed] = useState('all');
 
-  // Messages state
+  // Messages & Public Inquiries state
+  const [messagesBox, setMessagesBox] = useState<'dms' | 'inquiries'>('dms');
   const [threads, setThreads] = useState<MessageThread[]>([]);
+  const [inquiries, setInquiries] = useState<PublicInquiry[]>([]);
   const [activePartnerId, setActivePartnerId] = useState<string>(searchParams.get('message') || '');
   const [activePartner, setActivePartner] = useState<{
     userId: string;
@@ -114,6 +171,7 @@ export function CommunityPage() {
     slug: string;
     ownerName: string;
     location: string;
+    avatarUrl?: string | null;
   } | null>(null);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
   const [msgDraft, setMsgDraft] = useState('');
@@ -139,9 +197,13 @@ export function CommunityPage() {
     setDirectory(list);
   }
 
-  async function loadThreads() {
-    const list = await apiFetch<MessageThread[]>('/community/messages/threads');
-    setThreads(list);
+  async function loadThreadsAndInquiries() {
+    const [tList, iList] = await Promise.all([
+      apiFetch<MessageThread[]>('/community/messages/threads'),
+      apiFetch<PublicInquiry[]>('/community/inquiries'),
+    ]);
+    setThreads(tList);
+    setInquiries(iList);
   }
 
   async function loadThreadMessages(otherUserId: string) {
@@ -149,12 +211,12 @@ export function CommunityPage() {
     const res = await apiFetch<{ partner: any; messages: DirectMessage[] }>(`/community/messages/${otherUserId}`);
     setActivePartner(res.partner);
     setMessages(res.messages);
-    loadThreads();
+    loadThreadsAndInquiries();
   }
 
   useEffect(() => {
     apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
-    loadThreads();
+    loadThreadsAndInquiries();
   }, []);
 
   useEffect(() => {
@@ -164,17 +226,68 @@ export function CommunityPage() {
   useEffect(() => {
     if (section === 'directory') loadDirectory();
     if (section === 'messages') {
-      loadThreads();
+      loadThreadsAndInquiries();
       if (activePartnerId) loadThreadMessages(activePartnerId);
     }
   }, [section, activePartnerId]);
 
-  // Keep composer breed pre-filled when browsing a specific Breed Group
   useEffect(() => {
     if (selectedBreed !== 'all') {
       setBreedTag(selectedBreed);
     }
   }, [selectedBreed]);
+
+  async function handleQuickAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    try {
+      const fd = new FormData();
+      fd.append('avatar', file);
+      const updated = await apiFetch<RabbitrySettings>('/settings/avatar', { method: 'POST', body: fd });
+      setSettings(updated);
+      loadFeed();
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
+
+  async function handleQuickCoverUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingCover(true);
+    try {
+      const fd = new FormData();
+      fd.append('cover', file);
+      const updated = await apiFetch<RabbitrySettings>('/settings/cover', { method: 'POST', body: fd });
+      setSettings(updated);
+    } finally {
+      setUploadingCover(false);
+    }
+  }
+
+  function openBioEditor() {
+    setBioDraft(settings?.bio || '');
+    setLocationDraft(settings?.location || '');
+    setShowBioModal(true);
+  }
+
+  async function handleSaveQuickBio(e: React.FormEvent) {
+    e.preventDefault();
+    if (!settings) return;
+    setSavingBio(true);
+    try {
+      const updated = await apiFetch<RabbitrySettings>('/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ ...settings, bio: bioDraft, location: locationDraft }),
+      });
+      setSettings(updated);
+      setShowBioModal(false);
+      loadFeed();
+    } finally {
+      setSavingBio(false);
+    }
+  }
 
   async function handlePublishPost(e: React.FormEvent) {
     e.preventDefault();
@@ -214,7 +327,7 @@ export function CommunityPage() {
     e.preventDefault();
     const text = (commentDrafts[postId] || '').trim();
     if (!text) return;
-    const comment = await apiFetch(`/community/posts/${postId}/comments`, {
+    const comment = await apiFetch<any>(`/community/posts/${postId}/comments`, {
       method: 'POST',
       body: JSON.stringify({ body: text }),
     });
@@ -269,6 +382,7 @@ export function CommunityPage() {
   }
 
   function openMessageWith(targetUserId: string) {
+    setMessagesBox('dms');
     setActivePartnerId(targetUserId);
     setSection('messages');
     setSearchParams({ tab: 'messages', message: targetUserId });
@@ -283,10 +397,17 @@ export function CommunityPage() {
     });
     setMessages((prev) => [...prev, sent]);
     setMsgDraft('');
-    loadThreads();
+    loadThreadsAndInquiries();
   }
 
-  const totalUnread = threads.reduce((acc, t) => acc + t.unreadCount, 0);
+  async function handleMarkInquiryRead(id: string) {
+    await apiFetch(`/community/inquiries/${id}/read`, { method: 'PUT' });
+    setInquiries((prev) => prev.map((inq) => (inq.id === id ? { ...inq, readAt: new Date().toISOString() } : inq)));
+  }
+
+  const dmUnread = threads.reduce((acc, t) => acc + t.unreadCount, 0);
+  const inquiryUnread = inquiries.filter((i) => !i.readAt).length;
+  const totalUnread = dmUnread + inquiryUnread;
 
   const filteredDirectory = directory.filter((item) => {
     if (dirBreed !== 'all' && !item.breeds.some((b) => b.toLowerCase() === dirBreed.toLowerCase())) {
@@ -300,9 +421,9 @@ export function CommunityPage() {
       {/* Header + Main Section Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry Posts &amp; Connections</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry Social Community</h1>
           <p className="text-sm text-stone-600">
-            Social posts, Breed Groups, breeder connections, and direct messaging. Looking to buy or list rabbits? Visit the{' '}
+            Profiles, Breed Groups, barn updates, breeder connections, and messaging. Looking to buy or list rabbits? Visit the{' '}
             <Link to="/marketplace" className="font-bold text-[#1B4332] hover:underline">
               For-Sale Marketplace →
             </Link>
@@ -324,7 +445,7 @@ export function CommunityPage() {
               section === 'directory' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
             }`}
           >
-            <Users className="w-3.5 h-3.5" /> Connect
+            <Users className="w-3.5 h-3.5" /> Breeders
           </button>
           <button
             onClick={() => { setSection('messages'); setSearchParams({ tab: 'messages' }); }}
@@ -342,11 +463,113 @@ export function CommunityPage() {
         </div>
       </div>
 
-      {/* SECTION 1: BARN FEED + BREED GROUPS */}
+      {/* SECTION 1: BARN FEED + SOCIAL PROFILE CARD + BREED GROUPS */}
       {section === 'feed' && (
         <div className="grid lg:grid-cols-12 gap-6 items-start">
-          {/* Left Rail: Breed Groups Selector */}
+          {/* Left Rail: My Social Profile Card + Breed Groups Selector */}
           <aside className="lg:col-span-3 space-y-4">
+            {/* My Social Profile Card */}
+            {settings && (
+              <div className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-2xs">
+                {/* Cover Banner */}
+                <div
+                  className="h-20 relative bg-gradient-to-r from-[#1B4332] via-[#2D6A4F] to-[#40916C] bg-cover bg-center"
+                  style={settings.coverUrl ? { backgroundImage: `url(${apiUrl(settings.coverUrl)})` } : undefined}
+                >
+                  <button
+                    type="button"
+                    onClick={() => coverInputRef.current?.click()}
+                    disabled={uploadingCover}
+                    title="Upload cover banner"
+                    className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-black/45 hover:bg-black/65 text-white text-[10px] font-semibold backdrop-blur-xs cursor-pointer"
+                  >
+                    <ImagePlus className="w-3 h-3" /> {uploadingCover ? '...' : 'Cover'}
+                  </button>
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleQuickCoverUpload}
+                  />
+                </div>
+
+                {/* Avatar & Info */}
+                <div className="px-4 pb-4">
+                  <div className="flex items-end justify-between -mt-8 mb-2.5">
+                    <div className="relative">
+                      <div className="rounded-full ring-4 ring-white bg-white">
+                        <Avatar url={settings.avatarUrl} name={settings.name} size="xl" />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => avatarInputRef.current?.click()}
+                        disabled={uploadingAvatar}
+                        title="Upload profile picture"
+                        className="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-[#1B4332] hover:bg-[#2D6A4F] text-white flex items-center justify-center ring-2 ring-white shadow cursor-pointer"
+                      >
+                        <Camera className="w-3 h-3" />
+                      </button>
+                      <input
+                        ref={avatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleQuickAvatarUpload}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openBioEditor}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 hover:bg-stone-50 text-[11px] font-semibold text-stone-700 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" /> Edit Bio
+                    </button>
+                  </div>
+
+                  <Link
+                    to={`/r/${settings.slug}`}
+                    className="font-bold text-sm text-[#1C241E] hover:text-[#1B4332] hover:underline block truncate"
+                  >
+                    {settings.name}
+                  </Link>
+                  <div className="text-[11px] text-stone-500 flex flex-wrap items-center gap-1 mt-0.5">
+                    <span>{settings.ownerName}</span>
+                    {settings.location && (
+                      <span className="inline-flex items-center gap-0.5">
+                        • <MapPin className="w-2.5 h-2.5" /> {settings.location}
+                      </span>
+                    )}
+                  </div>
+
+                  {settings.bio ? (
+                    <p className="text-xs text-stone-600 mt-2 leading-relaxed line-clamp-3">{settings.bio}</p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={openBioEditor}
+                      className="mt-2 text-xs text-[#1B4332] font-semibold hover:underline cursor-pointer"
+                    >
+                      + Add your rabbitry bio
+                    </button>
+                  )}
+
+                  <div className="mt-3 pt-2.5 border-t border-stone-100 flex items-center justify-between text-[11px]">
+                    <Link
+                      to={`/r/${settings.slug}`}
+                      className="inline-flex items-center gap-1 font-bold text-[#1B4332] hover:underline"
+                    >
+                      View Public Profile <ExternalLink className="w-3 h-3" />
+                    </Link>
+                    <Link to="/settings" className="text-stone-500 hover:text-stone-800 font-medium">
+                      Settings
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Breed Groups Card */}
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="font-bold text-sm text-[#1C241E] flex items-center gap-1.5">
@@ -362,7 +585,6 @@ export function CommunityPage() {
                 )}
               </div>
 
-              {/* Search / Pick ANY ARBA Breed Group */}
               <select
                 value={selectedBreed}
                 onChange={(e) => setSelectedBreed(e.target.value)}
@@ -417,7 +639,6 @@ export function CommunityPage() {
 
           {/* Main Column: Composer + Filters + Posts */}
           <div className="lg:col-span-9 space-y-5">
-            {/* Active Breed Group Header */}
             {selectedBreed !== 'all' && (
               <div className="rounded-2xl bg-[#1B4332] text-white px-5 py-3.5 flex items-center justify-between">
                 <div>
@@ -438,8 +659,11 @@ export function CommunityPage() {
             {/* Post Composer */}
             <form onSubmit={handlePublishPost} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-bold text-sm text-[#1C241E]">
-                  Post as <span className="text-[#1B4332]">{settings?.name || 'Your Rabbitry'}</span>
+                <div className="flex items-center gap-2.5">
+                  <Avatar url={settings?.avatarUrl} name={settings?.name || 'RT'} size="sm" />
+                  <div className="font-bold text-sm text-[#1C241E]">
+                    Post as <span className="text-[#1B4332]">{settings?.name || 'Your Rabbitry'}</span>
+                  </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {SOCIAL_POST_TYPES.map((pt) => (
@@ -471,7 +695,7 @@ export function CommunityPage() {
                 required
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder="Share a barn update, litter news, show win, available stock, or ask fellow breeders a question..."
+                placeholder="Share a barn update, litter news, show win, or ask fellow breeders a question..."
                 className="w-full px-3 py-2 rounded-xl border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
               />
 
@@ -624,10 +848,10 @@ export function CommunityPage() {
                     <article key={post.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3.5">
                       {/* Author Header */}
                       <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-10 h-10 rounded-xl bg-[#EDF6F0] text-[#1B4332] font-bold flex items-center justify-center shrink-0">
-                            {post.authorRabbitryName.slice(0, 2).toUpperCase()}
-                          </div>
+                        <div className="flex items-start gap-3 min-w-0">
+                          <Link to={`/r/${post.authorSlug}`} className="shrink-0 mt-0.5">
+                            <Avatar url={post.authorAvatarUrl} name={post.authorRabbitryName} size="md" />
+                          </Link>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Link
@@ -657,6 +881,11 @@ export function CommunityPage() {
                               )}
                               <span>• {timeAgo(post.createdAt)}</span>
                             </div>
+                            {post.authorBio && (
+                              <div className="text-[11px] text-stone-500 italic truncate max-w-md mt-0.5">
+                                {post.authorBio}
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -797,21 +1026,27 @@ export function CommunityPage() {
                       {showComments && (
                         <div className="space-y-2 pt-1">
                           {post.comments.map((c) => (
-                            <div key={c.id} className="rounded-xl bg-stone-50 px-3 py-2 text-xs">
-                              <div className="flex items-center justify-between">
-                                <Link
-                                  to={`/r/${c.authorSlug}`}
-                                  className="font-bold text-[#1C241E] hover:underline"
-                                >
-                                  {c.authorRabbitryName}
-                                </Link>
-                                <span className="text-[10px] text-stone-400">{timeAgo(c.createdAt)}</span>
+                            <div key={c.id} className="flex items-start gap-2 rounded-xl bg-stone-50 px-3 py-2 text-xs">
+                              <Link to={`/r/${c.authorSlug}`} className="shrink-0 mt-0.5">
+                                <Avatar url={c.authorAvatarUrl} name={c.authorRabbitryName} size="xs" />
+                              </Link>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <Link
+                                    to={`/r/${c.authorSlug}`}
+                                    className="font-bold text-[#1C241E] hover:underline truncate"
+                                  >
+                                    {c.authorRabbitryName}
+                                  </Link>
+                                  <span className="text-[10px] text-stone-400 shrink-0">{timeAgo(c.createdAt)}</span>
+                                </div>
+                                <p className="text-stone-700 mt-0.5">{c.body}</p>
                               </div>
-                              <p className="text-stone-700 mt-0.5">{c.body}</p>
                             </div>
                           ))}
 
-                          <form onSubmit={(e) => handleAddComment(e, post.id)} className="flex gap-2 pt-1">
+                          <form onSubmit={(e) => handleAddComment(e, post.id)} className="flex items-center gap-2 pt-1">
+                            <Avatar url={settings?.avatarUrl} name={settings?.name || 'RT'} size="xs" />
                             <input
                               value={commentDrafts[post.id] || ''}
                               onChange={(e) =>
@@ -838,7 +1073,7 @@ export function CommunityPage() {
         </div>
       )}
 
-      {/* SECTION 2: BREEDER DIRECTORY & CONNECTIONS */}
+      {/* SECTION 2: BREEDER DIRECTORY & SOCIAL PROFILE CARDS */}
       {section === 'directory' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap gap-3">
@@ -879,47 +1114,67 @@ export function CommunityPage() {
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredDirectory.map((item) => (
-              <div key={item.userId} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <Link
-                        to={`/r/${item.slug}`}
-                        className="font-bold text-base text-[#1C241E] hover:text-[#1B4332] hover:underline block truncate"
-                      >
-                        {item.rabbitryName}
-                      </Link>
-                      <div className="text-xs text-stone-500">
-                        {item.ownerName} {item.location ? `• ${item.location}` : ''}
-                      </div>
-                    </div>
+              <div
+                key={item.userId}
+                className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden flex flex-col justify-between shadow-2xs"
+              >
+                <div>
+                  {/* Card Cover Banner */}
+                  <div
+                    className="h-20 bg-gradient-to-r from-[#1B4332] via-[#2D6A4F] to-[#40916C] bg-cover bg-center relative"
+                    style={item.coverUrl ? { backgroundImage: `url(${apiUrl(item.coverUrl)})` } : undefined}
+                  >
                     {item.isMe && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
+                      <span className="absolute top-2.5 right-2.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/90 text-[#1B4332]">
                         You
                       </span>
                     )}
                   </div>
 
-                  {item.bio && <p className="text-xs text-stone-600 line-clamp-2">{item.bio}</p>}
-
-                  {item.breeds.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-1">
-                      {item.breeds.map((b) => (
-                        <span key={b} className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
-                          {b}
-                        </span>
-                      ))}
+                  {/* Overlapping Avatar + Info */}
+                  <div className="px-5 pb-4">
+                    <div className="-mt-7 mb-2.5 inline-block rounded-full ring-4 ring-white bg-white">
+                      <Link to={`/r/${item.slug}`}>
+                        <Avatar url={item.avatarUrl} name={item.rabbitryName} size="lg" />
+                      </Link>
                     </div>
-                  )}
 
-                  <div className="text-[11px] text-stone-500 flex gap-3 pt-1">
-                    <span><strong>{item.followersCount}</strong> followers</span>
-                    <span><strong>{item.postsCount}</strong> posts</span>
-                    <span><strong>{item.forSaleCount}</strong> for sale</span>
+                    <Link
+                      to={`/r/${item.slug}`}
+                      className="font-bold text-base text-[#1C241E] hover:text-[#1B4332] hover:underline block truncate"
+                    >
+                      {item.rabbitryName}
+                    </Link>
+                    <div className="text-xs text-stone-500 flex flex-wrap items-center gap-1">
+                      <span>{item.ownerName}</span>
+                      {item.location && (
+                        <span className="inline-flex items-center gap-0.5">
+                          • <MapPin className="w-3 h-3" /> {item.location}
+                        </span>
+                      )}
+                    </div>
+
+                    {item.bio && <p className="text-xs text-stone-600 line-clamp-2 mt-2 leading-relaxed">{item.bio}</p>}
+
+                    {item.breeds.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-2.5">
+                        {item.breeds.map((b) => (
+                          <span key={b} className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
+                            {b}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="text-[11px] text-stone-500 flex gap-3 pt-2.5">
+                      <span><strong>{item.followersCount}</strong> followers</span>
+                      <span><strong>{item.postsCount}</strong> posts</span>
+                      <span><strong>{item.forSaleCount}</strong> for sale</span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-stone-100">
+                <div className="flex flex-wrap gap-2 px-5 py-3 border-t border-stone-100 bg-stone-50/50">
                   {!item.isMe && (
                     <>
                       <button
@@ -942,7 +1197,7 @@ export function CommunityPage() {
                       </button>
                       <button
                         onClick={() => openMessageWith(item.userId)}
-                        className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs font-semibold hover:bg-stone-50 cursor-pointer"
                       >
                         <MessageSquare className="w-3.5 h-3.5" /> Message
                       </button>
@@ -950,9 +1205,9 @@ export function CommunityPage() {
                   )}
                   <Link
                     to={`/r/${item.slug}`}
-                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-stone-200 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-600 hover:bg-stone-50"
                   >
-                    Showcase <ExternalLink className="w-3 h-3" />
+                    Profile <ExternalLink className="w-3 h-3" />
                   </Link>
                 </div>
               </div>
@@ -961,105 +1216,270 @@ export function CommunityPage() {
         </div>
       )}
 
-      {/* SECTION 3: DIRECT MESSAGES */}
+      {/* SECTION 3: DIRECT MESSAGES & PUBLIC PROFILE INQUIRIES */}
       {section === 'messages' && (
-        <div className="grid md:grid-cols-12 gap-4 bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden min-h-[460px]">
-          {/* Threads List */}
-          <div className="md:col-span-4 border-r border-stone-200 divide-y divide-stone-100">
-            <div className="p-4 font-bold text-sm text-[#1C241E] bg-stone-50">Conversations</div>
-            {threads.length === 0 ? (
-              <div className="p-6 text-center text-xs text-stone-500">
-                No messages yet. Visit the <strong>Connect</strong> tab to message another rabbitry!
-              </div>
-            ) : (
-              threads.map((t) => (
-                <button
-                  key={t.otherUserId}
-                  onClick={() => setActivePartnerId(t.otherUserId)}
-                  className={`w-full text-left p-3.5 hover:bg-stone-50 cursor-pointer transition ${
-                    activePartnerId === t.otherUserId ? 'bg-[#EDF6F0]' : ''
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-[#1C241E] truncate">{t.rabbitryName}</span>
-                    {t.unreadCount > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#1B4332] text-white text-[10px] font-bold">
-                        {t.unreadCount}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-stone-500 truncate mt-0.5">{t.lastMessage}</div>
-                </button>
-              ))
-            )}
+        <div className="space-y-4">
+          {/* Sub-switcher: Breeder DMs vs Public Profile Inquiries */}
+          <div className="inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1">
+            <button
+              onClick={() => setMessagesBox('dms')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                messagesBox === 'dms' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" /> Breeder DMs
+              {dmUnread > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-[#1C241E] text-[10px] font-extrabold">
+                  {dmUnread}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setMessagesBox('inquiries')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                messagesBox === 'inquiries' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
+              }`}
+            >
+              <Inbox className="w-3.5 h-3.5" /> Public Profile Inquiries
+              {inquiryUnread > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-[#1C241E] text-[10px] font-extrabold">
+                  {inquiryUnread}
+                </span>
+              )}
+            </button>
           </div>
 
-          {/* Active Chat */}
-          <div className="md:col-span-8 flex flex-col">
-            {activePartner ? (
-              <>
-                <div className="p-4 border-b border-stone-200 flex items-center justify-between bg-stone-50">
-                  <div>
-                    <Link to={`/r/${activePartner.slug}`} className="font-bold text-sm text-[#1C241E] hover:underline">
-                      {activePartner.rabbitryName}
-                    </Link>
-                    <div className="text-xs text-stone-500">
-                      {activePartner.ownerName} {activePartner.location ? `• ${activePartner.location}` : ''}
-                    </div>
+          {messagesBox === 'dms' ? (
+            <div className="grid md:grid-cols-12 gap-4 bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden min-h-[460px]">
+              {/* Threads List */}
+              <div className="md:col-span-4 border-r border-stone-200 divide-y divide-stone-100">
+                <div className="p-4 font-bold text-sm text-[#1C241E] bg-stone-50">Conversations</div>
+                {threads.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-stone-500">
+                    No direct messages yet. Visit the <strong>Breeders</strong> tab or any public profile to start a conversation!
                   </div>
-                </div>
-
-                <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[380px]">
-                  {messages.length === 0 ? (
-                    <div className="text-center text-xs text-stone-400 py-8">
-                      Start the conversation with {activePartner.rabbitryName}!
-                    </div>
-                  ) : (
-                    messages.map((m) => {
-                      const isMe = m.senderUserId === user?.id;
-                      return (
-                        <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                          <div
-                            className={`max-w-[78%] px-3.5 py-2 rounded-2xl text-sm ${
-                              isMe
-                                ? 'bg-[#1B4332] text-white rounded-br-sm'
-                                : 'bg-stone-100 text-[#1C241E] rounded-bl-sm'
-                            }`}
-                          >
-                            <div>{m.body}</div>
-                            <div className={`text-[10px] mt-1 ${isMe ? 'text-[#B7E4C7]' : 'text-stone-400'}`}>
-                              {timeAgo(m.createdAt)}
-                            </div>
-                          </div>
+                ) : (
+                  threads.map((t) => (
+                    <button
+                      key={t.otherUserId}
+                      onClick={() => setActivePartnerId(t.otherUserId)}
+                      className={`w-full text-left p-3.5 hover:bg-stone-50 cursor-pointer transition flex items-center gap-3 ${
+                        activePartnerId === t.otherUserId ? 'bg-[#EDF6F0]' : ''
+                      }`}
+                    >
+                      <Avatar url={t.avatarUrl} name={t.rabbitryName} size="md" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sm text-[#1C241E] truncate">{t.rabbitryName}</span>
+                          {t.unreadCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#1B4332] text-white text-[10px] font-bold">
+                              {t.unreadCount}
+                            </span>
+                          )}
                         </div>
-                      );
-                    })
-                  )}
-                </div>
+                        <div className="text-xs text-stone-500 truncate mt-0.5">{t.lastMessage}</div>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
 
-                <form onSubmit={handleSendMessage} className="p-3 border-t border-stone-200 flex gap-2">
-                  <input
-                    value={msgDraft}
-                    onChange={(e) => setMsgDraft(e.target.value)}
-                    placeholder={`Message ${activePartner.rabbitryName}...`}
-                    className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
-                  />
+              {/* Active Chat */}
+              <div className="md:col-span-8 flex flex-col">
+                {activePartner ? (
+                  <>
+                    <div className="p-4 border-b border-stone-200 flex items-center gap-3 bg-stone-50">
+                      <Link to={`/r/${activePartner.slug}`}>
+                        <Avatar url={activePartner.avatarUrl} name={activePartner.rabbitryName} size="md" />
+                      </Link>
+                      <div>
+                        <Link to={`/r/${activePartner.slug}`} className="font-bold text-sm text-[#1C241E] hover:underline">
+                          {activePartner.rabbitryName}
+                        </Link>
+                        <div className="text-xs text-stone-500">
+                          {activePartner.ownerName} {activePartner.location ? `• ${activePartner.location}` : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[380px]">
+                      {messages.length === 0 ? (
+                        <div className="text-center text-xs text-stone-400 py-8">
+                          Start the conversation with {activePartner.rabbitryName}!
+                        </div>
+                      ) : (
+                        messages.map((m) => {
+                          const isMe = m.senderUserId === user?.id;
+                          return (
+                            <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                              <div
+                                className={`max-w-[78%] px-3.5 py-2 rounded-2xl text-sm ${
+                                  isMe
+                                    ? 'bg-[#1B4332] text-white rounded-br-sm'
+                                    : 'bg-stone-100 text-[#1C241E] rounded-bl-sm'
+                                }`}
+                              >
+                                <div>{m.body}</div>
+                                <div className={`text-[10px] mt-1 ${isMe ? 'text-[#B7E4C7]' : 'text-stone-400'}`}>
+                                  {timeAgo(m.createdAt)}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <form onSubmit={handleSendMessage} className="p-3 border-t border-stone-200 flex gap-2">
+                      <input
+                        value={msgDraft}
+                        onChange={(e) => setMsgDraft(e.target.value)}
+                        placeholder={`Message ${activePartner.rabbitryName}...`}
+                        className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" /> Send
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-stone-500">
+                    Select a conversation on the left or click &ldquo;Message&rdquo; on any rabbitry profile.
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Public Profile Guest Inquiries */
+            <div className="bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100 overflow-hidden">
+              <div className="p-4 bg-stone-50 flex items-center justify-between">
+                <div>
+                  <h2 className="font-bold text-sm text-[#1C241E]">Messages from Your Public Profile</h2>
+                  <p className="text-xs text-stone-500">
+                    Visitors who aren&apos;t signed in can still message your public showcase at{' '}
+                    {settings?.slug ? (
+                      <Link to={`/r/${settings.slug}`} className="font-semibold text-[#1B4332] hover:underline">
+                        /r/{settings.slug}
+                      </Link>
+                    ) : (
+                      'your public profile'
+                    )}.
+                  </p>
+                </div>
+              </div>
+
+              {inquiries.length === 0 ? (
+                <div className="p-10 text-center text-sm text-stone-500">
+                  No public inquiries yet. Share your public profile link to receive buyer &amp; pedigree messages!
+                </div>
+              ) : (
+                inquiries.map((inq) => (
+                  <div
+                    key={inq.id}
+                    className={`p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                      !inq.readAt ? 'bg-[#EDF6F0]/40' : ''
+                    }`}
+                  >
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-sm text-[#1C241E]">{inq.senderName}</span>
+                        {!inq.readAt && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 text-[10px] font-bold">
+                            New
+                          </span>
+                        )}
+                        <span className="text-xs text-stone-400">{timeAgo(inq.createdAt)}</span>
+                      </div>
+                      <p className="text-sm text-stone-700 whitespace-pre-wrap">{inq.body}</p>
+                      <div className="flex flex-wrap gap-3 text-xs text-stone-600 pt-0.5">
+                        {inq.senderEmail && (
+                          <a href={`mailto:${inq.senderEmail}`} className="inline-flex items-center gap-1 text-[#1B4332] font-semibold hover:underline">
+                            <Mail className="w-3.5 h-3.5" /> {inq.senderEmail}
+                          </a>
+                        )}
+                        {inq.senderPhone && (
+                          <a href={`tel:${inq.senderPhone}`} className="inline-flex items-center gap-1 text-[#1B4332] font-semibold hover:underline">
+                            <Phone className="w-3.5 h-3.5" /> {inq.senderPhone}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {!inq.readAt && (
+                      <button
+                        onClick={() => handleMarkInquiryRead(inq.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-50 text-xs font-semibold text-stone-700 shrink-0 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5 text-emerald-600" /> Mark Read
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* QUICK BIO / LOCATION EDIT MODAL */}
+      {showBioModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#1C241E]">Edit Your Social Bio</h3>
+              <button onClick={() => setShowBioModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveQuickBio} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Location (City, State)</label>
+                <input
+                  value={locationDraft}
+                  onChange={(e) => setLocationDraft(e.target.value)}
+                  placeholder="e.g. Lexington, KY"
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry Bio</label>
+                <textarea
+                  rows={4}
+                  value={bioDraft}
+                  onChange={(e) => setBioDraft(e.target.value)}
+                  placeholder="Tell fellow breeders what breeds you raise, your breeding philosophy, show goals, or waitlist details..."
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <Link to="/settings" className="text-xs font-semibold text-[#1B4332] hover:underline">
+                  Full profile &amp; photo settings →
+                </Link>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowBioModal(false)}
+                    className="px-3.5 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                    disabled={savingBio}
+                    className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                   >
-                    <Send className="w-3.5 h-3.5" /> Send
+                    {savingBio ? 'Saving...' : 'Save Bio'}
                   </button>
-                </form>
-              </>
-            ) : (
-              <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-stone-500">
-                Select a conversation on the left or click &ldquo;Message&rdquo; on any rabbitry in the Connect directory.
+                </div>
               </div>
-            )}
+            </form>
           </div>
         </div>
       )}
+
       {/* EDIT POST MODAL */}
       {editingPost && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

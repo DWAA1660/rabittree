@@ -345,13 +345,13 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
         id, user_id, prefix, name, tattoo, registration_number, gc_number,
         sex, breed, variety, genotype, dob, acquired_date, weight_grams,
         cage, status, origin, sire_id, dam_id, litter_id, price_cents,
-        is_public_for_sale, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_public_for_sale, is_pedigree_public, notes, share_token, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, req.userId, d.prefix, d.name, d.tattoo, d.registrationNumber, d.gcNumber,
       d.sex, d.breed, d.variety, d.genotype, d.dob, d.acquiredDate, d.weightGrams,
       d.cage, d.status, d.origin, d.sireId, d.damId, d.litterId, d.priceCents,
-      d.isPublicForSale ? 1 : 0, d.notes, newToken(), now, now
+      d.isPublicForSale ? 1 : 0, d.isPedigreePublic === false ? 0 : 1, d.notes, newToken(), now, now
     );
 
     if (d.weightGrams && d.weightGrams > 0) {
@@ -439,7 +439,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
         prefix = ?, name = ?, tattoo = ?, registration_number = ?, gc_number = ?,
         sex = ?, breed = ?, variety = ?, genotype = ?, dob = ?, acquired_date = ?,
         weight_grams = ?, cage = ?, status = ?, origin = ?, sire_id = ?, dam_id = ?,
-        price_cents = ?, is_public_for_sale = ?, notes = ?, updated_at = ?
+        price_cents = ?, is_public_for_sale = ?, is_pedigree_public = ?, notes = ?, updated_at = ?
       WHERE id = ? AND user_id = ?
     `).run(
       d.prefix ?? existing.prefix,
@@ -461,6 +461,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       d.damId !== undefined ? d.damId : existing.dam_id,
       d.priceCents !== undefined ? d.priceCents : existing.price_cents,
       d.isPublicForSale === undefined ? existing.is_public_for_sale : d.isPublicForSale ? 1 : 0,
+      d.isPedigreePublic === undefined ? (existing.is_pedigree_public ?? 1) : d.isPedigreePublic ? 1 : 0,
       d.notes ?? existing.notes,
       now,
       req.params.id,

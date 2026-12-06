@@ -7,6 +7,8 @@ import {
   Camera,
   Copy,
   Download,
+  Globe,
+  Lock,
   Pencil,
   Printer,
   Scale,
@@ -139,6 +141,7 @@ export function RabbitDetailPage() {
       damId: r.damId || '',
       priceDollars: r.priceCents ? String(r.priceCents / 100) : '',
       isPublicForSale: r.isPublicForSale,
+      isPedigreePublic: r.isPedigreePublic,
       notes: r.notes,
     });
     setShowEditRabbit(true);
@@ -173,6 +176,7 @@ export function RabbitDetailPage() {
         damId: editForm.damId || null,
         priceCents,
         isPublicForSale: editForm.isPublicForSale,
+        isPedigreePublic: editForm.isPedigreePublic,
         notes: editForm.notes,
       }),
     });
@@ -243,6 +247,15 @@ export function RabbitDetailPage() {
         isPublicForSale: nextForSale,
         status: nextForSale ? 'for_sale' : 'active',
       }),
+    });
+    load();
+  }
+
+  async function handleTogglePedigreePrivacy() {
+    if (!data) return;
+    await apiFetch(`/rabbits/${data.rabbit.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ isPedigreePublic: !data.rabbit.isPedigreePublic }),
     });
     load();
   }
@@ -530,18 +543,39 @@ export function RabbitDetailPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <button
+                onClick={handleTogglePedigreePrivacy}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                  rabbit.isPedigreePublic
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                }`}
+                title="Toggle whether buyers and public links can view this pedigree"
+              >
+                {rabbit.isPedigreePublic ? (
+                  <>
+                    <Globe className="w-3.5 h-3.5" /> Pedigree: Public
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5" /> Pedigree: Private
+                  </>
+                )}
+              </button>
               <Link
                 to={`/ocr-import?rabbitId=${rabbit.id}`}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC]"
               >
                 <ScanLine className="w-3.5 h-3.5" /> Scan Pedigree Photo (OCR)
               </Link>
-              <button
-                onClick={copyShareLink}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" /> {copied ? 'Link Copied!' : 'Share 8-Gen Link'}
-              </button>
+              {rabbit.isPedigreePublic && (
+                <button
+                  onClick={copyShareLink}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" /> {copied ? 'Link Copied!' : 'Share 8-Gen Link'}
+                </button>
+              )}
               <button
                 onClick={exportPedigreeJson}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
@@ -928,6 +962,15 @@ export function RabbitDetailPage() {
                   </select>
                 </div>
               </div>
+              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editForm.isPedigreePublic)}
+                  onChange={(e) => setEditForm({ ...editForm, isPedigreePublic: e.target.checked })}
+                  className="accent-[#1B4332]"
+                />
+                Allow this pedigree to be shared publicly (uncheck to keep Private)
+              </label>
               <div>
                 <label className="block text-xs font-semibold text-stone-600 mb-1">Notes</label>
                 <textarea rows={2} value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />

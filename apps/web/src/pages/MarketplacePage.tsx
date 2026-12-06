@@ -376,13 +376,19 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     </div>
 
                     <div className="px-4 pb-4 pt-2 flex flex-wrap gap-2">
-                      <Link
-                        to={`/p/${r.shareToken}`}
-                        target="_blank"
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-[#1B4332] text-xs font-bold"
-                      >
-                        <GitFork className="w-3.5 h-3.5" /> 8-Gen Pedigree
-                      </Link>
+                      {r.isPedigreePublic ? (
+                        <Link
+                          to={`/p/${r.shareToken}`}
+                          target="_blank"
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-[#1B4332] text-xs font-bold"
+                        >
+                          <GitFork className="w-3.5 h-3.5" /> 8-Gen Pedigree
+                        </Link>
+                      ) : (
+                        <span className="flex-1 inline-flex items-center justify-center py-2 rounded-xl bg-stone-100 text-stone-500 text-[11px] font-semibold">
+                          Pedigree on Request
+                        </span>
+                      )}
                       {isMine ? (
                         <>
                           <button

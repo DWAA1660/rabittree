@@ -38,6 +38,7 @@ export const rabbitCreateSchema = z.object({
   litterId: z.string().nullable().optional().default(null),
   priceCents: z.number().int().nonnegative().nullable().optional().default(null),
   isPublicForSale: z.boolean().optional().default(false),
+  isPedigreePublic: z.boolean().optional().default(true),
   notes: z.string().max(4000).optional().default(''),
 });
 

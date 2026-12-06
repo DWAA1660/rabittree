@@ -1,6 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { GitFork, Mail, MapPin, MessageSquare, Phone, Users } from 'lucide-react';
+import {
+  CheckCircle2,
+  GitFork,
+  Globe,
+  Heart,
+  Lock,
+  Mail,
+  MapPin,
+  MessageCircle,
+  MessageSquare,
+  Pencil,
+  Phone,
+  Send,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { formatCurrency, formatWeight, type Rabbit, type WeightUnit } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -14,12 +31,18 @@ interface PublicRabbitryPayload {
     arbaNumber: string;
     ownerName: string;
     location: string;
+    website?: string;
     email: string;
     phone: string;
     bio: string;
+    avatarUrl?: string | null;
+    coverUrl?: string | null;
     weightUnit: WeightUnit;
     currency: string;
     followersCount?: number;
+    followingCount?: number;
+    isFollowing?: boolean;
+    breeds?: string[];
   };
   availableRabbits: Rabbit[];
   posts?: Array<{
@@ -42,12 +65,83 @@ export function PublicRabbitryPage() {
   const [activeTab, setActiveTab] = useState<'sales' | 'posts'>('sales');
   const [error, setError] = useState('');
 
+  // Connect state (signed-in breeders)
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [followersCount, setFollowersCount] = useState(0);
+
+  // Message modal state (works for BOTH signed-in breeders and guests!)
+  const [showMessageModal, setShowMessageModal] = useState(false);
+  const [msgBody, setMsgBody] = useState('');
+  const [guestName, setGuestName] = useState('');
+  const [guestEmail, setGuestEmail] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const [msgSentSuccess, setMsgSentSuccess] = useState(false);
+  const [msgError, setMsgError] = useState('');
+
   useEffect(() => {
     if (!slug) return;
     apiFetch<PublicRabbitryPayload>(`/public/rabbitry/${slug}`)
-      .then(setData)
+      .then((res) => {
+        setData(res);
+        setIsFollowing(Boolean(res.rabbitry.isFollowing));
+        setFollowersCount(res.rabbitry.followersCount || 0);
+      })
       .catch((e) => setError(e.message));
   }, [slug]);
+
+  async function handleToggleConnect() {
+    if (!data || !user) return;
+    const res = await apiFetch<{ following: boolean; followersCount: number }>(
+      `/community/connect/${data.rabbitry.userId}`,
+      { method: 'POST' }
+    );
+    setIsFollowing(res.following);
+    setFollowersCount(res.followersCount);
+  }
+
+  function openMessageModal(prefill?: string) {
+    setMsgSentSuccess(false);
+    setMsgError('');
+    setMsgBody(prefill || '');
+    setShowMessageModal(true);
+  }
+
+  async function handleSendMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data || !msgBody.trim()) return;
+    setSendingMsg(true);
+    setMsgError('');
+    try {
+      if (user && user.id !== data.rabbitry.userId) {
+        // Signed-in breeder -> instant Direct Message
+        await apiFetch('/community/messages', {
+          method: 'POST',
+          body: JSON.stringify({
+            recipientUserId: data.rabbitry.userId,
+            body: msgBody.trim(),
+          }),
+        });
+      } else {
+        // Guest visitor -> Public Inquiry to breeder's Messages inbox
+        await apiFetch(`/public/rabbitry/${data.rabbitry.slug}/inquire`, {
+          method: 'POST',
+          body: JSON.stringify({
+            senderName: guestName.trim(),
+            senderEmail: guestEmail.trim(),
+            senderPhone: guestPhone.trim(),
+            body: msgBody.trim(),
+          }),
+        });
+      }
+      setMsgSentSuccess(true);
+      setMsgBody('');
+    } catch (err: any) {
+      setMsgError(err.message || 'Could not send message');
+    } finally {
+      setSendingMsg(false);
+    }
+  }
 
   if (error) {
     return <div className="min-h-screen flex items-center justify-center text-stone-600">{error}</div>;
@@ -57,51 +151,164 @@ export function PublicRabbitryPage() {
   }
 
   const { rabbitry, availableRabbits, posts = [] } = data;
+  const isOwner = Boolean(user && user.id === rabbitry.userId);
+  const initials = (rabbitry.name || 'RT').trim().slice(0, 2).toUpperCase();
 
   return (
     <div className="min-h-screen bg-[#F6F5F0]">
-      <header className="bg-[#1B4332] text-white py-10 px-4">
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-3">
-            <div className="text-xs uppercase tracking-widest text-[#B7E4C7] font-bold">
-              RabbitTree Breeder Showcase {rabbitry.arbaNumber ? `• ARBA #${rabbitry.arbaNumber}` : ''}
+      {/* Top Bar */}
+      <nav className="bg-white/90 backdrop-blur-xs border-b border-[#E5E2D8] sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 h-12 flex items-center justify-between text-xs">
+          <Link to={user ? '/community' : '/'} className="font-extrabold text-[#1B4332] flex items-center gap-1.5">
+            🐇 RabbitTree
+          </Link>
+          <div className="flex items-center gap-3">
+            <Link to="/marketplace" className="font-semibold text-stone-600 hover:text-[#1B4332]">
+              Marketplace
+            </Link>
+            {user ? (
+              <Link to="/community" className="px-3 py-1 rounded-lg bg-[#EDF6F0] text-[#1B4332] font-bold">
+                Back to Community
+              </Link>
+            ) : (
+              <Link to="/login" className="px-3 py-1 rounded-lg bg-[#1B4332] text-white font-bold">
+                Sign Up Free
+              </Link>
+            )}
+          </div>
+        </div>
+      </nav>
+
+      {/* Social Media Cover + Profile Hero */}
+      <div className="max-w-5xl mx-auto px-4 pt-5">
+        <div className="bg-white rounded-3xl border border-[#E5E2D8] overflow-hidden shadow-xs">
+          {/* Cover Photo */}
+          <div
+            className="h-44 sm:h-56 bg-gradient-to-r from-[#1B4332] via-[#2D6A4F] to-[#40916C] bg-cover bg-center relative"
+            style={rabbitry.coverUrl ? { backgroundImage: `url(${apiUrl(rabbitry.coverUrl)})` } : undefined}
+          >
+            {rabbitry.arbaNumber && (
+              <span className="absolute top-4 right-4 px-3 py-1 rounded-full bg-black/50 backdrop-blur-xs text-white text-[11px] font-bold">
+                ARBA #{rabbitry.arbaNumber}
+              </span>
+            )}
+          </div>
+
+          {/* Profile Avatar, Bio, Stats, & Actions */}
+          <div className="px-6 pb-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14 mb-4">
+              <div className="flex items-end gap-4">
+                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full ring-4 ring-white bg-[#EDF6F0] overflow-hidden shadow-md flex items-center justify-center shrink-0">
+                  {rabbitry.avatarUrl ? (
+                    <img src={apiUrl(rabbitry.avatarUrl)} alt={rabbitry.name} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-2xl sm:text-3xl font-extrabold text-[#1B4332]">{initials}</span>
+                  )}
+                </div>
+                <div className="pb-1 min-w-0">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1C241E] leading-tight">{rabbitry.name}</h1>
+                  <div className="text-xs text-stone-500 mt-0.5">
+                    {rabbitry.ownerName} {rabbitry.prefix ? `• Prefix "${rabbitry.prefix}"` : ''}
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2">
+                {isOwner ? (
+                  <Link
+                    to="/settings"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Edit Profile &amp; Photos
+                  </Link>
+                ) : (
+                  <>
+                    {user && (
+                      <button
+                        onClick={handleToggleConnect}
+                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                          isFollowing
+                            ? 'bg-[#EDF6F0] text-[#1B4332] border border-[#B7E4C7]'
+                            : 'bg-stone-900 hover:bg-stone-800 text-white'
+                        }`}
+                      >
+                        {isFollowing ? (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5" /> Connected
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" /> Connect
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => openMessageModal()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer shadow-xs"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" /> Message Rabbitry
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-            <h1 className="text-3xl font-bold">{rabbitry.name}</h1>
-            {rabbitry.bio && <p className="text-sm text-[#D8F3DC] max-w-2xl">{rabbitry.bio}</p>}
-            <div className="flex flex-wrap gap-4 text-xs text-[#D8F3DC] pt-1">
+
+            {/* Bio */}
+            {rabbitry.bio && (
+              <p className="text-sm text-stone-700 max-w-3xl leading-relaxed">{rabbitry.bio}</p>
+            )}
+
+            {/* Breeds Raised Pills */}
+            {rabbitry.breeds && rabbitry.breeds.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-3">
+                {rabbitry.breeds.map((b) => (
+                  <span key={b} className="px-2.5 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332] text-xs font-semibold">
+                    🐇 {b}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Meta + Follower Stats */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-stone-600 mt-4 pt-4 border-t border-stone-100">
+              <span className="inline-flex items-center gap-1 font-semibold text-[#1C241E]">
+                <Users className="w-3.5 h-3.5 text-[#1B4332]" />
+                <strong>{followersCount}</strong> followers · <strong>{rabbitry.followingCount || 0}</strong> following
+              </span>
               {rabbitry.location && (
                 <span className="inline-flex items-center gap-1">
-                  <MapPin className="w-3.5 h-3.5" /> {rabbitry.location}
+                  <MapPin className="w-3.5 h-3.5 text-stone-400" /> {rabbitry.location}
                 </span>
               )}
               {rabbitry.email && (
-                <a href={`mailto:${rabbitry.email}`} className="inline-flex items-center gap-1 hover:underline">
-                  <Mail className="w-3.5 h-3.5" /> {rabbitry.email}
+                <a href={`mailto:${rabbitry.email}`} className="inline-flex items-center gap-1 hover:text-[#1B4332] hover:underline">
+                  <Mail className="w-3.5 h-3.5 text-stone-400" /> {rabbitry.email}
                 </a>
               )}
               {rabbitry.phone && (
                 <span className="inline-flex items-center gap-1">
-                  <Phone className="w-3.5 h-3.5" /> {rabbitry.phone}
+                  <Phone className="w-3.5 h-3.5 text-stone-400" /> {rabbitry.phone}
                 </span>
               )}
-              <span className="inline-flex items-center gap-1">
-                <Users className="w-3.5 h-3.5" /> {rabbitry.followersCount || 0} connected
-              </span>
+              {rabbitry.website && (
+                <a
+                  href={rabbitry.website.startsWith('http') ? rabbitry.website : `https://${rabbitry.website}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[#1B4332] font-semibold hover:underline"
+                >
+                  <Globe className="w-3.5 h-3.5" /> Website
+                </a>
+              )}
             </div>
           </div>
-
-          {user && user.id !== rabbitry.userId && (
-            <Link
-              to={`/community?tab=messages&message=${rabbitry.userId}`}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#D8F3DC] text-[#1B4332] text-xs font-bold hover:bg-white shrink-0"
-            >
-              <MessageSquare className="w-4 h-4" /> Message Rabbitry
-            </Link>
-          )}
         </div>
-      </header>
+      </div>
 
-      <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
+      {/* Main Content Tabs: For Sale & Barn Posts */}
+      <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         <div className="flex gap-2 border-b border-[#E5E2D8] pb-3">
           <button
             onClick={() => setActiveTab('sales')}
@@ -124,8 +331,18 @@ export function PublicRabbitryPage() {
         {activeTab === 'sales' && (
           <>
             {availableRabbits.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-10 text-center text-stone-500 text-sm">
-                No rabbits are currently listed for sale. Reach out directly to join our waitlist!
+              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-10 text-center space-y-3">
+                <p className="text-stone-600 text-sm">
+                  No rabbits are currently listed for sale. Message {rabbitry.name} to join their waitlist!
+                </p>
+                {!isOwner && (
+                  <button
+                    onClick={() => openMessageModal(`Hi ${rabbitry.name}, I'd love to ask about upcoming litters or your waitlist!`)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" /> Send Waitlist Inquiry
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -158,12 +375,42 @@ export function PublicRabbitryPage() {
                         </p>
                         {r.notes && <p className="text-xs text-stone-600 mt-2">{r.notes}</p>}
                       </div>
-                      <Link
-                        to={`/p/${r.shareToken}`}
-                        className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC]"
-                      >
-                        <GitFork className="w-3.5 h-3.5" /> View 8-Gen Pedigree
-                      </Link>
+
+                      <div className="space-y-1.5">
+                        {r.isPedigreePublic === false ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMessageModal(
+                                `Hi ${rabbitry.name}, could you share the pedigree for ${r.prefix ? `${r.prefix} ` : ''}${r.name}?`
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-stone-100 text-stone-700 text-xs font-bold hover:bg-stone-200 cursor-pointer"
+                          >
+                            <Lock className="w-3.5 h-3.5" /> Pedigree Private — Request
+                          </button>
+                        ) : (
+                          <Link
+                            to={`/p/${r.shareToken}`}
+                            className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC]"
+                          >
+                            <GitFork className="w-3.5 h-3.5" /> View 8-Gen Pedigree
+                          </Link>
+                        )}
+                        {!isOwner && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMessageModal(
+                                `Hi ${rabbitry.name}, I'm interested in ${r.prefix ? `${r.prefix} ` : ''}${r.name} (${r.breed}). Is this rabbit still available?`
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl border border-[#E5E2D8] text-[#1C241E] text-xs font-bold hover:bg-stone-50 cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 text-[#1B4332]" /> Inquire About Rabbit
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -181,7 +428,7 @@ export function PublicRabbitryPage() {
             ) : (
               <div className="grid md:grid-cols-2 gap-4">
                 {posts.map((p) => (
-                  <div key={p.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-2">
+                  <div key={p.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-2.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold uppercase text-[#1B4332]">
                         {p.breedTag ? `#${p.breedTag}` : p.postType.replace('_', ' ')}
@@ -189,10 +436,18 @@ export function PublicRabbitryPage() {
                       <span className="text-stone-400">{p.createdAt.slice(0, 10)}</span>
                     </div>
                     {p.title && <h3 className="font-bold text-sm text-[#1C241E]">{p.title}</h3>}
-                    <p className="text-xs text-stone-600 whitespace-pre-wrap">{p.body}</p>
+                    <p className="text-xs text-stone-700 whitespace-pre-wrap leading-relaxed">{p.body}</p>
                     {p.photoUrl && (
-                      <img src={apiUrl(p.photoUrl)} alt={p.title || 'Post'} className="rounded-xl max-h-56 w-full object-cover" />
+                      <img src={apiUrl(p.photoUrl)} alt={p.title || 'Post'} className="rounded-xl max-h-60 w-full object-cover" />
                     )}
+                    <div className="pt-2 border-t border-stone-100 flex items-center gap-4 text-[11px] text-stone-500">
+                      <span className="inline-flex items-center gap-1">
+                        <Heart className="w-3.5 h-3.5" /> {p.likesCount}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <MessageCircle className="w-3.5 h-3.5" /> {p.commentsCount}
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -200,6 +455,133 @@ export function PublicRabbitryPage() {
           </>
         )}
       </main>
+
+      {/* MESSAGE PUBLIC PROFILE MODAL (Works for both Signed-In Breeders & Guests!) */}
+      {showMessageModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-full bg-[#EDF6F0] overflow-hidden flex items-center justify-center shrink-0">
+                  {rabbitry.avatarUrl ? (
+                    <img src={apiUrl(rabbitry.avatarUrl)} alt={rabbitry.name} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-xs font-bold text-[#1B4332]">{initials}</span>
+                  )}
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm text-[#1C241E]">Message {rabbitry.name}</h3>
+                  <p className="text-[11px] text-stone-500">
+                    {user ? 'Sends directly to their RabbitTree Messages inbox' : 'Delivered directly to the breeder\'s RabbitTree inbox'}
+                  </p>
+                </div>
+              </div>
+              <button onClick={() => setShowMessageModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {msgSentSuccess ? (
+              <div className="rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] p-5 text-center space-y-3">
+                <CheckCircle2 className="w-8 h-8 text-[#1B4332] mx-auto" />
+                <div className="font-bold text-sm text-[#1C241E]">Message Sent!</div>
+                <p className="text-xs text-stone-600">
+                  Your message has been delivered to <strong>{rabbitry.name}</strong>.
+                </p>
+                <div className="flex justify-center gap-2 pt-1">
+                  {user && (
+                    <Link
+                      to={`/community?tab=messages&message=${rabbitry.userId}`}
+                      className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold"
+                    >
+                      Open Full Chat →
+                    </Link>
+                  )}
+                  <button
+                    onClick={() => setShowMessageModal(false)}
+                    className="px-4 py-2 rounded-xl border border-stone-300 bg-white text-xs font-semibold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSendMessage} className="space-y-3">
+                {msgError && (
+                  <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                    {msgError}
+                  </div>
+                )}
+
+                {!user && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-stone-700 mb-1">Your Name *</label>
+                      <input
+                        required
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Jane Doe"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">Email</label>
+                        <input
+                          type="email"
+                          value={guestEmail}
+                          onChange={(e) => setGuestEmail(e.target.value)}
+                          placeholder="you@email.com"
+                          className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">Phone</label>
+                        <input
+                          value={guestPhone}
+                          onChange={(e) => setGuestPhone(e.target.value)}
+                          placeholder="555-0199"
+                          className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Message *</label>
+                  <textarea
+                    required
+                    rows={4}
+                    value={msgBody}
+                    onChange={(e) => setMsgBody(e.target.value)}
+                    placeholder={`Write your message to ${rabbitry.name}...`}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowMessageModal(false)}
+                    className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={sendingMsg || !msgBody.trim()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" /> {sendingMsg ? 'Sending...' : 'Send Message'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,9 @@
 import { Router } from 'express';
+import jwt from 'jsonwebtoken';
 import { analyzePedigree, buildPedigreeTree, type Rabbit } from '@rabbittree/shared';
 import type { DB } from '../db.js';
+import { config } from '../config.js';
+import { newId } from '../auth.js';
 import { mapRabbit, mapSettings } from '../mappers.js';
 
 function icsEscape(str: string): string {
@@ -10,12 +13,40 @@ function icsEscape(str: string): string {
 export function createPublicRouter(db: DB): Router {
   const router = Router();
 
-  // Shareable 8-generation digital web pedigree (public link)
+  // Shareable 8-generation digital web pedigree (respects Private / Public setting!)
   router.get('/public/pedigree/:shareToken', (req, res) => {
     const rootRow = db.prepare('SELECT * FROM rabbits WHERE share_token = ?').get(req.params.shareToken) as any;
     if (!rootRow) {
       res.status(404).json({ error: 'Shared pedigree not found' });
       return;
+    }
+
+    const settingsRow = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(rootRow.user_id);
+    const settings = settingsRow ? mapSettings(settingsRow) : null;
+
+    // Enforce Private pedigree unless the authenticated owner is viewing it
+    if (rootRow.is_pedigree_public === 0) {
+      let viewerId: string | null = null;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
+          viewerId = payload.sub;
+        } catch {
+          viewerId = null;
+        }
+      }
+      if (viewerId !== rootRow.user_id) {
+        res.status(403).json({
+          error: 'This pedigree is set to Private by the breeder.',
+          isPrivate: true,
+          rabbitName: `${rootRow.prefix ? `${rootRow.prefix} ` : ''}${rootRow.name}`,
+          rabbitry: settings
+            ? { name: settings.name, slug: settings.slug, ownerName: settings.ownerName, location: settings.location }
+            : null,
+        });
+        return;
+      }
     }
 
     const generations = Math.min(8, Math.max(2, Number(req.query.generations || 8)));
@@ -31,9 +62,6 @@ export function createPublicRouter(db: DB): Router {
     const tree = buildPedigreeTree(root.id, map, generations);
     const analysis = analyzePedigree(root.sireId, root.damId, map, 6);
 
-    const settingsRow = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(rootRow.user_id);
-    const settings = settingsRow ? mapSettings(settingsRow) : null;
-
     res.json({
       rabbit: root,
       tree,
@@ -48,6 +76,7 @@ export function createPublicRouter(db: DB): Router {
             website: settings.website,
             email: settings.email,
             phone: settings.phone,
+            avatarUrl: settings.avatarUrl,
             weightUnit: settings.weightUnit,
             slug: settings.slug,
           }
@@ -180,6 +209,27 @@ export function createPublicRouter(db: DB): Router {
     const followersCount = Number(
       (db.prepare('SELECT COUNT(*) as c FROM rabbitry_connections WHERE following_user_id = ?').get(settings.userId) as any)?.c || 0
     );
+    const followingCount = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM rabbitry_connections WHERE follower_user_id = ?').get(settings.userId) as any)?.c || 0
+    );
+    const breeds = db
+      .prepare("SELECT DISTINCT breed FROM rabbits WHERE user_id = ? AND origin != 'external' AND breed != '' LIMIT 8")
+      .all(settings.userId)
+      .map((b: any) => b.breed);
+
+    let isFollowing = false;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
+        const rel = db
+          .prepare('SELECT 1 FROM rabbitry_connections WHERE follower_user_id = ? AND following_user_id = ?')
+          .get(payload.sub, settings.userId);
+        isFollowing = Boolean(rel);
+      } catch {
+        isFollowing = false;
+      }
+    }
 
     res.json({
       rabbitry: {
@@ -194,13 +244,48 @@ export function createPublicRouter(db: DB): Router {
         email: settings.email,
         phone: settings.phone,
         bio: settings.bio,
+        avatarUrl: settings.avatarUrl,
+        coverUrl: settings.coverUrl,
         weightUnit: settings.weightUnit,
         currency: settings.currency,
         followersCount,
+        followingCount,
+        isFollowing,
+        breeds,
       },
       availableRabbits,
       posts,
     });
+  });
+
+  // Public guest inquiry / message to any public rabbitry profile
+  router.post('/public/rabbitry/:slug/inquire', (req, res) => {
+    const settingsRow = db
+      .prepare('SELECT user_id, name FROM rabbitry_settings WHERE slug = ? AND public_profile_enabled = 1')
+      .get(req.params.slug) as any;
+    if (!settingsRow) {
+      res.status(404).json({ error: 'Rabbitry profile not found or private' });
+      return;
+    }
+
+    const senderName = String(req.body?.senderName || '').trim();
+    const senderEmail = String(req.body?.senderEmail || '').trim();
+    const senderPhone = String(req.body?.senderPhone || '').trim();
+    const bodyText = String(req.body?.body || '').trim();
+
+    if (!senderName || !bodyText) {
+      res.status(400).json({ error: 'Your name and message are required' });
+      return;
+    }
+
+    const id = newId('inq');
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO public_inquiries (id, recipient_user_id, sender_name, sender_email, sender_phone, body, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, settingsRow.user_id, senderName.slice(0, 120), senderEmail.slice(0, 160), senderPhone.slice(0, 40), bodyText.slice(0, 2000), now);
+
+    res.status(201).json({ ok: true, id });
   });
 
   // RFC 5545 iCalendar (.ics) subscription feed for Apple / Google / Outlook Calendar sync

@@ -97,15 +97,15 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   },
   {
     id: 'community-connect',
-    title: 'Rabbitry Posts, Breeder Network & Messaging',
-    badge: 'Community',
+    title: 'Rabbitry Social Feed, Profiles & Messaging',
+    badge: 'Updated',
     category: 'Business & Mobile',
     summary:
-      'Share barn updates, litter announcements, show wins, and available rabbits — follow other rabbitries and message breeders directly.',
+      'Customize your rabbitry profile with a profile picture, cover banner, and bio — share posts across Breed Groups, follow breeders, and receive messages right from your public profile.',
     highlights: [
-      'Browse the All Breeds feed or jump into Breed-Specific Groups (Holland Lop, Mini Rex, New Zealand, 50+ ARBA breeds)',
-      'Publish posts with photos and clickable linked rabbit cards (with live 8-gen pedigrees)',
-      'Connect with other rabbitries in the Breeder Directory and message breeders directly',
+      'Social-style Rabbitry Profiles with custom profile pictures, cover banners, bios, and follower counts',
+      'All Breeds feed plus 50+ ARBA Breed Groups with likes, comments, and attached rabbit cards',
+      'Message any public profile — works for both signed-in breeders and public buyer inquiries',
     ],
     route: '/community',
     isNew: true,
@@ -141,15 +141,15 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   },
   {
     id: 'pedigrees-coi',
-    title: '4–8 Generation Pedigrees & Wright COI',
+    title: '4–8 Generation Pedigrees, Privacy & Wright COI',
     badge: 'ARBA Ready',
     category: 'Genetics & Pedigrees',
     summary:
-      'Build interactive pedigrees up to 8 generations deep, print branded 4-generation ARBA PDF certificates, and share live web links.',
+      'Build interactive pedigrees up to 8 generations deep, toggle every pedigree Public or Private, print branded 4-gen ARBA PDFs, and share live web links.',
     highlights: [
+      'Per-rabbit Public / Private pedigree privacy toggle for complete lineage control',
       'Automatic Wright Coefficient of Inbreeding (COI %) & shared ancestor list',
-      'Inline "+ Add" buttons right on empty pedigree slots for fast entry',
-      'One-click JSON pedigree transfers between RabbitTree breeders',
+      'Inline "+ Add" buttons right on empty pedigree slots & one-click JSON transfers',
     ],
     route: '/pedigrees',
   },
@@ -268,6 +268,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 ];
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.9.0',
+    date: '2026-12-06',
+    title: 'Social Media Rabbitry Profiles, Public Profile Messaging & Pedigree Privacy',
+    items: [
+      'Upgraded Community & Public Profiles with custom Profile Pictures (avatars), Cover Banners, Bios, and social profile cards',
+      'Enabled direct messaging on every public rabbitry profile (/r/slug) for both signed-in breeders and guest buyer inquiries',
+      'Added Public / Private privacy controls on every rabbit pedigree so breeders choose which pedigrees are shareable online',
+    ],
+  },
   {
     version: '0.8.0',
     date: '2026-12-06',

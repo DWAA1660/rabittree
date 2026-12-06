@@ -32,6 +32,7 @@ function makeRabbit(overrides: Partial<Rabbit> & { id: string; name: string }): 
     litterId: null,
     priceCents: null,
     isPublicForSale: false,
+    isPedigreePublic: true,
     photoUrl: null,
     notes: '',
     shareToken: `tok-${overrides.id}`,

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Check, Download, ExternalLink, Save, Upload } from 'lucide-react';
+import { Calendar, Camera, Check, Download, ExternalLink, Save, Upload } from 'lucide-react';
 import type { RabbitrySettings } from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -10,6 +10,22 @@ export function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [restoreMsg, setRestoreMsg] = useState('');
+
+  async function handleProfileImageUpload(kind: 'avatar' | 'cover', e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    try {
+      const fd = new FormData();
+      fd.append('photo', file);
+      const updated = await apiFetch<RabbitrySettings>(`/settings/${kind}`, { method: 'POST', body: fd });
+      setSettings(updated);
+      setForm(updated);
+    } catch (err: any) {
+      setError(err.message || 'Upload failed');
+    }
+    e.target.value = '';
+  }
 
   async function handleRestoreBackup(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -65,8 +81,37 @@ export function SettingsPage() {
       </div>
 
       <form onSubmit={handleSave} className="bg-white rounded-2xl border border-[#E5E2D8] p-6 space-y-4">
-        <h2 className="font-bold text-base text-[#1C241E]">Rabbitry Profile & Pedigree Header</h2>
+        <h2 className="font-bold text-base text-[#1C241E]">Rabbitry Profile, Avatar &amp; Cover Banner</h2>
         {error && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs">{error}</div>}
+
+        {/* Social Cover & Profile Picture Uploader */}
+        <div className="rounded-2xl overflow-hidden border border-stone-200 bg-stone-50">
+          <div className="h-28 bg-gradient-to-r from-[#1B4332] to-[#2D6A4F] relative">
+            {form.coverUrl && (
+              <img src={apiUrl(form.coverUrl)} alt="Cover banner" className="w-full h-full object-cover" />
+            )}
+            <label className="absolute right-3 bottom-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/55 hover:bg-black/75 text-white text-[11px] font-semibold cursor-pointer">
+              <Camera className="w-3.5 h-3.5" /> Change Cover
+              <input type="file" accept="image/*" onChange={(e) => handleProfileImageUpload('cover', e)} className="hidden" />
+            </label>
+          </div>
+          <div className="px-4 pb-4 flex items-end gap-3 -mt-8 relative">
+            <label className="relative group w-16 h-16 rounded-2xl border-4 border-white bg-[#EDF6F0] text-[#1B4332] font-extrabold text-xl flex items-center justify-center overflow-hidden shadow-sm cursor-pointer shrink-0">
+              {form.avatarUrl ? (
+                <img src={apiUrl(form.avatarUrl)} alt="Profile avatar" className="w-full h-full object-cover" />
+              ) : (
+                form.name.slice(0, 2).toUpperCase()
+              )}
+              <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
+                <Camera className="w-4 h-4" />
+              </span>
+              <input type="file" accept="image/*" onChange={(e) => handleProfileImageUpload('avatar', e)} className="hidden" />
+            </label>
+            <div className="pt-8 text-xs text-stone-600">
+              Click your profile picture or cover banner to upload custom branding shown on your Community posts and Public Profile.
+            </div>
+          </div>
+        </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
           <div>
