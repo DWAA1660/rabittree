@@ -5,9 +5,9 @@ export function OcrImportPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold text-[#1C241E]">OCR Photo Auto-Import</h1>
+        <h1 className="text-2xl font-bold text-[#1C241E]">OCR &amp; Multi-Format Pedigree Import</h1>
         <p className="text-sm text-stone-600">
-          Photograph or upload paper pedigrees and cage cards to automatically extract rabbit details, tattoos, weights, genotypes, and multi-generation ancestors directly into your herd.
+          Import pedigrees from PDFs (digital or scanned), phone photos, screenshots, CSV/TSV spreadsheets, HTML certificates, or JSON — preview every rabbit visually and edit any field before importing into your herd.
         </p>
       </div>
       <OcrPhotoImport />

@@ -233,10 +233,10 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     const now = new Date().toISOString();
     const insertStmt = db.prepare(`
       INSERT INTO rabbits (
-        id, user_id, prefix, name, tattoo, registration_number, gc_number,
+        id, user_id, prefix, name, breeder_name, tattoo, registration_number, gc_number,
         sex, breed, variety, genotype, dob, weight_grams, cage, status, origin,
         sire_id, dam_id, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertWeight = db.prepare(
       'INSERT INTO weight_logs (id, rabbit_id, weight_grams, recorded_at, notes) VALUES (?, ?, ?, ?, ?)'
@@ -257,6 +257,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
           uid,
           String(node.prefix || '').trim(),
           String(node.name).trim(),
+          String(node.breederName || '').trim(),
           String(node.tattoo || '').trim(),
           String(node.registrationNumber || '').trim(),
           String(node.gcNumber || '').trim(),
@@ -296,6 +297,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
         db.prepare(`
           UPDATE rabbits SET
             sire_id = ?, dam_id = ?,
+            breeder_name = CASE WHEN breeder_name = '' THEN ? ELSE breeder_name END,
             tattoo = CASE WHEN tattoo = '' THEN ? ELSE tattoo END,
             registration_number = CASE WHEN registration_number = '' THEN ? ELSE registration_number END,
             gc_number = CASE WHEN gc_number = '' THEN ? ELSE gc_number END,
@@ -307,6 +309,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
         `).run(
           sireId,
           damId,
+          String(rootNode.breederName || '').trim(),
           String(rootNode.tattoo || '').trim(),
           String(rootNode.registrationNumber || '').trim(),
           String(rootNode.gcNumber || '').trim(),
@@ -342,13 +345,13 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
 
     db.prepare(`
       INSERT INTO rabbits (
-        id, user_id, prefix, name, tattoo, registration_number, gc_number,
+        id, user_id, prefix, name, breeder_name, tattoo, registration_number, gc_number,
         sex, breed, variety, genotype, dob, acquired_date, weight_grams,
         cage, status, origin, sire_id, dam_id, litter_id, price_cents,
         is_public_for_sale, is_pedigree_public, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      id, req.userId, d.prefix, d.name, d.tattoo, d.registrationNumber, d.gcNumber,
+      id, req.userId, d.prefix, d.name, d.breederName, d.tattoo, d.registrationNumber, d.gcNumber,
       d.sex, d.breed, d.variety, d.genotype, d.dob, d.acquiredDate, d.weightGrams,
       d.cage, d.status, d.origin, d.sireId, d.damId, d.litterId, d.priceCents,
       d.isPublicForSale ? 1 : 0, d.isPedigreePublic === false ? 0 : 1, d.notes, newToken(), now, now
@@ -453,7 +456,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
 
     db.prepare(`
       UPDATE rabbits SET
-        prefix = ?, name = ?, tattoo = ?, registration_number = ?, gc_number = ?,
+        prefix = ?, name = ?, breeder_name = ?, tattoo = ?, registration_number = ?, gc_number = ?,
         sex = ?, breed = ?, variety = ?, genotype = ?, dob = ?, acquired_date = ?,
         weight_grams = ?, cage = ?, status = ?, origin = ?, sire_id = ?, dam_id = ?,
         price_cents = ?, is_public_for_sale = ?, is_pedigree_public = ?, notes = ?, updated_at = ?
@@ -461,6 +464,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     `).run(
       d.prefix ?? existing.prefix,
       d.name ?? existing.name,
+      d.breederName !== undefined ? d.breederName : (existing.breeder_name || ''),
       d.tattoo ?? existing.tattoo,
       d.registrationNumber ?? existing.registration_number,
       d.gcNumber ?? existing.gc_number,
@@ -773,14 +777,15 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       const now = new Date().toISOString();
       db.prepare(`
         INSERT INTO rabbits (
-          id, user_id, prefix, name, tattoo, registration_number, gc_number,
+          id, user_id, prefix, name, breeder_name, tattoo, registration_number, gc_number,
           sex, breed, variety, genotype, dob, weight_grams, status, origin,
           notes, share_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         parentId, uid,
         String(req.body?.prefix || ''),
         name,
+        String(req.body?.breederName || ''),
         String(req.body?.tattoo || ''),
         String(req.body?.registrationNumber || ''),
         String(req.body?.gcNumber || ''),

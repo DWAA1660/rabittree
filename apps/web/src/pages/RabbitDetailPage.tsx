@@ -11,7 +11,6 @@ import {
   Globe,
   Lock,
   Pencil,
-  Printer,
   Scale,
   ScanLine,
   Trash2,
@@ -43,7 +42,7 @@ import {
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { PedigreeTree } from '../components/PedigreeTree';
+import { PedigreeCertificate } from '../components/PedigreeCertificate';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RabbitPhotoLog } from '../components/RabbitPhotoLog';
 
@@ -87,6 +86,7 @@ export function RabbitDetailPage() {
   const [ancestorForm, setAncestorForm] = useState({
     prefix: '',
     name: '',
+    breederName: '',
     tattoo: '',
     variety: '',
     genotype: '',
@@ -130,6 +130,7 @@ export function RabbitDetailPage() {
     setEditForm({
       prefix: r.prefix,
       name: r.name,
+      breederName: r.breederName || '',
       tattoo: r.tattoo,
       registrationNumber: r.registrationNumber,
       gcNumber: r.gcNumber,
@@ -166,6 +167,7 @@ export function RabbitDetailPage() {
       body: JSON.stringify({
         prefix: editForm.prefix,
         name: editForm.name,
+        breederName: editForm.breederName,
         tattoo: editForm.tattoo,
         registrationNumber: editForm.registrationNumber,
         gcNumber: editForm.gcNumber,
@@ -240,7 +242,7 @@ export function RabbitDetailPage() {
       }),
     });
     setAncestorTarget(null);
-    setAncestorForm({ prefix: '', name: '', tattoo: '', variety: '', genotype: '', registrationNumber: '', gcNumber: '' });
+    setAncestorForm({ prefix: '', name: '', breederName: '', tattoo: '', variety: '', genotype: '', registrationNumber: '', gcNumber: '' });
     load();
   }
 
@@ -385,6 +387,7 @@ export function RabbitDetailPage() {
           </p>
 
           <div className="mt-3 flex flex-wrap gap-3 text-xs text-stone-600">
+            {rabbit.breederName && <span>Breeder: <strong className="text-stone-900">{rabbit.breederName}</strong></span>}
             {rabbit.tattoo && <span>Tattoo: <strong className="font-mono text-stone-900">{rabbit.tattoo}</strong></span>}
             {rabbit.cage && <span>Cage: <strong className="text-stone-900">{rabbit.cage}</strong></span>}
             {rabbit.dob && <span>DOB: <strong className="text-stone-900">{rabbit.dob}</strong></span>}
@@ -601,51 +604,21 @@ export function RabbitDetailPage() {
               >
                 <Download className="w-3.5 h-3.5" /> Transfer JSON
               </button>
-              <button
-                onClick={() => {
-                  setGenerations(4);
-                  setTimeout(() => window.print(), 150);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-semibold cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" /> Print 4-Gen PDF
-              </button>
             </div>
           </div>
 
-          {/* Printable ARBA Pedigree Header */}
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-            <div className="border-b-2 border-[#1B4332] pb-3 mb-4 flex flex-wrap justify-between items-end gap-2">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-widest text-[#1B4332]">
-                  Official Rabbit Pedigree Certificate
-                </div>
-                <div className="text-xl font-bold text-[#1C241E]">{settings?.name || 'RabbitTree Rabbitry'}</div>
-                <div className="text-xs text-stone-600">
-                  {[settings?.ownerName, settings?.location, settings?.arbaNumber ? `ARBA #${settings.arbaNumber}` : '']
-                    .filter(Boolean)
-                    .join(' • ')}
-                </div>
-              </div>
-              <div className="text-right text-xs text-stone-600">
-                <div>{settings?.email}</div>
-                <div>{settings?.phone}</div>
-                <div>Generated {new Date().toISOString().slice(0, 10)}</div>
-              </div>
-            </div>
-
-            <PedigreeTree
-              tree={pedigree.tree}
-              generations={generations}
-              weightUnit={settings?.weightUnit}
-              onAddParent={(childId, role) => setAncestorTarget({ childId, role })}
-            />
-
-            <div className="hidden print:flex justify-between items-end mt-6 pt-4 border-t border-stone-300 text-xs">
-              <div>I certify this pedigree is accurate to the best of my knowledge.</div>
-              <div className="w-56 border-b border-stone-600 text-right pt-4">Breeder Signature</div>
-            </div>
-          </div>
+          <PedigreeCertificate
+            rabbit={rabbit}
+            tree={pedigree.tree}
+            analysis={pedigree.analysis}
+            generations={generations}
+            weightUnit={settings?.weightUnit}
+            rabbitry={settings}
+            onAddParent={(childId, role) => setAncestorTarget({ childId, role })}
+            onBeforePrint={() => {
+              if (generations > 4) setGenerations(4);
+            }}
+          />
         </div>
       )}
 
@@ -907,6 +880,15 @@ export function RabbitDetailPage() {
                   <input value={editForm.tattoo} onChange={(e) => setEditForm({ ...editForm, tattoo: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
                 </div>
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-600 mb-1">Breeder Name / Rabbitry (shown on pedigree)</label>
+                <input
+                  value={editForm.breederName}
+                  onChange={(e) => setEditForm({ ...editForm, breederName: e.target.value })}
+                  placeholder={settings?.name || 'e.g. Meadowbrook Rabbitry'}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-600 mb-1">Sex</label>
@@ -1036,6 +1018,12 @@ export function RabbitDetailPage() {
                   className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
+              <input
+                placeholder="Breeder Name / Rabbitry (optional)"
+                value={ancestorForm.breederName}
+                onChange={(e) => setAncestorForm({ ...ancestorForm, breederName: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
               <div className="grid grid-cols-2 gap-2">
                 <input
                   placeholder="Tattoo"

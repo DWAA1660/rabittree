@@ -14,6 +14,7 @@ function makeRabbit(overrides: Partial<Rabbit> & { id: string; name: string }): 
   return {
     userId: 'u1',
     prefix: '',
+    breederName: '',
     tattoo: overrides.id,
     registrationNumber: '',
     gcNumber: '',

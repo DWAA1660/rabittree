@@ -379,11 +379,11 @@ export function createTransfersRouter(db: DB): Router {
 
     const insertRabbitStmt = db.prepare(`
       INSERT INTO rabbits (
-        id, user_id, prefix, name, tattoo, registration_number, gc_number,
+        id, user_id, prefix, name, breeder_name, tattoo, registration_number, gc_number,
         sex, breed, variety, genotype, dob, acquired_date, weight_grams, cage,
         status, origin, sire_id, dam_id, price_cents, is_public_for_sale, is_pedigree_public,
         photo_url, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const findExistingExternalStmt = db.prepare(`
@@ -428,6 +428,7 @@ export function createTransfersRouter(db: DB): Router {
         uid,
         node.prefix || '',
         node.name,
+        node.breederName || (isRoot ? sellerName : ''),
         node.tattoo || '',
         node.registrationNumber || '',
         node.gcNumber || '',

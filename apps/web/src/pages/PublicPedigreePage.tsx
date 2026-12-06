@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Lock, Printer } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import type { PedigreeAnalysis, PedigreeNode, Rabbit, WeightUnit } from '@rabbittree/shared';
-import { apiFetch, apiUrl, getToken } from '../lib/api';
-import { PedigreeTree } from '../components/PedigreeTree';
+import { apiUrl, getToken } from '../lib/api';
+import { PedigreeCertificate } from '../components/PedigreeCertificate';
 
 interface PublicPedigreePayload {
   rabbit: Rabbit;
@@ -17,6 +17,7 @@ interface PublicPedigreePayload {
     location: string;
     email: string;
     phone: string;
+    avatarUrl?: string | null;
     weightUnit: WeightUnit;
   } | null;
 }
@@ -97,38 +98,18 @@ export function PublicPedigreePage() {
                 {g}-Gen
               </button>
             ))}
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" /> Print / PDF
-            </button>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-6 shadow-xs">
-          <div className="border-b-2 border-[#1B4332] pb-3 mb-4 flex flex-wrap justify-between items-end gap-2">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-widest text-[#1B4332]">
-                Verified Digital Pedigree • COI {data.analysis.coiPercent}%
-              </div>
-              <h1 className="text-2xl font-bold text-[#1C241E]">
-                {data.rabbitry?.name || 'RabbitTree Breeder'}
-              </h1>
-              <div className="text-xs text-stone-600">
-                {[data.rabbitry?.ownerName, data.rabbitry?.location, data.rabbitry?.arbaNumber ? `ARBA #${data.rabbitry.arbaNumber}` : '']
-                  .filter(Boolean)
-                  .join(' • ')}
-              </div>
-            </div>
-            <div className="text-right text-xs text-stone-600">
-              <div>{data.rabbitry?.email}</div>
-              <div>{data.rabbitry?.phone}</div>
-            </div>
-          </div>
-
-          <PedigreeTree tree={data.tree} generations={generations} weightUnit={data.rabbitry?.weightUnit} readOnly />
-        </div>
+        <PedigreeCertificate
+          rabbit={data.rabbit}
+          tree={data.tree}
+          analysis={data.analysis}
+          generations={generations}
+          weightUnit={data.rabbitry?.weightUnit}
+          rabbitry={data.rabbitry}
+          readOnly
+        />
       </div>
     </div>
   );

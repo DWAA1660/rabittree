@@ -1,15 +1,21 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createWorker } from 'tesseract.js';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  Eye,
   FileText,
   GitFork,
+  List,
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   ScanLine,
   Sparkles,
   Trash2,
@@ -17,15 +23,23 @@ import {
 } from 'lucide-react';
 import {
   ARBA_BREEDS,
+  countDraftAncestors,
   createEmptyDraft,
   gramsToLbsOz,
   lbsOzToGrams,
   type OcrLineInput,
   type OcrRabbitDraft,
+  type PedigreeNode,
   type Rabbit,
   type Sex,
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+import { PedigreeTree } from './PedigreeTree';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+type PrepMode = 'contrast' | 'bw' | 'original';
 
 interface ParseResponse {
   pedigree: OcrRabbitDraft;
@@ -35,9 +49,74 @@ interface ParseResponse {
   engine: 'vision-ai' | 'local-ocr';
 }
 
+const POSITION_LABELS: Record<string, string> = {
+  root: 'Subject Rabbit',
+  S: 'Sire (Father)',
+  D: 'Dam (Mother)',
+  SS: "Sire's Sire (Paternal Grandsire)",
+  SD: "Sire's Dam (Paternal Granddam)",
+  DS: "Dam's Sire (Maternal Grandsire)",
+  DD: "Dam's Dam (Maternal Granddam)",
+  SSS: 'SSS (Sire → Sire → Sire)',
+  SSD: 'SSD (Sire → Sire → Dam)',
+  SDS: 'SDS (Sire → Dam → Sire)',
+  SDD: 'SDD (Sire → Dam → Dam)',
+  DSS: 'DSS (Dam → Sire → Sire)',
+  DSD: 'DSD (Dam → Sire → Dam)',
+  DDS: 'DDS (Dam → Dam → Sire)',
+  DDD: 'DDD (Dam → Dam → Dam)',
+};
+
+function positionToPath(pos: string): Array<'sire' | 'dam'> {
+  if (!pos || pos === 'root') return [];
+  return pos
+    .split('')
+    .map((ch) => (ch === 'S' ? 'sire' : 'dam'));
+}
+
+function getNodeByPosition(root: OcrRabbitDraft | null, pos: string): OcrRabbitDraft | null {
+  if (!root) return null;
+  if (!pos || pos === 'root') return root;
+  let cursor: OcrRabbitDraft | null = root;
+  for (const step of positionToPath(pos)) {
+    if (!cursor) return null;
+    cursor = cursor[step];
+  }
+  return cursor;
+}
+
+function draftToPedigreeNode(
+  draft: OcrRabbitDraft | null,
+  generation = 1,
+  position = 'root'
+): PedigreeNode | null {
+  if (!draft) return null;
+  const basePos = position === 'root' ? '' : position;
+  return {
+    id: position,
+    generation,
+    position,
+    prefix: draft.prefix,
+    name: draft.name,
+    breederName: draft.breederName,
+    tattoo: draft.tattoo,
+    registrationNumber: draft.registrationNumber,
+    gcNumber: draft.gcNumber,
+    sex: draft.sex,
+    breed: draft.breed,
+    variety: draft.variety,
+    genotype: draft.genotype,
+    dob: draft.dob,
+    weightGrams: draft.weightGrams,
+    sire: generation < 4 ? draftToPedigreeNode(draft.sire, generation + 1, `${basePos}S`) : null,
+    dam: generation < 4 ? draftToPedigreeNode(draft.dam, generation + 1, `${basePos}D`) : null,
+  };
+}
+
 async function preprocessImage(
   file: Blob,
-  enhanceContrast: boolean
+  prepMode: PrepMode,
+  rotationDeg: number
 ): Promise<{ dataUrl: string; width: number; height: number }> {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -48,32 +127,66 @@ async function preprocessImage(
       el.src = objectUrl;
     });
 
-    // Cap max dimension to 2200px for crisp OCR without slowing mobile browsers
-    const maxDim = 2200;
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const width = Math.round(img.width * scale);
-    const height = Math.round(img.height * scale);
+    // Upscale small screenshots for sharper Tesseract OCR, cap very large photos at 2400px
+    const longest = Math.max(img.width, img.height);
+    let scale = 1;
+    if (longest < 1400) {
+      scale = Math.min(2.2, 1800 / Math.max(1, longest));
+    } else if (longest > 2400) {
+      scale = 2400 / longest;
+    }
+
+    const baseW = Math.round(img.width * scale);
+    const baseH = Math.round(img.height * scale);
+    const normRot = ((rotationDeg % 360) + 360) % 360;
+    const swap = normRot === 90 || normRot === 270;
+    const width = swap ? baseH : baseW;
+    const height = swap ? baseW : baseH;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
 
-    if (enhanceContrast) {
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate((normRot * Math.PI) / 180);
+    ctx.drawImage(img, -baseW / 2, -baseH / 2, baseW, baseH);
+    ctx.restore();
+
+    if (prepMode !== 'original') {
       const imgData = ctx.getImageData(0, 0, width, height);
       const d = imgData.data;
-      const contrast = 1.45;
-      for (let i = 0; i < d.length; i += 4) {
-        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        const boosted = Math.max(0, Math.min(255, (lum - 128) * contrast + 128));
-        d[i] = d[i + 1] = d[i + 2] = boosted;
+
+      if (prepMode === 'contrast') {
+        const contrast = 1.5;
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const boosted = Math.max(0, Math.min(255, (lum - 128) * contrast + 128));
+          d[i] = d[i + 1] = d[i + 2] = boosted;
+        }
+      } else if (prepMode === 'bw') {
+        // Compute mean luminance for smart thresholding on shadowed paper scans
+        let sum = 0;
+        const count = d.length / 4;
+        for (let i = 0; i < d.length; i += 4) {
+          sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        }
+        const threshold = Math.max(95, Math.min(185, (sum / count) * 0.88));
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const val = lum > threshold ? 255 : 0;
+          d[i] = d[i + 1] = d[i + 2] = val;
+        }
       }
+
       ctx.putImageData(imgData, 0, 0);
     }
 
     return {
-      dataUrl: canvas.toDataURL('image/jpeg', 0.92),
+      dataUrl: canvas.toDataURL('image/png'),
       width,
       height,
     };
@@ -82,18 +195,154 @@ async function preprocessImage(
   }
 }
 
+/**
+ * Extract line segments from Tesseract output, splitting wide horizontal lines when words have
+ * large column gaps so multi-column ARBA pedigrees don't glue Sire & Grandsire text together.
+ */
+function extractSplitOcrLines(recognized: any, imageWidth: number): OcrLineInput[] {
+  const results: OcrLineInput[] = [];
+  const gapThreshold = Math.max(36, imageWidth * 0.042);
+  const blocks = recognized?.data?.blocks || [];
+
+  for (const block of blocks) {
+    for (const para of block.paragraphs || []) {
+      for (const line of para.lines || []) {
+        const words = (line.words || []).filter((w: any) => w.text?.trim() && w.bbox);
+        if (words.length >= 2) {
+          let segWords: any[] = [words[0]];
+          for (let i = 1; i < words.length; i++) {
+            const prev = words[i - 1];
+            const curr = words[i];
+            const gap = curr.bbox.x0 - prev.bbox.x1;
+            if (gap > gapThreshold) {
+              results.push({
+                text: segWords.map((w) => w.text.trim()).join(' '),
+                bbox: {
+                  x0: Math.min(...segWords.map((w) => w.bbox.x0)),
+                  y0: Math.min(...segWords.map((w) => w.bbox.y0)),
+                  x1: Math.max(...segWords.map((w) => w.bbox.x1)),
+                  y1: Math.max(...segWords.map((w) => w.bbox.y1)),
+                },
+              });
+              segWords = [curr];
+            } else {
+              segWords.push(curr);
+            }
+          }
+          if (segWords.length > 0) {
+            results.push({
+              text: segWords.map((w) => w.text.trim()).join(' '),
+              bbox: {
+                x0: Math.min(...segWords.map((w) => w.bbox.x0)),
+                y0: Math.min(...segWords.map((w) => w.bbox.y0)),
+                x1: Math.max(...segWords.map((w) => w.bbox.x1)),
+                y1: Math.max(...segWords.map((w) => w.bbox.y1)),
+              },
+            });
+          }
+        } else if (line.text?.trim()) {
+          results.push({ text: line.text.trim(), bbox: line.bbox });
+        }
+      }
+    }
+  }
+  return results;
+}
+
+/**
+ * Load a PDF pedigree: renders page 1 to a crisp image preview AND extracts native PDF text
+ * with exact bounding boxes (or falls back to OCR if the PDF is a scanned photo).
+ */
+async function extractPdfPedigree(file: Blob): Promise<{
+  previewBlob: Blob;
+  width: number;
+  height: number;
+  nativeText: string;
+  nativeLines: OcrLineInput[];
+}> {
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const page = await pdf.getPage(1);
+
+  const baseViewport = page.getViewport({ scale: 1 });
+  const renderScale = Math.min(2.5, Math.max(1.5, 1900 / Math.max(baseViewport.width, baseViewport.height)));
+  const viewport = page.getViewport({ scale: renderScale });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+
+  // Extract native PDF text items with bounding boxes mapped into viewport coordinates
+  const textContent = await page.getTextContent();
+  const rawItems: Array<{ text: string; x0: number; y0: number; x1: number; y1: number }> = [];
+  for (const item of textContent.items as any[]) {
+    const str = String(item.str || '').trim();
+    if (!str || !Array.isArray(item.transform)) continue;
+    const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+    const fontH = Math.hypot(tx[2], tx[3]) || 12;
+    const x0 = tx[4];
+    const y1 = tx[5];
+    const y0 = y1 - fontH;
+    const x1 = x0 + Math.max(10, (item.width || str.length * 6) * renderScale);
+    rawItems.push({ text: str, x0, y0, x1, y1 });
+  }
+
+  // Group items on the same horizontal row & nearby X into clean lines (split across column gaps!)
+  rawItems.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const gapThreshold = Math.max(32, canvas.width * 0.035);
+  const nativeLines: OcrLineInput[] = [];
+  for (const item of rawItems) {
+    const last = nativeLines[nativeLines.length - 1];
+    if (
+      last?.bbox &&
+      Math.abs(item.y0 - last.bbox.y0) < 10 &&
+      item.x0 - last.bbox.x1 < gapThreshold &&
+      item.x0 >= last.bbox.x0 - 8
+    ) {
+      last.text = `${last.text} ${item.text}`.trim();
+      last.bbox.x1 = Math.max(last.bbox.x1, item.x1);
+      last.bbox.y1 = Math.max(last.bbox.y1, item.y1);
+    } else {
+      nativeLines.push({
+        text: item.text,
+        bbox: { x0: item.x0, y0: item.y0, x1: item.x1, y1: item.y1 },
+      });
+    }
+  }
+
+  const previewBlob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to render PDF page'))), 'image/png');
+  });
+
+  return {
+    previewBlob,
+    width: canvas.width,
+    height: canvas.height,
+    nativeText: nativeLines.map((l) => l.text).join('\n'),
+    nativeLines,
+  };
+}
+
 export function OcrPhotoImport() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { settings } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const [existingRabbits, setExistingRabbits] = useState<Rabbit[]>([]);
   const [targetRabbitId, setTargetRabbitId] = useState(searchParams.get('rabbitId') || '');
-  const [showGen4, setShowGen4] = useState(false);
 
+  const [sourceBlob, setSourceBlob] = useState<Blob | null>(null);
+  const [sourceName, setSourceName] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [enhanceContrast, setEnhanceContrast] = useState(true);
+  const [prepMode, setPrepMode] = useState<PrepMode>('contrast');
+  const [rotation, setRotation] = useState(0);
   const [batchMode, setBatchMode] = useState(false);
 
   const [scanning, setScanning] = useState(false);
@@ -105,8 +354,10 @@ export function OcrPhotoImport() {
   const [draft, setDraft] = useState<OcrRabbitDraft | null>(null);
   const [meta, setMeta] = useState<{ mode: string; engine: string; warnings: string[] } | null>(null);
 
-  const [weightLbs, setWeightLbs] = useState('');
-  const [weightOz, setWeightOz] = useState('');
+  // Interactive visual preview & selected rabbit editor state
+  const [editorView, setEditorView] = useState<'tree' | 'list'>('tree');
+  const [selectedPosition, setSelectedPosition] = useState<string>('root');
+  const [previewGens, setPreviewGens] = useState<number>(4);
 
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
@@ -126,7 +377,7 @@ export function OcrPhotoImport() {
           const blob = item.getAsFile();
           if (blob) {
             e.preventDefault();
-            handleImageFile(blob);
+            handleAnyFile(blob, 'pasted-screenshot.png');
           }
           break;
         }
@@ -134,34 +385,20 @@ export function OcrPhotoImport() {
     }
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [enhanceContrast]);
+  }, [prepMode]);
 
-  function applyDraft(pedigree: OcrRabbitDraft) {
-    setDraft(pedigree);
-    if (pedigree.weightGrams && pedigree.weightGrams > 0) {
-      const { lbs, oz } = gramsToLbsOz(pedigree.weightGrams);
-      setWeightLbs(String(lbs));
-      setWeightOz(String(oz));
-    } else {
-      setWeightLbs('');
-      setWeightOz('');
-    }
-  }
-
-  async function handleImageFile(file: Blob) {
+  async function runOcrOnImageBlob(blob: Blob, mode: PrepMode, rotDeg: number) {
     setError('');
     setImportedBanner(null);
     setScanning(true);
-    setProgress(5);
-    setStatusText('Preparing image for OCR...');
+    setProgress(8);
+    setStatusText('Upscaling & preparing image for OCR...');
 
     try {
-      const origUrl = URL.createObjectURL(file);
-      setPreviewUrl(origUrl);
-
-      const processed = await preprocessImage(file, enhanceContrast);
+      const processed = await preprocessImage(blob, mode, rotDeg);
+      setPreviewUrl(processed.dataUrl);
       setStatusText('Running OCR engine...');
-      setProgress(15);
+      setProgress(18);
 
       const worker = await createWorker('eng', 1, {
         logger: (m) => {
@@ -180,21 +417,7 @@ export function OcrPhotoImport() {
       setProgress(90);
       setStatusText('Extracting rabbit fields & ancestor tree...');
 
-      // Extract bounding boxes per line from Tesseract output blocks/paragraphs/lines
-      const lines: OcrLineInput[] = [];
-      const blocks = recognized.data.blocks || [];
-      for (const block of blocks) {
-        for (const para of block.paragraphs || []) {
-          for (const line of para.lines || []) {
-            if (line.text?.trim()) {
-              lines.push({
-                text: line.text.trim(),
-                bbox: line.bbox,
-              });
-            }
-          }
-        }
-      }
+      const lines = extractSplitOcrLines(recognized, processed.width);
 
       const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
         method: 'POST',
@@ -206,18 +429,128 @@ export function OcrPhotoImport() {
         }),
       });
 
-      applyDraft(parsed.pedigree);
+      setDraft(parsed.pedigree);
+      setSelectedPosition('root');
       setMeta({
         mode: parsed.detectedMode,
         engine: parsed.engine,
         warnings: parsed.warnings || [],
       });
       setProgress(100);
-      setStatusText('Ready to review & import');
+      setStatusText('Ready to preview, edit & import');
     } catch (err: any) {
-      setError(err.message || 'OCR scan failed. Try a clearer photo or paste text manually.');
+      setError(err.message || 'OCR scan failed. Try rotating the image, changing contrast mode, or pasting text.');
     } finally {
       setScanning(false);
+    }
+  }
+
+  async function handleAnyFile(file: Blob, fileName = '') {
+    const name = fileName || (file instanceof File ? file.name : '');
+    const lower = name.toLowerCase();
+    const mime = (file.type || '').toLowerCase();
+
+    setError('');
+    setImportedBanner(null);
+    setSourceName(name);
+    setRotation(0);
+
+    // 1. Structured text / JSON / CSV / HTML / TXT files -> instant zero-OCR parse!
+    const isTextLike =
+      mime.includes('json') ||
+      mime.includes('csv') ||
+      mime.includes('text/') ||
+      mime.includes('html') ||
+      /\.(json|csv|tsv|txt|html?)$/i.test(lower);
+
+    if (isTextLike) {
+      setScanning(true);
+      setProgress(40);
+      setStatusText(`Reading ${name || 'pedigree file'}...`);
+      try {
+        const text = await file.text();
+        setRawText(text);
+        setPreviewUrl(null);
+        setSourceBlob(null);
+        const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
+          method: 'POST',
+          body: JSON.stringify({ rawText: text }),
+        });
+        setDraft(parsed.pedigree);
+        setSelectedPosition('root');
+        setMeta({ mode: parsed.detectedMode, engine: 'file-parser', warnings: parsed.warnings || [] });
+        setProgress(100);
+        setStatusText('Ready to preview, edit & import');
+      } catch (err: any) {
+        setError(err.message || 'Could not parse file');
+      } finally {
+        setScanning(false);
+      }
+      return;
+    }
+
+    // 2. PDF Pedigrees -> native PDF text + exact coordinates, OR auto-fallback to OCR on scanned PDFs!
+    const isPdf = mime === 'application/pdf' || lower.endsWith('.pdf');
+    if (isPdf) {
+      setScanning(true);
+      setProgress(15);
+      setStatusText('Rendering PDF pedigree & extracting text...');
+      try {
+        const pdfResult = await extractPdfPedigree(file);
+        setSourceBlob(pdfResult.previewBlob);
+        setPreviewUrl(URL.createObjectURL(pdfResult.previewBlob));
+
+        if (pdfResult.nativeText.trim().length >= 40) {
+          // Digital PDF (Everbreed, Evans, Kintraks, ARBA PDF) -> 100% crisp text coordinates!
+          setRawText(pdfResult.nativeText);
+          setProgress(80);
+          setStatusText('Parsing digital PDF pedigree layout...');
+          const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
+            method: 'POST',
+            body: JSON.stringify({
+              rawText: pdfResult.nativeText,
+              lines: pdfResult.nativeLines,
+              imageSize: { width: pdfResult.width, height: pdfResult.height },
+            }),
+          });
+          setDraft(parsed.pedigree);
+          setSelectedPosition('root');
+          setMeta({
+            mode: parsed.detectedMode,
+            engine: 'pdf-digital',
+            warnings: parsed.warnings || [],
+          });
+          setProgress(100);
+          setStatusText('Ready to preview, edit & import');
+          setScanning(false);
+          return;
+        }
+
+        // Scanned image PDF -> run Tesseract OCR on the rendered high-res page!
+        await runOcrOnImageBlob(pdfResult.previewBlob, prepMode, 0);
+      } catch (err: any) {
+        setError(err.message || 'Could not read PDF pedigree. Try saving as PNG/JPG or pasting text.');
+        setScanning(false);
+      }
+      return;
+    }
+
+    // 3. Any image format (JPG, PNG, WebP, GIF, BMP, TIFF, AVIF, SVG)
+    setSourceBlob(file);
+    await runOcrOnImageBlob(file, prepMode, 0);
+  }
+
+  function handleRotateAndRescan(deltaDeg: number) {
+    if (!sourceBlob || scanning) return;
+    const nextRot = (rotation + deltaDeg + 360) % 360;
+    setRotation(nextRot);
+    runOcrOnImageBlob(sourceBlob, prepMode, nextRot);
+  }
+
+  function handlePrepModeChange(nextMode: PrepMode) {
+    setPrepMode(nextMode);
+    if (sourceBlob && !scanning) {
+      runOcrOnImageBlob(sourceBlob, nextMode, rotation);
     }
   }
 
@@ -229,24 +562,29 @@ export function OcrPhotoImport() {
         method: 'POST',
         body: JSON.stringify({ rawText }),
       });
-      applyDraft(parsed.pedigree);
+      setDraft(parsed.pedigree);
+      setSelectedPosition('root');
       setMeta({ mode: parsed.detectedMode, engine: parsed.engine, warnings: parsed.warnings || [] });
     } catch (err: any) {
       setError(err.message);
     }
   }
 
-  function updateAncestor(
-    path: Array<'sire' | 'dam'>,
-    patch: Partial<OcrRabbitDraft> | null
-  ) {
+  function updateNodeAtPosition(pos: string, patch: Partial<OcrRabbitDraft> | null) {
     if (!draft) return;
+    if (pos === 'root') {
+      if (!patch) return;
+      setDraft({ ...draft, ...patch });
+      return;
+    }
+    const path = positionToPath(pos);
     const clone: OcrRabbitDraft = JSON.parse(JSON.stringify(draft));
     let cursor: any = clone;
     for (let i = 0; i < path.length - 1; i++) {
       const key = path[i];
       if (!cursor[key]) {
         cursor[key] = createEmptyDraft(key === 'sire' ? 'buck' : 'doe');
+        cursor[key].breed = draft.breed;
       }
       cursor = cursor[key];
     }
@@ -262,28 +600,34 @@ export function OcrPhotoImport() {
     setDraft(clone);
   }
 
+  function applySubjectBreedToAll() {
+    if (!draft || !draft.breed) return;
+    const fillBreed = (n: OcrRabbitDraft | null): OcrRabbitDraft | null => {
+      if (!n) return null;
+      return {
+        ...n,
+        breed: n.breed || draft.breed,
+        sire: fillBreed(n.sire),
+        dam: fillBreed(n.dam),
+      };
+    };
+    setDraft(fillBreed(draft));
+  }
+
   async function handleAutoImport(e: React.FormEvent) {
     e.preventDefault();
     if (!draft || (!targetRabbitId && !draft.name.trim())) {
-      setError('Please enter the rabbit name before importing.');
+      setError('Please enter the subject rabbit name before importing.');
+      setSelectedPosition('root');
       return;
     }
     setImporting(true);
     setError('');
     try {
-      const lbs = Number(weightLbs || 0);
-      const oz = Number(weightOz || 0);
-      const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
-
-      const payload: OcrRabbitDraft = {
-        ...draft,
-        weightGrams,
-      };
-
       const created = await apiFetch<{ id: string; name: string; ancestorsImported: number }>('/pedigrees/import', {
         method: 'POST',
         body: JSON.stringify({
-          pedigree: payload,
+          pedigree: draft,
           targetRabbitId: targetRabbitId || undefined,
         }),
       });
@@ -296,6 +640,7 @@ export function OcrPhotoImport() {
         });
         setDraft(null);
         setPreviewUrl(null);
+        setSourceBlob(null);
         setRawText('');
         setMeta(null);
       } else {
@@ -308,82 +653,35 @@ export function OcrPhotoImport() {
     }
   }
 
-  function renderAncestorSlot(
-    label: string,
-    path: Array<'sire' | 'dam'>,
-    node: OcrRabbitDraft | null,
-    sex: Sex
-  ) {
-    const borderColor = sex === 'buck' ? 'border-l-blue-500' : 'border-l-rose-500';
-    if (!node) {
-      return (
-        <div
-          key={path.join('-')}
-          className={`rounded-xl border border-dashed border-stone-300 bg-stone-50/70 p-2.5 flex items-center justify-between border-l-4 ${borderColor}`}
-        >
-          <span className="text-xs text-stone-500">{label} (Empty)</span>
-          <button
-            type="button"
-            onClick={() => updateAncestor(path, { name: '', breed: draft?.breed || '' })}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-stone-200 text-xs font-semibold text-stone-700 hover:border-[#1B4332] cursor-pointer"
-          >
-            <Plus className="w-3 h-3" /> Add
-          </button>
-        </div>
-      );
-    }
+  const previewTree = useMemo(() => draftToPedigreeNode(draft, 1, 'root'), [draft]);
+  const totalAncestors = useMemo(() => countDraftAncestors(draft), [draft]);
+  const selectedNode = useMemo(() => getNodeByPosition(draft, selectedPosition), [draft, selectedPosition]);
+  const selectedWeight = selectedNode?.weightGrams ? gramsToLbsOz(selectedNode.weightGrams) : { lbs: 0, oz: 0 };
 
-    return (
-      <div
-        key={path.join('-')}
-        className={`rounded-xl border border-[#E5E2D8] bg-white p-3 space-y-2 border-l-4 ${borderColor}`}
-      >
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wide text-stone-500">{label}</span>
-          <button
-            type="button"
-            onClick={() => updateAncestor(path, null)}
-            className="text-stone-400 hover:text-red-500 cursor-pointer"
-            title="Clear ancestor"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <input
-            placeholder="Name"
-            value={node.name}
-            onChange={(e) => updateAncestor(path, { name: e.target.value })}
-            className="col-span-2 px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-semibold"
-          />
-          <input
-            placeholder="Tattoo / Ear #"
-            value={node.tattoo}
-            onChange={(e) => updateAncestor(path, { tattoo: e.target.value })}
-            className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
-          />
-          <input
-            placeholder="Variety / Color"
-            value={node.variety}
-            onChange={(e) => updateAncestor(path, { variety: e.target.value })}
-            className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
-          />
-          <input
-            placeholder="Reg # or GC #"
-            value={node.gcNumber || node.registrationNumber}
-            onChange={(e) => updateAncestor(path, { registrationNumber: e.target.value })}
-            className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
-          />
-          <input
-            placeholder="Genotype"
-            value={node.genotype}
-            onChange={(e) => updateAncestor(path, { genotype: e.target.value })}
-            className="px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
-          />
-        </div>
-      </div>
-    );
+  function updateSelectedWeight(newLbsStr: string, newOzStr: string) {
+    const lbs = Number(newLbsStr || 0);
+    const oz = Number(newOzStr || 0);
+    const grams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
+    updateNodeAtPosition(selectedPosition, { weightGrams: grams });
   }
+
+  const allSlots: Array<{ pos: string; sex: Sex }> = [
+    { pos: 'root', sex: 'unknown' },
+    { pos: 'S', sex: 'buck' },
+    { pos: 'D', sex: 'doe' },
+    { pos: 'SS', sex: 'buck' },
+    { pos: 'SD', sex: 'doe' },
+    { pos: 'DS', sex: 'buck' },
+    { pos: 'DD', sex: 'doe' },
+    { pos: 'SSS', sex: 'buck' },
+    { pos: 'SSD', sex: 'doe' },
+    { pos: 'SDS', sex: 'buck' },
+    { pos: 'SDD', sex: 'doe' },
+    { pos: 'DSS', sex: 'buck' },
+    { pos: 'DSD', sex: 'doe' },
+    { pos: 'DDS', sex: 'buck' },
+    { pos: 'DDD', sex: 'doe' },
+  ];
 
   return (
     <div className="space-y-5">
@@ -393,7 +691,7 @@ export function OcrPhotoImport() {
             <CheckCircle2 className="w-5 h-5 text-emerald-600" />
             <span>
               Imported <strong>{importedBanner.name}</strong> + {importedBanner.ancestors} pedigree ancestor
-              {importedBanner.ancestors === 1 ? '' : 's'}! Ready for your next photo.
+              {importedBanner.ancestors === 1 ? '' : 's'}! Ready for your next file or photo.
             </span>
           </div>
           <button
@@ -412,13 +710,13 @@ export function OcrPhotoImport() {
         </div>
       )}
 
-      {/* Photo Dropzone & Camera Capture */}
+      {/* Multi-Format Dropzone & Camera Capture */}
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
           const file = e.dataTransfer.files?.[0];
-          if (file && file.type.startsWith('image/')) handleImageFile(file);
+          if (file) handleAnyFile(file, file.name);
         }}
         className="bg-white rounded-2xl border-2 border-dashed border-[#B7E4C7] hover:border-[#1B4332] transition p-6 text-center space-y-4"
       >
@@ -427,10 +725,10 @@ export function OcrPhotoImport() {
         </div>
         <div>
           <h2 className="font-bold text-base text-[#1C241E]">
-            Snap or Drop a Pedigree / Cage Card Photo
+            Upload Any Pedigree — PDF, Photo, Screenshot, CSV, JSON, HTML or Text
           </h2>
-          <p className="text-xs text-stone-500 mt-1 max-w-lg mx-auto">
-            Works with printed ARBA pedigrees, Evans/Everbreed sheets, and barn cage cards. You can also press{' '}
+          <p className="text-xs text-stone-500 mt-1 max-w-2xl mx-auto">
+            Accepts digital &amp; scanned <strong>PDFs</strong> (Everbreed, Evans, Kintraks, ARBA), phone photos (JPG, PNG, WebP, BMP, GIF), spreadsheets (CSV/TSV), HTML certificates, and JSON transfers. You can also press{' '}
             <kbd className="px-1.5 py-0.5 bg-stone-100 rounded border border-stone-300 font-mono text-[10px]">
               Ctrl+V
             </kbd>{' '}
@@ -453,7 +751,7 @@ export function OcrPhotoImport() {
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 border border-stone-300 text-[#1C241E] text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
-            <Upload className="w-4 h-4" /> Choose Image
+            <Upload className="w-4 h-4" /> Choose File (PDF / Image / CSV / JSON)
           </button>
           <button
             type="button"
@@ -473,26 +771,29 @@ export function OcrPhotoImport() {
           accept="image/*"
           capture="environment"
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && handleImageFile(e.target.files[0])}
+          onChange={(e) => e.target.files?.[0] && handleAnyFile(e.target.files[0], e.target.files[0].name)}
         />
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.pdf,.csv,.tsv,.json,.txt,.html,.htm,application/pdf,text/csv,application/json,text/plain,text/html"
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && handleImageFile(e.target.files[0])}
+          onChange={(e) => e.target.files?.[0] && handleAnyFile(e.target.files[0], e.target.files[0].name)}
         />
 
-        <div className="flex flex-wrap items-center justify-center gap-5 pt-1 text-xs text-stone-600">
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={enhanceContrast}
-              onChange={(e) => setEnhanceContrast(e.target.checked)}
-              className="accent-[#1B4332]"
-            />
-            Enhance contrast (best for faded paper scans)
-          </label>
+        <div className="flex flex-wrap items-center justify-center gap-4 pt-1 text-xs text-stone-600">
+          <div className="inline-flex items-center gap-1.5">
+            <span className="font-semibold">OCR Scan Filter:</span>
+            <select
+              value={prepMode}
+              onChange={(e) => handlePrepModeChange(e.target.value as PrepMode)}
+              className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white text-xs font-medium"
+            >
+              <option value="contrast">Auto Contrast (Best for most scans)</option>
+              <option value="bw">High-Contrast B&amp;W (Faded / shadowed paper)</option>
+              <option value="original">Original Color (Crisp screenshots)</option>
+            </select>
+          </div>
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
@@ -500,11 +801,10 @@ export function OcrPhotoImport() {
               onChange={(e) => setBatchMode(e.target.checked)}
               className="accent-[#1B4332]"
             />
-            Batch mode (stay here to scan multiple photos)
+            Batch mode (stay here after importing)
           </label>
         </div>
 
-        {/* Live OCR Progress Bar */}
         {scanning && (
           <div className="max-w-md mx-auto pt-2 space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-[#1B4332]">
@@ -523,290 +823,473 @@ export function OcrPhotoImport() {
         )}
       </div>
 
-      {/* Review & Auto-Import Workspace */}
+      {/* Live Preview & Edit Workspace */}
       {(draft || showRawText) && (
-        <div className="grid lg:grid-cols-12 gap-5">
-          {/* Left column: Source Photo + Raw OCR Text */}
-          <div className="lg:col-span-4 space-y-4">
-            {previewUrl && (
-              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3 space-y-2">
-                <div className="text-xs font-bold text-stone-600 uppercase">Scanned Photo</div>
-                <img
-                  src={previewUrl}
-                  alt="Scanned pedigree"
-                  className="w-full rounded-xl border border-stone-200 max-h-80 object-contain bg-stone-50"
-                />
-              </div>
-            )}
-
-            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase text-stone-600">Extracted OCR Text</span>
-                <button
-                  type="button"
-                  onClick={() => setShowRawText((v) => !v)}
-                  className="text-xs font-semibold text-[#1B4332] hover:underline cursor-pointer"
-                >
-                  {showRawText ? 'Hide' : 'Show / Edit'}
-                </button>
-              </div>
-              {showRawText && (
-                <>
-                  <textarea
-                    rows={8}
-                    value={rawText}
-                    onChange={(e) => setRawText(e.target.value)}
-                    placeholder="Paste or edit OCR text (supports Name:, Ear #:, Breed:, Variety:, Sire:, Dam:, SS:, SD:, DS:, DD:)..."
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={reparseRawText}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" /> Re-Parse Text
-                  </button>
-                </>
-              )}
-              {meta && (
-                <div className="text-[11px] text-stone-500 pt-1 space-y-1">
-                  <div>
-                    Engine: <strong className="text-stone-700">{meta.engine}</strong> • Layout:{' '}
-                    <strong className="text-stone-700">{meta.mode.replace('_', ' ')}</strong>
+        <div className="space-y-5">
+          {/* Interactive Visual Pedigree Preview BEFORE Import */}
+          {draft && previewTree && (
+            <div className="bg-white rounded-2xl border-2 border-[#B7E4C7] p-5 space-y-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Eye className="w-4 h-4 text-[#1B4332]" />
+                    <h3 className="font-bold text-base text-[#1C241E]">
+                      Live Preview Before Importing ({1 + totalAncestors} Rabbit{totalAncestors === 0 ? '' : 's'} Ready)
+                    </h3>
                   </div>
-                  {meta.warnings.map((w, i) => (
-                    <div key={i} className="text-amber-700">
-                      • {w}
-                    </div>
-                  ))}
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    Click any rabbit card below (including empty slots) to inspect &amp; edit its Name, Breeder, Tattoo, Weight, Variety, or Genotype before saving to your barn.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex bg-stone-100 rounded-xl p-0.5 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setEditorView('tree')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer ${
+                        editorView === 'tree' ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
+                      }`}
+                    >
+                      <GitFork className="w-3.5 h-3.5" /> Visual Tree
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditorView('list')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer ${
+                        editorView === 'list' ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
+                      }`}
+                    >
+                      <List className="w-3.5 h-3.5" /> All Slots
+                    </button>
+                  </div>
+
+                  {editorView === 'tree' && (
+                    <select
+                      value={previewGens}
+                      onChange={(e) => setPreviewGens(Number(e.target.value))}
+                      className="px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white text-xs font-semibold"
+                    >
+                      <option value={2}>2 Generations</option>
+                      <option value={3}>3 Generations</option>
+                      <option value={4}>4 Generations</option>
+                    </select>
+                  )}
+
+                  {draft.breed && (
+                    <button
+                      type="button"
+                      onClick={applySubjectBreedToAll}
+                      className="px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                    >
+                      Fill &ldquo;{draft.breed}&rdquo; to Empty Breeds
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {editorView === 'tree' ? (
+                <PedigreeTree
+                  tree={previewTree}
+                  generations={previewGens}
+                  weightUnit={settings?.weightUnit || 'lbs_oz'}
+                  showBreeder
+                  selectedPosition={selectedPosition}
+                  onSelectNode={(pos, node, _parentId, role) => {
+                    if (!node && pos !== 'root') {
+                      updateNodeAtPosition(pos, {
+                        name: '',
+                        sex: role === 'sire' ? 'buck' : 'doe',
+                        breed: draft.breed || '',
+                      });
+                    }
+                    setSelectedPosition(pos);
+                  }}
+                />
+              ) : (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {allSlots.map((slot) => {
+                    const n = getNodeByPosition(draft, slot.pos);
+                    const active = selectedPosition === slot.pos;
+                    return (
+                      <button
+                        type="button"
+                        key={slot.pos}
+                        onClick={() => {
+                          if (!n && slot.pos !== 'root') {
+                            updateNodeAtPosition(slot.pos, { name: '', sex: slot.sex, breed: draft.breed || '' });
+                          }
+                          setSelectedPosition(slot.pos);
+                        }}
+                        className={`text-left p-3 rounded-xl border transition cursor-pointer ${
+                          active
+                            ? 'border-[#1B4332] bg-[#EDF6F0] ring-2 ring-[#1B4332]/20'
+                            : n
+                              ? 'border-stone-200 bg-white hover:border-stone-400'
+                              : 'border-dashed border-stone-300 bg-stone-50 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-bold uppercase text-stone-500">
+                          <span>{POSITION_LABELS[slot.pos]}</span>
+                          {!n && <span className="text-[#1B4332]">+ Add</span>}
+                        </div>
+                        <div className="font-bold text-xs text-[#1C241E] truncate mt-0.5">
+                          {n ? `${n.prefix ? `${n.prefix} ` : ''}${n.name || '(Unnamed)'}` : 'Empty Slot'}
+                        </div>
+                        {n && (
+                          <div className="text-[11px] text-stone-500 truncate">
+                            {[n.tattoo ? `#${n.tattoo}` : '', n.variety, n.breederName ? `Breeder: ${n.breederName}` : '']
+                              .filter(Boolean)
+                              .join(' • ') || 'Click to edit details'}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
-          </div>
+          )}
 
-          {/* Right column: Editable Subject & Ancestor Tree */}
-          {draft && (
-            <form onSubmit={handleAutoImport} className="lg:col-span-8 space-y-5">
-              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-                    <Sparkles className="w-4 h-4 text-[#1B4332]" /> Import Target & Subject Details
+          {/* Side-by-Side Source Document + Selected Rabbit Inspector & Import Form */}
+          <div className="grid lg:grid-cols-12 gap-5 items-start">
+            {/* Left Column: Scanned Photo (with Rotate controls) & Raw Extracted Text */}
+            <div className="lg:col-span-4 space-y-4">
+              {previewUrl && (
+                <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-stone-600 uppercase truncate">
+                      {sourceName || 'Source Pedigree'}
+                    </span>
+                    {sourceBlob && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={scanning}
+                          onClick={() => handleRotateAndRescan(-90)}
+                          title="Rotate 90° Left & Re-Scan"
+                          className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-700 cursor-pointer disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={scanning}
+                          onClick={() => handleRotateAndRescan(90)}
+                          title="Rotate 90° Right & Re-Scan"
+                          className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-700 cursor-pointer disabled:opacity-50"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="submit"
-                    disabled={importing}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                  >
-                    {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                    {importing ? 'Importing...' : targetRabbitId ? 'Attach Pedigree to Rabbit' : 'Auto-Import Rabbit & Pedigree'}
-                  </button>
+                  <img
+                    src={previewUrl}
+                    alt="Scanned pedigree"
+                    className="w-full rounded-xl border border-stone-200 max-h-80 object-contain bg-stone-50"
+                  />
+                  {sourceBlob && (
+                    <div className="text-[11px] text-stone-500">
+                      Sideways photo? Use the rotate buttons above to re-scan upright.
+                    </div>
+                  )}
                 </div>
+              )}
 
-                <div className="p-3 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] flex flex-wrap items-center gap-3">
-                  <label className="text-xs font-bold text-[#1B4332]">Import into:</label>
-                  <select
-                    value={targetRabbitId}
-                    onChange={(e) => setTargetRabbitId(e.target.value)}
-                    className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-medium"
-                  >
-                    <option value="">Create brand-new rabbit + full pedigree tree</option>
-                    {existingRabbits.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        Attach scanned pedigree to existing: {r.prefix ? `${r.prefix} ` : ''}{r.name} {r.tattoo ? `(${r.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Prefix</label>
-                    <input
-                      value={draft.prefix}
-                      onChange={(e) => setDraft({ ...draft, prefix: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Rabbit Name *</label>
-                    <input
-                      required
-                      value={draft.name}
-                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Ear Tattoo / ID</label>
-                    <input
-                      value={draft.tattoo}
-                      onChange={(e) => setDraft({ ...draft, tattoo: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Sex</label>
-                    <select
-                      value={draft.sex}
-                      onChange={(e) => setDraft({ ...draft, sex: e.target.value as Sex })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                    >
-                      <option value="unknown">Unknown</option>
-                      <option value="buck">Buck (Male)</option>
-                      <option value="doe">Doe (Female)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Breed</label>
-                    <input
-                      list="ocr-arba-breeds"
-                      value={draft.breed}
-                      onChange={(e) => setDraft({ ...draft, breed: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                    <datalist id="ocr-arba-breeds">
-                      {ARBA_BREEDS.map((b) => (
-                        <option key={b} value={b} />
-                      ))}
-                    </datalist>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Variety / Color</label>
-                    <input
-                      value={draft.variety}
-                      onChange={(e) => setDraft({ ...draft, variety: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">DOB</label>
-                    <input
-                      type="date"
-                      value={draft.dob || ''}
-                      onChange={(e) => setDraft({ ...draft, dob: e.target.value || null })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Weight (lbs)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={weightLbs}
-                      onChange={(e) => setWeightLbs(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Weight (oz)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="15.9"
-                      step="0.1"
-                      value={weightOz}
-                      onChange={(e) => setWeightOz(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Cage #</label>
-                    <input
-                      value={draft.cage}
-                      onChange={(e) => setDraft({ ...draft, cage: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">Genotype</label>
-                    <input
-                      value={draft.genotype}
-                      onChange={(e) => setDraft({ ...draft, genotype: e.target.value })}
-                      placeholder="aa BB CC Dd ee"
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">ARBA Reg #</label>
-                    <input
-                      value={draft.registrationNumber}
-                      onChange={(e) => setDraft({ ...draft, registrationNumber: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-600 mb-1">GC #</label>
-                    <input
-                      value={draft.gcNumber}
-                      onChange={(e) => setDraft({ ...draft, gcNumber: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Ancestors Editor (Parents & Grandparents) */}
-              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
-                <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-                  <GitFork className="w-4 h-4 text-[#1B4332]" /> Detected Pedigree Ancestors (Parents & Grandparents)
-                </div>
-
-                <div className="grid sm:grid-cols-2 gap-3">
-                  {renderAncestorSlot('Sire (Father)', ['sire'], draft.sire, 'buck')}
-                  {renderAncestorSlot('Dam (Mother)', ['dam'], draft.dam, 'doe')}
-                </div>
-
-                <div className="grid sm:grid-cols-2 gap-3 pt-1">
-                  {renderAncestorSlot("Sire's Sire (Paternal Grandsire)", ['sire', 'sire'], draft.sire?.sire ?? null, 'buck')}
-                  {renderAncestorSlot("Sire's Dam (Paternal Granddam)", ['sire', 'dam'], draft.sire?.dam ?? null, 'doe')}
-                  {renderAncestorSlot("Dam's Sire (Maternal Grandsire)", ['dam', 'sire'], draft.dam?.sire ?? null, 'buck')}
-                  {renderAncestorSlot("Dam's Dam (Maternal Granddam)", ['dam', 'dam'], draft.dam?.dam ?? null, 'doe')}
-                </div>
-
-                <div className="pt-2 border-t border-stone-100">
+              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase text-stone-600">Extracted Text / File Source</span>
                   <button
                     type="button"
-                    onClick={() => setShowGen4((v) => !v)}
-                    className="text-xs font-bold text-[#1B4332] hover:underline cursor-pointer"
+                    onClick={() => setShowRawText((v) => !v)}
+                    className="text-xs font-semibold text-[#1B4332] hover:underline cursor-pointer"
                   >
-                    {showGen4 ? 'Hide' : 'Show / Edit'} 4th Generation — Great-Grandparents (8 slots)
+                    {showRawText ? 'Hide' : 'Show / Edit'}
                   </button>
-                  {showGen4 && (
-                    <div className="grid sm:grid-cols-2 gap-3 mt-3">
-                      {renderAncestorSlot('SSS (Sire → Sire → Sire)', ['sire', 'sire', 'sire'], draft.sire?.sire?.sire ?? null, 'buck')}
-                      {renderAncestorSlot('SSD (Sire → Sire → Dam)', ['sire', 'sire', 'dam'], draft.sire?.sire?.dam ?? null, 'doe')}
-                      {renderAncestorSlot('SDS (Sire → Dam → Sire)', ['sire', 'dam', 'sire'], draft.sire?.dam?.sire ?? null, 'buck')}
-                      {renderAncestorSlot('SDD (Sire → Dam → Dam)', ['sire', 'dam', 'dam'], draft.sire?.dam?.dam ?? null, 'doe')}
-                      {renderAncestorSlot('DSS (Dam → Sire → Sire)', ['dam', 'sire', 'sire'], draft.dam?.sire?.sire ?? null, 'buck')}
-                      {renderAncestorSlot('DSD (Dam → Sire → Dam)', ['dam', 'sire', 'dam'], draft.dam?.sire?.dam ?? null, 'doe')}
-                      {renderAncestorSlot('DDS (Dam → Dam → Sire)', ['dam', 'dam', 'sire'], draft.dam?.dam?.sire ?? null, 'buck')}
-                      {renderAncestorSlot('DDD (Dam → Dam → Dam)', ['dam', 'dam', 'dam'], draft.dam?.dam?.dam ?? null, 'doe')}
+                </div>
+                {showRawText && (
+                  <>
+                    <textarea
+                      rows={9}
+                      value={rawText}
+                      onChange={(e) => setRawText(e.target.value)}
+                      placeholder="Paste pedigree text, CSV, JSON, or HTML (supports Name:, Breeder:, Ear #:, Breed:, Variety:, Wt: 3-12, Sire:, Dam:, SS:, SD:, DS:, DD:, #2 Sire...)..."
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={reparseRawText}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Re-Parse Into Preview
+                    </button>
+                  </>
+                )}
+                {meta && (
+                  <div className="text-[11px] text-stone-500 pt-1 space-y-1">
+                    <div>
+                      Engine: <strong className="text-stone-700">{meta.engine}</strong> • Layout:{' '}
+                      <strong className="text-stone-700">{meta.mode.replace('_', ' ')}</strong>
+                    </div>
+                    {meta.warnings.map((w, i) => (
+                      <div key={i} className="text-amber-700">
+                        • {w}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right Column: Selected Rabbit Editor + Import Confirmation */}
+            {draft && (
+              <form onSubmit={handleAutoImport} className="lg:col-span-8 space-y-4">
+                <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-stone-100">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#1B4332]" />
+                      <div>
+                        <h3 className="font-bold text-base text-[#1C241E]">
+                          Editing: {POSITION_LABELS[selectedPosition] || selectedPosition}
+                        </h3>
+                        <p className="text-[11px] text-stone-500">
+                          Changes update the live pedigree preview immediately.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {selectedPosition !== 'root' && selectedNode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateNodeAtPosition(selectedPosition, null);
+                            setSelectedPosition('root');
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Clear Slot
+                        </button>
+                      )}
+                      {selectedPosition !== 'root' && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPosition('root')}
+                          className="px-3 py-1.5 rounded-xl border border-stone-200 text-stone-700 hover:bg-stone-50 text-xs font-semibold cursor-pointer"
+                        >
+                          Back to Subject
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {selectedNode ? (
+                    <div className="space-y-3.5">
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Prefix</label>
+                          <input
+                            value={selectedNode.prefix}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { prefix: e.target.value })}
+                            placeholder="e.g. Meadowbrook's"
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">
+                            Rabbit Name {selectedPosition === 'root' ? '*' : ''}
+                          </label>
+                          <input
+                            required={selectedPosition === 'root' && !targetRabbitId}
+                            value={selectedNode.name}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { name: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-semibold"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Ear Tattoo / ID</label>
+                          <input
+                            value={selectedNode.tattoo}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { tattoo: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-600 mb-1">
+                          Breeder Name / Rabbitry (printed on pedigree)
+                        </label>
+                        <input
+                          value={selectedNode.breederName || ''}
+                          onChange={(e) => updateNodeAtPosition(selectedPosition, { breederName: e.target.value })}
+                          placeholder="e.g. Pinecrest Rabbitry / Jane Doe"
+                          className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                        />
+                      </div>
+
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Sex</label>
+                          <select
+                            value={selectedNode.sex}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { sex: e.target.value as Sex })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                          >
+                            <option value="unknown">Unknown</option>
+                            <option value="buck">Buck (Male)</option>
+                            <option value="doe">Doe (Female)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Breed</label>
+                          <input
+                            list="ocr-arba-breeds"
+                            value={selectedNode.breed}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { breed: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                          <datalist id="ocr-arba-breeds">
+                            {ARBA_BREEDS.map((b) => (
+                              <option key={b} value={b} />
+                            ))}
+                          </datalist>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Variety / Color</label>
+                          <input
+                            value={selectedNode.variety}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { variety: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">DOB</label>
+                          <input
+                            type="date"
+                            value={selectedNode.dob || ''}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { dob: e.target.value || null })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Weight (lbs)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={selectedNode.weightGrams ? String(selectedWeight.lbs) : ''}
+                            onChange={(e) => updateSelectedWeight(e.target.value, String(selectedWeight.oz))}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Weight (oz)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="15.9"
+                            step="0.1"
+                            value={selectedNode.weightGrams ? String(selectedWeight.oz) : ''}
+                            onChange={(e) => updateSelectedWeight(String(selectedWeight.lbs), e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Cage #</label>
+                          <input
+                            value={selectedNode.cage}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { cage: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">Genotype</label>
+                          <input
+                            value={selectedNode.genotype}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { genotype: e.target.value })}
+                            placeholder="aa BB CC Dd ee"
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">ARBA Reg #</label>
+                          <input
+                            value={selectedNode.registrationNumber}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { registrationNumber: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-stone-600 mb-1">GC #</label>
+                          <input
+                            value={selectedNode.gcNumber}
+                            onChange={(e) => updateNodeAtPosition(selectedPosition, { gcNumber: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="py-6 text-center space-y-2">
+                      <p className="text-xs text-stone-500">This ancestor slot is currently empty.</p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateNodeAtPosition(selectedPosition, {
+                            name: '',
+                            sex: selectedPosition.endsWith('S') ? 'buck' : 'doe',
+                            breed: draft.breed || '',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Ancestor Here
+                      </button>
                     </div>
                   )}
                 </div>
 
-                <div className="flex justify-end pt-2">
+                {/* Final Import Target & Confirm Bar */}
+                <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex-1 flex flex-wrap items-center gap-2">
+                    <label className="text-xs font-bold text-[#1B4332]">Import into:</label>
+                    <select
+                      value={targetRabbitId}
+                      onChange={(e) => setTargetRabbitId(e.target.value)}
+                      className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs font-medium"
+                    >
+                      <option value="">Create brand-new rabbit + {totalAncestors} ancestor{totalAncestors === 1 ? '' : 's'}</option>
+                      {existingRabbits.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          Attach scanned pedigree to: {r.prefix ? `${r.prefix} ` : ''}{r.name} {r.tattoo ? `(${r.tattoo})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <button
                     type="submit"
                     disabled={importing}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                    {importing ? 'Importing...' : 'Auto-Import Rabbit & Pedigree'}
+                    {importing
+                      ? 'Importing...'
+                      : targetRabbitId
+                        ? 'Attach Pedigree to Rabbit'
+                        : `Import ${1 + totalAncestors} Rabbit${totalAncestors === 0 ? '' : 's'} Into Barn`}
                   </button>
                 </div>
-              </div>
-            </form>
-          )}
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

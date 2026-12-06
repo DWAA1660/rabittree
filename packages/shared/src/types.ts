@@ -77,6 +77,7 @@ export interface Rabbit {
   userId: string;
   prefix: string;
   name: string;
+  breederName: string;
   tattoo: string;
   registrationNumber: string;
   gcNumber: string;
@@ -282,6 +283,7 @@ export interface PedigreeNode {
   position: string; // e.g. 'root', 'S', 'D', 'SS', 'SD', ...
   prefix: string;
   name: string;
+  breederName: string;
   tattoo: string;
   registrationNumber: string;
   gcNumber: string;

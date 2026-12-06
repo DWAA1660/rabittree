@@ -44,6 +44,7 @@ export function mapRabbit(row: any): Rabbit {
     userId: row.user_id,
     prefix: row.prefix,
     name: row.name,
+    breederName: row.breeder_name || '',
     tattoo: row.tattoo,
     registrationNumber: row.registration_number,
     gcNumber: row.gc_number,

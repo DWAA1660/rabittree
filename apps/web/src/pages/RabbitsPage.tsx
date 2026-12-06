@@ -36,6 +36,7 @@ export function RabbitsPage() {
   const [form, setForm] = useState({
     prefix: settings?.prefix || '',
     name: '',
+    breederName: settings?.name || '',
     tattoo: '',
     registrationNumber: '',
     gcNumber: '',
@@ -96,6 +97,7 @@ export function RabbitsPage() {
       body: JSON.stringify({
         prefix: form.prefix,
         name: form.name,
+        breederName: form.breederName,
         tattoo: form.tattoo,
         registrationNumber: form.registrationNumber,
         gcNumber: form.gcNumber,
@@ -543,6 +545,16 @@ export function RabbitsPage() {
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Breeder Name / Rabbitry (shown on pedigree)</label>
+                <input
+                  value={form.breederName}
+                  onChange={(e) => setForm({ ...form, breederName: e.target.value })}
+                  placeholder={settings?.name || 'e.g. Meadowbrook Rabbitry'}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
               </div>
 
               <div className="grid sm:grid-cols-3 gap-3">

@@ -97,4 +97,58 @@ describe('OCR Pedigree & Cage Card Parser', () => {
     expect(res.pedigree.sire?.sire?.sire?.name).toBe('Founder Buck A');
     expect(res.ancestorsFound).toBeGreaterThanOrEqual(7);
   });
+
+  it('extracts Breeder Name, ARBA dash weights (3-12), and Ahnentafel numbered slots', () => {
+    const text = `
+      Name: Clover Ridge Comet
+      Breeder: Clover Ridge Rabbitry
+      Ear #: CR18
+      Breed: New Zealand
+      Color: Broken Red
+      Wt: 9-08
+      #2 Sire: Red Thunder | Ear #: RT01 | Breeder: Red Barn Rabbitry
+      #3 Dam: Clover Belle | Ear #: CB02
+      #4 SS: Iron Oak | Ear #: IO99
+    `;
+    const res = parseOcrPedigree({ rawText: text });
+    expect(res.detectedMode).toBe('labeled_pedigree');
+    expect(res.pedigree.name).toBe('Clover Ridge Comet');
+    expect(res.pedigree.breederName).toBe('Clover Ridge Rabbitry');
+    expect(res.pedigree.breed).toBe('New Zealand');
+    expect(res.pedigree.weightGrams).toBe(4309); // 9 lbs 8 oz
+    expect(res.pedigree.sire?.name).toBe('Red Thunder');
+    expect(res.pedigree.sire?.breederName).toBe('Red Barn Rabbitry');
+    expect(res.pedigree.sire?.sire?.name).toBe('Iron Oak');
+  });
+
+  it('imports structured CSV and JSON pedigree files cleanly', () => {
+    const csv = [
+      'Position,Name,Breeder,Tattoo,Sex,Breed,Variety',
+      'Root,Honeybun,Willow Creek,WC01,Doe,Holland Lop,Orange',
+      'S,Cinnamon King,Willow Creek,WC02,Buck,Holland Lop,Fawn',
+      'D,Buttercup,Pine Haven,PH05,Doe,Holland Lop,Cream',
+      'SS,Golden Boy,Oak Hollow,OH11,Buck,Holland Lop,Orange',
+    ].join('\n');
+    const csvRes = parseOcrPedigree({ rawText: csv });
+    expect(csvRes.detectedMode).toBe('structured_file');
+    expect(csvRes.pedigree.name).toBe('Honeybun');
+    expect(csvRes.pedigree.breederName).toBe('Willow Creek');
+    expect(csvRes.pedigree.sire?.name).toBe('Cinnamon King');
+    expect(csvRes.pedigree.dam?.breederName).toBe('Pine Haven');
+    expect(csvRes.pedigree.sire?.sire?.name).toBe('Golden Boy');
+
+    const json = JSON.stringify({
+      pedigree: {
+        name: 'Starlight',
+        breederName: 'Blue Sky Rabbitry',
+        breed: 'Mini Lop',
+        sire: { name: 'Moonbeam', tattoo: 'MB1' },
+      },
+    });
+    const jsonRes = parseOcrPedigree({ rawText: json });
+    expect(jsonRes.detectedMode).toBe('structured_file');
+    expect(jsonRes.pedigree.name).toBe('Starlight');
+    expect(jsonRes.pedigree.breederName).toBe('Blue Sky Rabbitry');
+    expect(jsonRes.pedigree.sire?.name).toBe('Moonbeam');
+  });
 });

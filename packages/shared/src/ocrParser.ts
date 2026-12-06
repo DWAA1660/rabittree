@@ -9,6 +9,7 @@ export interface OcrLineInput {
 export interface OcrRabbitDraft {
   prefix: string;
   name: string;
+  breederName: string;
   tattoo: string;
   registrationNumber: string;
   gcNumber: string;
@@ -26,7 +27,7 @@ export interface OcrRabbitDraft {
 
 export interface OcrParseResult {
   pedigree: OcrRabbitDraft;
-  detectedMode: 'spatial_pedigree' | 'labeled_pedigree' | 'single_card';
+  detectedMode: 'spatial_pedigree' | 'labeled_pedigree' | 'structured_file' | 'single_card';
   ancestorsFound: number;
   warnings: string[];
 }
@@ -34,10 +35,32 @@ export interface OcrParseResult {
 const COMMON_VARIETIES = [
   'Broken Black Tort',
   'Broken Blue Tort',
+  'Broken Chocolate Tort',
+  'Broken Lilac Tort',
   'Black Tortoiseshell',
   'Blue Tortoiseshell',
   'Chocolate Tortoiseshell',
   'Lilac Tortoiseshell',
+  'Black Silver Marten',
+  'Blue Silver Marten',
+  'Chocolate Silver Marten',
+  'Lilac Silver Marten',
+  'Gold-Tipped Steel',
+  'Silver-Tipped Steel',
+  'Broken Sable Point',
+  'Broken Chestnut',
+  'Broken Chinchilla',
+  'Broken Chocolate',
+  'Broken Lilac',
+  'Broken Black',
+  'Broken Blue',
+  'Broken Orange',
+  'Broken Fawn',
+  'Broken Cream',
+  'Broken Opal',
+  'Broken Castor',
+  'Broken Red',
+  'Broken Tort',
   'Black Tort',
   'Blue Tort',
   'Chocolate Tort',
@@ -45,20 +68,20 @@ const COMMON_VARIETIES = [
   'Chestnut Agouti',
   'Chocolate Agouti',
   'Ruby-Eyed White',
+  'Red-Eyed White',
   'Blue-Eyed White',
-  'Broken Chestnut',
-  'Broken Black',
-  'Broken Blue',
-  'Broken Orange',
-  'Broken Opal',
-  'Broken Castor',
-  'Broken Red',
+  'Pointed White',
   'Siamese Sable',
   'Sable Point',
+  'Sable Marten',
   'Smoke Pearl',
   'Silver Marten',
+  'Chocolate Otter',
+  'Lilac Otter',
   'Black Otter',
   'Blue Otter',
+  'Blue Steel',
+  'Black Steel',
   'Chinchilla',
   'Californian',
   'Himalayan',
@@ -66,6 +89,7 @@ const COMMON_VARIETIES = [
   'Tricolor',
   'Chestnut',
   'Castor',
+  'Copper',
   'Opal',
   'Lynx',
   'Orange',
@@ -73,6 +97,7 @@ const COMMON_VARIETIES = [
   'Cream',
   'Frosty',
   'Squirrel',
+  'Magpie',
   'Steel',
   'Seal',
   'Black',
@@ -90,6 +115,7 @@ export function createEmptyDraft(sex: Sex = 'unknown'): OcrRabbitDraft {
   return {
     prefix: '',
     name: '',
+    breederName: '',
     tattoo: '',
     registrationNumber: '',
     gcNumber: '',
@@ -107,7 +133,7 @@ export function createEmptyDraft(sex: Sex = 'unknown'): OcrRabbitDraft {
 }
 
 export function parseDateString(text: string): string | null {
-  // YYYY-MM-DD
+  // YYYY-MM-DD or YYYY/MM/DD
   const iso = text.match(/\b(19\d{2}|20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
   if (iso) {
     return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
@@ -117,11 +143,11 @@ export function parseDateString(text: string): string | null {
   if (mdy) {
     let year = Number(mdy[3]);
     if (year < 100) year += year >= 70 ? 1900 : 2000;
-    if (year >= 1990 && year <= 2099) {
+    if (year >= 1980 && year <= 2099) {
       return `${year}-${mdy[1].padStart(2, '0')}-${mdy[2].padStart(2, '0')}`;
     }
   }
-  // Month DD, YYYY
+  // Month DD, YYYY or DD Month YYYY
   const months: Record<string, string> = {
     jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
     jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
@@ -131,17 +157,31 @@ export function parseDateString(text: string): string | null {
     const m = months[named[1].toLowerCase().slice(0, 3)];
     return `${named[3]}-${m}-${named[2].padStart(2, '0')}`;
   }
+  const dmyNamed = text.match(/\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?,?\s+(19\d{2}|20\d{2})\b/i);
+  if (dmyNamed) {
+    const m = months[dmyNamed[2].toLowerCase().slice(0, 3)];
+    return `${dmyNamed[3]}-${m}-${dmyNamed[1].padStart(2, '0')}`;
+  }
   return null;
 }
 
 export function parseWeightGrams(text: string): number | null {
-  // e.g. "3 lb 12 oz", "3# 12oz", "3lbs 8 oz"
-  const lbsOz = text.match(/\b(\d{1,2})\s*(?:lbs?|#|pounds?)\s*(\d{1,2}(?:\.\d+)?)\s*(?:oz|ounces?)\b/i);
+  // e.g. "3 lb 12 oz", "3# 12oz", "3#12", "3lbs. 8 oz."
+  const lbsOz = text.match(/\b(\d{1,2})\s*(?:lbs?\.?|#|pounds?)\s*(\d{1,2}(?:\.\d+)?)\s*(?:oz\.?|ounces?)?\b/i);
   if (lbsOz) {
-    return lbsOzToGrams(Number(lbsOz[1]), Number(lbsOz[2]));
+    const lbs = Number(lbsOz[1]);
+    const oz = Number(lbsOz[2]);
+    if (lbs < 30 && oz < 16) return lbsOzToGrams(lbs, oz);
+  }
+  // Classic ARBA paper notation after Wt/Weight label: "Wt: 3-12" or "Weight: 4-08"
+  const dashLbsOz = text.match(/(?:wt\.?|weight)\s*[:#-]?\s*(\d{1,2})\s*[-–]\s*(\d{1,2}(?:\.\d+)?)\b/i);
+  if (dashLbsOz) {
+    const lbs = Number(dashLbsOz[1]);
+    const oz = Number(dashLbsOz[2]);
+    if (lbs > 0 && lbs < 30 && oz < 16) return lbsOzToGrams(lbs, oz);
   }
   // Decimal lbs e.g. "4.25 lbs" or "4.5#"
-  const decLbs = text.match(/\b(\d{1,2}(?:\.\d+)?)\s*(?:lbs?|#|pounds?)\b/i);
+  const decLbs = text.match(/\b(\d{1,2}(?:\.\d+)?)\s*(?:lbs?\.?|#|pounds?)\b/i);
   if (decLbs) {
     const val = Number(decLbs[1]);
     if (val > 0 && val < 35) return Math.round(val * 453.59237);
@@ -163,7 +203,6 @@ export function parseWeightGrams(text: string): number | null {
 
 function detectBreed(text: string): string {
   const lower = text.toLowerCase();
-  // Match longest ARBA breed names first so "New Zealand" wins over shorter substrings
   const sorted = [...ARBA_BREEDS].sort((a, b) => b.length - a.length);
   for (const breed of sorted) {
     if (breed === 'Mixed / Meat Cross') continue;
@@ -172,17 +211,21 @@ function detectBreed(text: string): string {
       return breed;
     }
   }
+  // Common abbreviations used on paper pedigrees
+  if (/\bNZW\b/.test(text) || /\bNZR\b/.test(text) || /\bNZB\b/.test(text)) return 'New Zealand';
+  if (/\bHL\b/.test(text) && /\blop\b/i.test(text)) return 'Holland Lop';
+  if (/\bND\b/.test(text) && /\bdwarf\b/i.test(text)) return 'Netherland Dwarf';
+  if (/\bMR\b/.test(text) && /\brex\b/i.test(text)) return 'Mini Rex';
   return '';
 }
 
 function detectVariety(text: string): string {
-  // Explicit Variety: or Color: label first
-  const labeled = text.match(/(?:variety|color|colour)\s*[:#-]?\s*([A-Za-z][A-Za-z0-9\s\-/']{1,36})/i);
+  const labeled = text.match(/(?:variety|var\.?|color|colour)\s*[:#-]?\s*([A-Za-z][A-Za-z0-9\s\-/']{1,38})/i);
   if (labeled) {
     const cleaned = labeled[1]
-      .split(/\b(?:ear|tattoo|dob|born|wt|weight|reg|gc|sex|breed|cage|gen|sire|dam)\b/i)[0]
+      .split(/\b(?:ear|tattoo|tat|dob|born|wt|weight|reg|gc|sex|breed|cage|gen|genotype|sire|dam|breeder|legs)\b/i)[0]
       .trim()
-      .replace(/[|,;]+$/, '');
+      .replace(/[|,;•]+$/, '');
     if (cleaned.length >= 2) return cleaned;
   }
 
@@ -195,8 +238,18 @@ function detectVariety(text: string): string {
   return '';
 }
 
+function detectBreederName(text: string): string {
+  const labeled = text.match(/(?:breeder|bred\s+by|raised\s+by|rabbitry)\s*[:#-]?\s*([^\n|;]{2,80})/i);
+  if (!labeled) return '';
+  const cleaned = labeled[1]
+    .split(/\b(?:ear|tattoo|dob|born|wt|weight|reg|gc|sex|breed|variety|color|cage|phone|email|arba)\b/i)[0]
+    .trim()
+    .replace(/[|,;•]+$/, '');
+  return cleaned.length >= 2 ? cleaned.slice(0, 100) : '';
+}
+
 function detectGenotype(text: string): string {
-  const explicit = text.match(/(?:genotype|genetics?)\s*[:#-]?\s*([A-Za-z_\s]{6,40})/i);
+  const explicit = text.match(/(?:genotype|genetics?|geno)\s*[:#-]?\s*([A-Za-z_\s]{6,44})/i);
   if (explicit) {
     const tokens = explicit[1]
       .trim()
@@ -204,7 +257,6 @@ function detectGenotype(text: string): string {
       .filter((t) => /^(?:A|at|a|B|b|C|cchd|cchl|ch|c|D|d|Es|ej|E|e|En|en|V|v|_){2,5}$/.test(t));
     if (tokens.length >= 3) return tokens.join(' ');
   }
-  // Free-floating 5-locus pattern e.g. "aa BB CC Dd ee" or "A_ B_ C_ D_ E_"
   const free = text.match(
     /\b((?:A|at|a|_){2}\s+[Bb_]{2}\s+(?:C|cchd|cchl|ch|c|_){2,5}\s+[Dd_]{2}\s+(?:Es|ej|E|e|_){2,3}(?:\s+(?:En|en|_){2,4})?(?:\s+[Vv_]{2})?)\b/
   );
@@ -213,13 +265,13 @@ function detectGenotype(text: string): string {
 
 function splitPrefixAndName(rawName: string): { prefix: string; name: string } {
   const cleaned = rawName
-    .replace(/^(?:name|rabbit|subject|sire|dam|father|mother|grandsire|granddam|ss|sd|ds|dd|sss|ssd|sds|sdd|dss|dsd|dds|ddd)\s*[:#-]?\s*/i, '')
-    .replace(/\b(?:ear\s*(?:no|#|num)?|tattoo|reg\s*#|gc\s*#|wt|weight|dob|born|color|variety|sex)\b.*$/i, '')
-    .replace(/[|]+/g, ' ')
+    .replace(/^(?:name|rabbit|subject|sire|dam|father|mother|grandsire|granddam|g-?sire|g-?dam|gg-?sire|gg-?dam|ss|sd|ds|dd|sss|ssd|sds|sdd|dss|dsd|dds|ddd)\s*[:#-]?\s*/i, '')
+    .replace(/\b(?:ear\s*(?:no|#|num)?|tattoo|tat\.?|reg\.?\s*#|gc\s*#|wt\.?|weight|dob|born|color|variety|sex|breeder|legs)\b.*$/i, '')
+    .replace(/[|•]+/g, ' ')
+    .replace(/^\d{1,2}[.)]\s*/, '')
     .trim();
 
   if (!cleaned) return { prefix: '', name: '' };
-  // Handle possessive prefix like "Meadowbrook's Bramble"
   const poss = cleaned.match(/^([A-Za-z0-9&\-]+(?:'s)?)\s+(.+)$/);
   if (poss && poss[1].endsWith("'s")) {
     return { prefix: poss[1], name: poss[2].trim() };
@@ -228,8 +280,7 @@ function splitPrefixAndName(rawName: string): { prefix: string; name: string } {
 }
 
 /**
- * Parse a single block of text (either an entire cage card or a single ancestor box on a pedigree)
- * into structured rabbit fields.
+ * Parse a single block of text (cage card, PDF cell, or ancestor box) into structured rabbit fields.
  */
 export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown', inheritedBreed = ''): OcrRabbitDraft {
   const draft = createEmptyDraft(defaultSex);
@@ -247,6 +298,10 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
     if (sexLabel) {
       const s = sexLabel[1].toLowerCase();
       draft.sex = s === 'buck' || s === 'male' || s === 'm' ? 'buck' : 'doe';
+    } else if (/♂/.test(text) || /\(B\)/.test(text)) {
+      draft.sex = 'buck';
+    } else if (/♀/.test(text) || /\(D\)/.test(text)) {
+      draft.sex = 'doe';
     } else if (/\b(?:sr\.?\s*|jr\.?\s*)?buck\b/i.test(text) && !/\bdoe\b/i.test(text)) {
       draft.sex = 'buck';
     } else if (/\b(?:sr\.?\s*|jr\.?\s*)?doe\b/i.test(text) && !/\bbuck\b/i.test(text)) {
@@ -255,16 +310,18 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
   }
 
   // Tattoo / Ear #
-  const tattooMatch = text.match(/(?:ear\s*(?:no\.?|num\.?|id|#)|tattoo|tat\.?)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{0,18})/i);
+  const tattooMatch = text.match(/(?:ear\s*(?:no\.?|num\.?|id|#)|tattoo|tat\.?|id\s*#)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-/]{0,18})/i);
   if (tattooMatch) draft.tattoo = tattooMatch[1].trim();
 
   // ARBA Registration #
   const regMatch = text.match(/(?:arba\s*)?(?:reg(?:istration)?\.?\s*(?:no\.?|#)?)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{1,18})/i);
-  if (regMatch) draft.registrationNumber = regMatch[1].trim();
+  if (regMatch && !/^(?:none|n\/a)$/i.test(regMatch[1])) {
+    draft.registrationNumber = regMatch[1].trim();
+  }
 
   // Grand Champion #
   const gcMatch = text.match(/(?:grand\s*champ(?:ion)?\.?|g\.?c\.?)\s*(?:no\.?|#)?\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{1,18})/i);
-  if (gcMatch && !/^(?:legs?|eligible)$/i.test(gcMatch[1])) {
+  if (gcMatch && !/^(?:legs?|eligible|none|n\/a)$/i.test(gcMatch[1])) {
     draft.gcNumber = gcMatch[1].trim();
   }
 
@@ -272,7 +329,8 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
   const cageMatch = text.match(/(?:cage|hutch|pen)\s*(?:no\.?|#)?\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{0,12})/i);
   if (cageMatch) draft.cage = cageMatch[1].trim();
 
-  // Breed, Variety, Genotype, DOB, Weight
+  // Breeder, Breed, Variety, Genotype, DOB, Weight
+  draft.breederName = detectBreederName(text);
   draft.breed = detectBreed(text) || inheritedBreed;
   draft.variety = detectVariety(text);
   draft.genotype = detectGenotype(text);
@@ -286,12 +344,13 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
     draft.prefix = split.prefix;
     draft.name = split.name;
   } else {
+    const skipLineRegex =
+      /^(?:official|pedigree|certificate|rabbitry|arba|generated|issued|i\s+hereby|certify|signature|owner\s*:|sold\s+to\s*:|breeder\s*:|bred\s+by\s*:|raised\s+by\s*:|phone\s*:|email\s*:|website\s*:|http|www\.|breed\s*:|variety\s*:|var\.?\s*:|color\s*:|colour\s*:|dob\s*:|born\s*:|date\s*:|weight\s*:|wt\.?\s*:|ear\s*(?:no|#|id)|tattoo\s*:|tat\.?\s*:|reg\.?\s*#|reg\s*:|gc\s*#|gc\s*:|legs\s*:|cage\s*:|sex\s*:|gender\s*:|genotype\s*:|coi\s*:|parents|grandparents|great-?grandparents|subject|gen\s*\d)/i;
     const candidate = lines.find((line) => {
       if (line.length < 2) return false;
-      if (/^(?:official|pedigree|certificate|rabbitry|arba|generated|breed\s*:|variety\s*:|color\s*:|dob\s*:|born\s*:|weight\s*:|wt\s*:|ear\s*#|tattoo\s*:|reg\s*#|gc\s*#|cage\s*:|sex\s*:|genotype\s*:)/i.test(line)) {
-        return false;
-      }
+      if (skipLineRegex.test(line)) return false;
       if (/^[\d\s/.,:\-#]+$/.test(line)) return false;
+      if (/^\d{1,2}\s*(?:lbs?|#|oz|kg|g)\b/i.test(line)) return false;
       return true;
     });
     if (candidate) {
@@ -304,21 +363,207 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
   return draft;
 }
 
-function countAncestors(node: OcrRabbitDraft | null): number {
+export function countDraftAncestors(node: OcrRabbitDraft | null): number {
   if (!node) return 0;
   let total = 0;
   if (node.sire && (node.sire.name || node.sire.tattoo)) {
-    total += 1 + countAncestors(node.sire);
+    total += 1 + countDraftAncestors(node.sire);
   }
   if (node.dam && (node.dam.name || node.dam.tattoo)) {
-    total += 1 + countAncestors(node.dam);
+    total += 1 + countDraftAncestors(node.dam);
   }
   return total;
 }
 
+function normalizeJsonNode(raw: any, defaultSex: Sex = 'unknown', inheritedBreed = ''): OcrRabbitDraft | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || raw.rabbitName || '').trim();
+  const tattoo = String(raw.tattoo || raw.earNumber || raw.ear || '').trim();
+  const breed = String(raw.breed || inheritedBreed || '').trim();
+  const draft: OcrRabbitDraft = {
+    prefix: String(raw.prefix || '').trim(),
+    name,
+    breederName: String(raw.breederName || raw.breeder || raw.bredBy || '').trim(),
+    tattoo,
+    registrationNumber: String(raw.registrationNumber || raw.regNumber || raw.reg || '').trim(),
+    gcNumber: String(raw.gcNumber || raw.gc || '').trim(),
+    sex: raw.sex === 'buck' || raw.sex === 'doe' ? raw.sex : defaultSex,
+    breed,
+    variety: String(raw.variety || raw.color || '').trim(),
+    genotype: String(raw.genotype || '').trim(),
+    dob: raw.dob ? parseDateString(String(raw.dob)) || String(raw.dob) : null,
+    weightGrams:
+      typeof raw.weightGrams === 'number'
+        ? raw.weightGrams
+        : raw.weight
+          ? parseWeightGrams(String(raw.weight))
+          : null,
+    cage: String(raw.cage || '').trim(),
+    notes: String(raw.notes || '').trim(),
+    sire: normalizeJsonNode(raw.sire || raw.father, 'buck', breed),
+    dam: normalizeJsonNode(raw.dam || raw.mother, 'doe', breed),
+  };
+  if (!draft.name && !draft.tattoo && !draft.sire && !draft.dam) return null;
+  return draft;
+}
+
+function tryStructuredJsonParse(rawText: string): OcrRabbitDraft | null {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    const rootObj = Array.isArray(parsed) ? parsed[0] : parsed.pedigree || parsed.tree || parsed.rabbit || parsed;
+    return normalizeJsonNode(rootObj, 'unknown', '');
+  } catch {
+    return null;
+  }
+}
+
+function parseCsvLine(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function tryCsvParse(rawText: string): OcrRabbitDraft | null {
+  const lines = rawText
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return null;
+
+  const first = lines[0];
+  const delimiter = first.includes('\t') ? '\t' : first.includes(',') ? ',' : '';
+  if (!delimiter) return null;
+
+  const headers = parseCsvLine(first, delimiter).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  const hasNameCol = headers.some((h) => ['name', 'rabbitname', 'rabbit'].includes(h));
+  if (!hasNameCol || headers.length < 3) return null;
+
+  const idxOf = (...names: string[]) => headers.findIndex((h) => names.includes(h));
+  const posIdx = idxOf('position', 'slot', 'relation', 'relationship', 'role');
+
+  const rowToDraft = (cells: string[], defaultSex: Sex = 'unknown'): OcrRabbitDraft => {
+    const get = (...names: string[]) => {
+      const i = idxOf(...names);
+      return i >= 0 ? (cells[i] || '').trim() : '';
+    };
+    const rawSex = get('sex', 'gender').toLowerCase();
+    const sex: Sex =
+      rawSex.startsWith('b') || rawSex === 'm' || rawSex === 'male'
+        ? 'buck'
+        : rawSex.startsWith('d') || rawSex === 'f' || rawSex === 'female'
+          ? 'doe'
+          : defaultSex;
+    const rawName = get('name', 'rabbitname', 'rabbit');
+    const explicitPrefix = get('prefix');
+    const split = explicitPrefix ? { prefix: explicitPrefix, name: rawName } : splitPrefixAndName(rawName);
+    const weightStr = get('weight', 'wt', 'weightgrams');
+    const weightGrams = weightStr
+      ? /^\d{3,5}$/.test(weightStr)
+        ? Number(weightStr)
+        : parseWeightGrams(weightStr)
+      : null;
+
+    return {
+      prefix: split.prefix,
+      name: split.name,
+      breederName: get('breeder', 'breedername', 'bredby', 'rabbitry'),
+      tattoo: get('tattoo', 'ear', 'earnumber', 'earid', 'id'),
+      registrationNumber: get('registrationnumber', 'reg', 'regno', 'arbareg'),
+      gcNumber: get('gcnumber', 'gc', 'gcno'),
+      sex,
+      breed: get('breed'),
+      variety: get('variety', 'color', 'colour'),
+      genotype: get('genotype', 'genetics'),
+      dob: parseDateString(get('dob', 'born', 'birthdate')),
+      weightGrams,
+      cage: get('cage', 'hutch'),
+      notes: get('notes', 'remarks'),
+      sire: null,
+      dam: null,
+    };
+  };
+
+  // Multi-row pedigree table with a Position/Slot column (Root, S, D, SS, SD, DS, DD, SSS...)
+  if (posIdx >= 0) {
+    const byPos = new Map<string, OcrRabbitDraft>();
+    for (let i = 1; i < lines.length; i++) {
+      const cells = parseCsvLine(lines[i], delimiter);
+      const rawPos = (cells[posIdx] || '').trim().toUpperCase();
+      const pos = rawPos === 'SUBJECT' || rawPos === 'SELF' || rawPos === '1' ? 'ROOT' : rawPos;
+      if (pos) byPos.set(pos, rowToDraft(cells));
+    }
+    const root = byPos.get('ROOT') || rowToDraft(parseCsvLine(lines[1], delimiter));
+    const link = (pos: string, sex: Sex): OcrRabbitDraft | null => {
+      const node = byPos.get(pos);
+      const sire = pos.length < 3 ? link(`${pos}S`, 'buck') : null;
+      const dam = pos.length < 3 ? link(`${pos}D`, 'doe') : null;
+      if (!node && !sire && !dam) return null;
+      const base = node ? { ...node, sex: node.sex === 'unknown' ? sex : node.sex } : createEmptyDraft(sex);
+      if (!base.breed && root.breed) base.breed = root.breed;
+      base.sire = sire;
+      base.dam = dam;
+      return base;
+    };
+    root.sire = link('S', 'buck');
+    root.dam = link('D', 'doe');
+    return root.name || root.tattoo ? root : null;
+  }
+
+  // Single-row CSV (like Everbreed single rabbit export with optional Sire / Dam columns)
+  const cells = parseCsvLine(lines[1], delimiter);
+  const root = rowToDraft(cells);
+  const sireCol = idxOf('sire', 'sirename', 'father');
+  const damCol = idxOf('dam', 'damname', 'mother');
+  if (sireCol >= 0 && cells[sireCol]?.trim()) {
+    root.sire = parseRabbitBlock(cells[sireCol], 'buck', root.breed);
+  }
+  if (damCol >= 0 && cells[damCol]?.trim()) {
+    root.dam = parseRabbitBlock(cells[damCol], 'doe', root.breed);
+  }
+  return root.name || root.tattoo ? root : null;
+}
+
+function stripHtmlToText(raw: string): string {
+  if (!/<[a-z][\s\S]*>/i.test(raw)) return raw;
+  return raw
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<\/(?:tr|div|p|li|h[1-6]|br|section|article)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:td|th)>/gi, ' | ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&bull;/gi, '•')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s+/g, '\n')
+    .trim();
+}
+
 /**
- * Spatial multi-column parser for photographed 3- or 4-generation horizontal ARBA/Evans pedigrees.
- * Uses Tesseract line bounding boxes to cluster text into generation columns & vertical pedigree slots.
+ * Spatial multi-column parser for photographed or PDF 2-, 3-, or 4-generation horizontal ARBA/Everbreed/Evans pedigrees.
+ * Dynamically adapts to page margins, tall subject headers, and preserves deep ancestors even if a middle slot was smudged.
  */
 function trySpatialPedigreeParse(
   lines: OcrLineInput[],
@@ -329,32 +574,41 @@ function trySpatialPedigreeParse(
   );
   if (boxed.length < 6) return null;
 
-  const width = imageSize?.width || Math.max(...boxed.map((l) => l.bbox!.x1));
-  const height = imageSize?.height || Math.max(...boxed.map((l) => l.bbox!.y1));
-  if (width <= 0 || height <= 0) return null;
+  // Normalize against ACTUAL content bounds so desk/photo margins don't skew columns!
+  const contentMinX = Math.min(...boxed.map((l) => l.bbox!.x0));
+  const contentMaxX = Math.max(...boxed.map((l) => l.bbox!.x1));
+  const contentMinY = Math.min(...boxed.map((l) => l.bbox!.y0));
+  const contentMaxY = Math.max(...boxed.map((l) => l.bbox!.y1));
+  const spanX = Math.max(1, contentMaxX - contentMinX);
+  const spanY = Math.max(1, contentMaxY - contentMinY);
 
-  // Ignore top header band (top 12% of page usually holds Rabbitry title & certificate header)
-  const headerCutoff = height * 0.14;
-  const headerLines = boxed.filter((l) => l.bbox!.y0 < headerCutoff);
-  const bodyLines = boxed.filter((l) => l.bbox!.y0 >= headerCutoff);
-  if (bodyLines.length < 6) return null;
+  // Guard against overly narrow / non-multicolumn content
+  if (imageSize && spanX < imageSize.width * 0.25) return null;
 
-  // Check if text genuinely spans across left, middle, and right columns (horizontal pedigree tree!)
-  const leftCount = bodyLines.filter((l) => l.bbox!.x0 < width * 0.30).length;
-  const midCount = bodyLines.filter((l) => l.bbox!.x0 >= width * 0.30 && l.bbox!.x0 < width * 0.62).length;
-  const rightCount = bodyLines.filter((l) => l.bbox!.x0 >= width * 0.62).length;
-  if (leftCount < 2 || midCount < 2 || rightCount < 2) {
-    return null;
-  }
-
-  const headerText = headerLines.map((l) => l.text).join('\n');
   const fullText = boxed.map((l) => l.text).join('\n');
   const globalBreed = detectBreed(fullText);
+  const globalBreeder = detectBreederName(fullText);
 
-  // Determine whether layout is 3 columns (Parents | Grandparents | Great-Grandparents, with subject in header)
-  // OR 4 columns (Subject | Parents | Grandparents | Great-Grandparents)
-  const hasSubjectInHeader =
-    /(?:name|ear\s*#|tattoo|dob|born)/i.test(headerText) && headerLines.length >= 2;
+  const normX0 = (l: OcrLineInput) => (l.bbox!.x0 - contentMinX) / spanX;
+  const normYMid = (l: OcrLineInput) => ((l.bbox!.y0 + l.bbox!.y1) / 2 - contentMinY) / spanY;
+
+  // Detect header cutoff dynamically: find where the dense multi-column pedigree body starts
+  // On ARBA/Everbreed sheets, header info sits in top 12–34% of page before the right-most column starts repeating
+  const rightColLines = boxed.filter((l) => normX0(l) >= 0.55).sort((a, b) => a.bbox!.y0 - b.bbox!.y0);
+  const firstRightY = rightColLines.length >= 4 ? normYMid(rightColLines[0]) : 0.16;
+  const headerCutoffFrac = Math.min(0.36, Math.max(0.10, firstRightY - 0.02));
+
+  const headerLines = boxed.filter((l) => normYMid(l) < headerCutoffFrac);
+  const bodyLines = boxed.filter((l) => normYMid(l) >= headerCutoffFrac);
+  if (bodyLines.length < 5) return null;
+
+  // Must genuinely span multiple horizontal columns
+  const leftCount = bodyLines.filter((l) => normX0(l) < 0.30).length;
+  const midCount = bodyLines.filter((l) => normX0(l) >= 0.30 && normX0(l) < 0.62).length;
+  const rightCount = bodyLines.filter((l) => normX0(l) >= 0.62).length;
+  if (leftCount < 2 || (midCount < 2 && rightCount < 2)) {
+    return null;
+  }
 
   const bodyMinY = Math.min(...bodyLines.map((l) => l.bbox!.y0));
   const bodyMaxY = Math.max(...bodyLines.map((l) => l.bbox!.y1));
@@ -365,7 +619,7 @@ function trySpatialPedigreeParse(
     const slotBottom = bodyMinY + (bodySpanY * (ySlotIdx + 1)) / ySlotTotal;
     const matching = bodyLines
       .filter((l) => {
-        const cx = l.bbox!.x0 / width;
+        const cx = normX0(l);
         const cy = (l.bbox!.y0 + l.bbox!.y1) / 2;
         return cx >= xMinFrac && cx < xMaxFrac && cy >= slotTop && cy <= slotBottom;
       })
@@ -379,78 +633,121 @@ function trySpatialPedigreeParse(
     return parsed.name || parsed.tattoo ? parsed : null;
   }
 
-  if (hasSubjectInHeader) {
-    // 3-column body: Col 0 = Sire/Dam (2 rows), Col 1 = Grandparents (4 rows), Col 2 = Great-Grandparents (8 rows)
+  // Build ancestor subtree bottom-up so deeper generations are NEVER dropped if a middle box was smudged!
+  function attachSubtree(
+    node: OcrRabbitDraft | null,
+    sire: OcrRabbitDraft | null,
+    dam: OcrRabbitDraft | null,
+    sex: Sex,
+    fallbackLabel: string
+  ): OcrRabbitDraft | null {
+    if (!node && !sire && !dam) return null;
+    const base = node || createEmptyDraft(sex);
+    if (!base.name && !base.tattoo) base.name = fallbackLabel;
+    if (!base.breed) base.breed = globalBreed;
+    base.sire = sire;
+    base.dam = dam;
+    return base;
+  }
+
+  // Candidate 1: 3-column body (Parents | Grandparents | Great-Grandparents) + Subject in top header
+  const headerText = headerLines.map((l) => l.text).join('\n');
+  const build3Col = (): OcrRabbitDraft | null => {
     const root = parseRabbitBlock(headerText, 'unknown', globalBreed);
-    const sire = makeNode(bucketText(0, 0.34, 0, 2), 'buck');
-    const dam = makeNode(bucketText(0, 0.34, 1, 2), 'doe');
+    if (!root.breederName && globalBreeder) root.breederName = globalBreeder;
 
-    if (sire) {
-      sire.sire = makeNode(bucketText(0.34, 0.67, 0, 4), 'buck');
-      sire.dam = makeNode(bucketText(0.34, 0.67, 1, 4), 'doe');
-      if (sire.sire) {
-        sire.sire.sire = makeNode(bucketText(0.67, 1.01, 0, 8), 'buck');
-        sire.sire.dam = makeNode(bucketText(0.67, 1.01, 1, 8), 'doe');
-      }
-      if (sire.dam) {
-        sire.dam.sire = makeNode(bucketText(0.67, 1.01, 2, 8), 'buck');
-        sire.dam.dam = makeNode(bucketText(0.67, 1.01, 3, 8), 'doe');
-      }
-    }
-    if (dam) {
-      dam.sire = makeNode(bucketText(0.34, 0.67, 2, 4), 'buck');
-      dam.dam = makeNode(bucketText(0.34, 0.67, 3, 4), 'doe');
-      if (dam.sire) {
-        dam.sire.sire = makeNode(bucketText(0.67, 1.01, 4, 8), 'buck');
-        dam.sire.dam = makeNode(bucketText(0.67, 1.01, 5, 8), 'doe');
-      }
-      if (dam.dam) {
-        dam.dam.sire = makeNode(bucketText(0.67, 1.01, 6, 8), 'buck');
-        dam.dam.dam = makeNode(bucketText(0.67, 1.01, 7, 8), 'doe');
-      }
-    }
-    root.sire = sire;
-    root.dam = dam;
-    return countAncestors(root) >= 2 ? root : null;
+    const ss = attachSubtree(
+      makeNode(bucketText(0.32, 0.66, 0, 4), 'buck'),
+      makeNode(bucketText(0.66, 1.01, 0, 8), 'buck'),
+      makeNode(bucketText(0.66, 1.01, 1, 8), 'doe'),
+      'buck',
+      'Sire’s Sire'
+    );
+    const sd = attachSubtree(
+      makeNode(bucketText(0.32, 0.66, 1, 4), 'doe'),
+      makeNode(bucketText(0.66, 1.01, 2, 8), 'buck'),
+      makeNode(bucketText(0.66, 1.01, 3, 8), 'doe'),
+      'doe',
+      'Sire’s Dam'
+    );
+    const ds = attachSubtree(
+      makeNode(bucketText(0.32, 0.66, 2, 4), 'buck'),
+      makeNode(bucketText(0.66, 1.01, 4, 8), 'buck'),
+      makeNode(bucketText(0.66, 1.01, 5, 8), 'doe'),
+      'buck',
+      'Dam’s Sire'
+    );
+    const dd = attachSubtree(
+      makeNode(bucketText(0.32, 0.66, 3, 4), 'doe'),
+      makeNode(bucketText(0.66, 1.01, 6, 8), 'buck'),
+      makeNode(bucketText(0.66, 1.01, 7, 8), 'doe'),
+      'doe',
+      'Dam’s Dam'
+    );
+
+    root.sire = attachSubtree(makeNode(bucketText(0, 0.32, 0, 2), 'buck'), ss, sd, 'buck', 'Unknown Sire');
+    root.dam = attachSubtree(makeNode(bucketText(0, 0.32, 1, 2), 'doe'), ds, dd, 'doe', 'Unknown Dam');
+    return countDraftAncestors(root) >= 2 ? root : null;
+  };
+
+  // Candidate 2: 4-column body (Subject | Parents | Grandparents | Great-Grandparents)
+  const build4Col = (): OcrRabbitDraft | null => {
+    const root = parseRabbitBlock(bucketText(0, 0.25, 0, 1), 'unknown', globalBreed);
+    if (!root.breederName && globalBreeder) root.breederName = globalBreeder;
+
+    const ss = attachSubtree(
+      makeNode(bucketText(0.50, 0.75, 0, 4), 'buck'),
+      makeNode(bucketText(0.75, 1.01, 0, 8), 'buck'),
+      makeNode(bucketText(0.75, 1.01, 1, 8), 'doe'),
+      'buck',
+      'Sire’s Sire'
+    );
+    const sd = attachSubtree(
+      makeNode(bucketText(0.50, 0.75, 1, 4), 'doe'),
+      makeNode(bucketText(0.75, 1.01, 2, 8), 'buck'),
+      makeNode(bucketText(0.75, 1.01, 3, 8), 'doe'),
+      'doe',
+      'Sire’s Dam'
+    );
+    const ds = attachSubtree(
+      makeNode(bucketText(0.50, 0.75, 2, 4), 'buck'),
+      makeNode(bucketText(0.75, 1.01, 4, 8), 'buck'),
+      makeNode(bucketText(0.75, 1.01, 5, 8), 'doe'),
+      'buck',
+      'Dam’s Sire'
+    );
+    const dd = attachSubtree(
+      makeNode(bucketText(0.50, 0.75, 3, 4), 'doe'),
+      makeNode(bucketText(0.75, 1.01, 6, 8), 'buck'),
+      makeNode(bucketText(0.75, 1.01, 7, 8), 'doe'),
+      'doe',
+      'Dam’s Dam'
+    );
+
+    root.sire = attachSubtree(makeNode(bucketText(0.25, 0.50, 0, 2), 'buck'), ss, sd, 'buck', 'Unknown Sire');
+    root.dam = attachSubtree(makeNode(bucketText(0.25, 0.50, 1, 2), 'doe'), ds, dd, 'doe', 'Unknown Dam');
+    return countDraftAncestors(root) >= 2 ? root : null;
+  };
+
+  const hasSubjectInHeader =
+    headerLines.length >= 2 &&
+    /(?:name|ear\s*(?:no|#)|tattoo|dob|born|breed|variety|color)/i.test(headerText);
+
+  const c3 = build3Col();
+  const c4 = build4Col();
+
+  if (hasSubjectInHeader && c3 && (!c4 || countDraftAncestors(c3) >= countDraftAncestors(c4) - 1)) {
+    return c3;
   }
-
-  // 4-column body: Col 0 = Subject (1 row), Col 1 = Parents (2 rows), Col 2 = Grandparents (4 rows), Col 3 = Great-Grandparents (8 rows)
-  const root = parseRabbitBlock(bucketText(0, 0.25, 0, 1), 'unknown', globalBreed);
-  const sire = makeNode(bucketText(0.25, 0.50, 0, 2), 'buck');
-  const dam = makeNode(bucketText(0.25, 0.50, 1, 2), 'doe');
-
-  if (sire) {
-    sire.sire = makeNode(bucketText(0.50, 0.75, 0, 4), 'buck');
-    sire.dam = makeNode(bucketText(0.50, 0.75, 1, 4), 'doe');
-    if (sire.sire) {
-      sire.sire.sire = makeNode(bucketText(0.75, 1.01, 0, 8), 'buck');
-      sire.sire.dam = makeNode(bucketText(0.75, 1.01, 1, 8), 'doe');
-    }
-    if (sire.dam) {
-      sire.dam.sire = makeNode(bucketText(0.75, 1.01, 2, 8), 'buck');
-      sire.dam.dam = makeNode(bucketText(0.75, 1.01, 3, 8), 'doe');
-    }
+  if (c4 && (!c3 || countDraftAncestors(c4) >= countDraftAncestors(c3))) {
+    return c4;
   }
-  if (dam) {
-    dam.sire = makeNode(bucketText(0.50, 0.75, 2, 4), 'buck');
-    dam.dam = makeNode(bucketText(0.50, 0.75, 3, 4), 'doe');
-    if (dam.sire) {
-      dam.sire.sire = makeNode(bucketText(0.75, 1.01, 4, 8), 'buck');
-      dam.sire.dam = makeNode(bucketText(0.75, 1.01, 5, 8), 'doe');
-    }
-    if (dam.dam) {
-      dam.dam.sire = makeNode(bucketText(0.75, 1.01, 6, 8), 'buck');
-      dam.dam.dam = makeNode(bucketText(0.75, 1.01, 7, 8), 'doe');
-    }
-  }
-
-  root.sire = sire;
-  root.dam = dam;
-  return countAncestors(root) >= 2 ? root : null;
+  return c3 || c4;
 }
 
 /**
- * Labeled pedigree text parser (handles vertical/labeled pedigrees, Evans text exports, and cage cards with Sire/Dam).
+ * Labeled pedigree text parser (handles vertical/labeled pedigrees, Everbreed/Evans text exports,
+ * Ahnentafel numbered pedigrees (#2 Sire .. #15 DDD), and cage cards with Sire/Dam).
  */
 function parseLabeledPedigree(rawText: string): {
   pedigree: OcrRabbitDraft;
@@ -463,6 +760,7 @@ function parseLabeledPedigree(rawText: string): {
     .filter(Boolean);
 
   const globalBreed = detectBreed(rawText);
+  const globalBreeder = detectBreederName(rawText);
 
   type SectionKey = 'root' | 'S' | 'D' | 'SS' | 'SD' | 'DS' | 'DD' | 'SSS' | 'SSD' | 'SDS' | 'SDD' | 'DSS' | 'DSD' | 'DDS' | 'DDD';
   const sections: Record<SectionKey, string[]> = {
@@ -471,20 +769,20 @@ function parseLabeledPedigree(rawText: string): {
   };
 
   const labelPatterns: Array<{ key: SectionKey; regex: RegExp }> = [
-    { key: 'SSS', regex: /^(?:sire'?s\s+sire'?s\s+sire|sss)\s*[:#-]\s*(.*)$/i },
-    { key: 'SSD', regex: /^(?:sire'?s\s+sire'?s\s+dam|ssd)\s*[:#-]\s*(.*)$/i },
-    { key: 'SDS', regex: /^(?:sire'?s\s+dam'?s\s+sire|sds)\s*[:#-]\s*(.*)$/i },
-    { key: 'SDD', regex: /^(?:sire'?s\s+dam'?s\s+dam|sdd)\s*[:#-]\s*(.*)$/i },
-    { key: 'DSS', regex: /^(?:dam'?s\s+sire'?s\s+sire|dss)\s*[:#-]\s*(.*)$/i },
-    { key: 'DSD', regex: /^(?:dam'?s\s+sire'?s\s+dam|dsd)\s*[:#-]\s*(.*)$/i },
-    { key: 'DDS', regex: /^(?:dam'?s\s+dam'?s\s+sire|dds)\s*[:#-]\s*(.*)$/i },
-    { key: 'DDD', regex: /^(?:dam'?s\s+dam'?s\s+dam|ddd)\s*[:#-]\s*(.*)$/i },
-    { key: 'SS', regex: /^(?:sire'?s\s+sire|paternal\s+grandsire|ss)\s*[:#-]\s*(.*)$/i },
-    { key: 'SD', regex: /^(?:sire'?s\s+dam|paternal\s+granddam|sd)\s*[:#-]\s*(.*)$/i },
-    { key: 'DS', regex: /^(?:dam'?s\s+sire|maternal\s+grandsire|ds)\s*[:#-]\s*(.*)$/i },
-    { key: 'DD', regex: /^(?:dam'?s\s+dam|maternal\s+granddam|dd)\s*[:#-]\s*(.*)$/i },
-    { key: 'S', regex: /^(?:sire|father)\s*[:#-]\s*(.*)$/i },
-    { key: 'D', regex: /^(?:dam|mother)\s*[:#-]\s*(.*)$/i },
+    { key: 'SSS', regex: /^(?:sire'?s\s+sire'?s\s+sire|sss|1\.1\.1|#?8\s*[-:.]?\s*sss?)\s*[:#-]\s*(.*)$/i },
+    { key: 'SSD', regex: /^(?:sire'?s\s+sire'?s\s+dam|ssd|1\.1\.2|#?9\s*[-:.]?\s*ssd?)\s*[:#-]\s*(.*)$/i },
+    { key: 'SDS', regex: /^(?:sire'?s\s+dam'?s\s+sire|sds|1\.2\.1|#?10\s*[-:.]?\s*sds?)\s*[:#-]\s*(.*)$/i },
+    { key: 'SDD', regex: /^(?:sire'?s\s+dam'?s\s+dam|sdd|1\.2\.2|#?11\s*[-:.]?\s*sdd?)\s*[:#-]\s*(.*)$/i },
+    { key: 'DSS', regex: /^(?:dam'?s\s+sire'?s\s+sire|dss|2\.1\.1|#?12\s*[-:.]?\s*dss?)\s*[:#-]\s*(.*)$/i },
+    { key: 'DSD', regex: /^(?:dam'?s\s+sire'?s\s+dam|dsd|2\.1\.2|#?13\s*[-:.]?\s*dsd?)\s*[:#-]\s*(.*)$/i },
+    { key: 'DDS', regex: /^(?:dam'?s\s+dam'?s\s+sire|dds|2\.2\.1|#?14\s*[-:.]?\s*dds?)\s*[:#-]\s*(.*)$/i },
+    { key: 'DDD', regex: /^(?:dam'?s\s+dam'?s\s+dam|ddd|2\.2\.2|#?15\s*[-:.]?\s*ddd?)\s*[:#-]\s*(.*)$/i },
+    { key: 'SS', regex: /^(?:sire'?s\s+sire|paternal\s+grandsire|sire\s+g-?sire|ss|1\.1|#?4\s*[-:.]?\s*(?:ss|grandsire))\s*[:#-]\s*(.*)$/i },
+    { key: 'SD', regex: /^(?:sire'?s\s+dam|paternal\s+granddam|sire\s+g-?dam|sd|1\.2|#?5\s*[-:.]?\s*(?:sd|granddam))\s*[:#-]\s*(.*)$/i },
+    { key: 'DS', regex: /^(?:dam'?s\s+sire|maternal\s+grandsire|dam\s+g-?sire|ds|2\.1|#?6\s*[-:.]?\s*(?:ds|grandsire))\s*[:#-]\s*(.*)$/i },
+    { key: 'DD', regex: /^(?:dam'?s\s+dam|maternal\s+granddam|dam\s+g-?dam|dd|2\.2|#?7\s*[-:.]?\s*(?:dd|granddam))\s*[:#-]\s*(.*)$/i },
+    { key: 'S', regex: /^(?:sire|father|#?2\s*[-:.]?\s*sire)\s*[:#-]\s*(.*)$/i },
+    { key: 'D', regex: /^(?:dam|mother|#?3\s*[-:.]?\s*dam)\s*[:#-]\s*(.*)$/i },
   ];
 
   let current: SectionKey = 'root';
@@ -514,59 +812,34 @@ function parseLabeledPedigree(rawText: string): {
     return node.name || node.tattoo ? node : null;
   }
 
+  function attach(
+    node: OcrRabbitDraft | null,
+    sire: OcrRabbitDraft | null,
+    dam: OcrRabbitDraft | null,
+    sex: Sex,
+    fallback: string
+  ): OcrRabbitDraft | null {
+    if (!node && !sire && !dam) return null;
+    const base = node || createEmptyDraft(sex);
+    if (!base.name && !base.tattoo) base.name = fallback;
+    if (!base.breed) base.breed = globalBreed;
+    base.sire = sire;
+    base.dam = dam;
+    return base;
+  }
+
   const root = parseRabbitBlock(sections.root.join('\n'), 'unknown', globalBreed);
-  const s = build('S', 'buck');
-  const d = build('D', 'doe');
-  const ss = build('SS', 'buck');
-  const sd = build('SD', 'doe');
-  const ds = build('DS', 'buck');
-  const dd = build('DD', 'doe');
+  if (!root.breederName && globalBreeder) root.breederName = globalBreeder;
 
-  if (ss) {
-    ss.sire = build('SSS', 'buck');
-    ss.dam = build('SSD', 'doe');
-  }
-  if (sd) {
-    sd.sire = build('SDS', 'buck');
-    sd.dam = build('SDD', 'doe');
-  }
-  if (ds) {
-    ds.sire = build('DSS', 'buck');
-    ds.dam = build('DSD', 'doe');
-  }
-  if (dd) {
-    dd.sire = build('DDS', 'buck');
-    dd.dam = build('DDD', 'doe');
-  }
+  const ss = attach(build('SS', 'buck'), build('SSS', 'buck'), build('SSD', 'doe'), 'buck', 'Unknown Grandsire');
+  const sd = attach(build('SD', 'doe'), build('SDS', 'buck'), build('SDD', 'doe'), 'doe', 'Unknown Granddam');
+  const ds = attach(build('DS', 'buck'), build('DSS', 'buck'), build('DSD', 'doe'), 'buck', 'Unknown Grandsire');
+  const dd = attach(build('DD', 'doe'), build('DDS', 'buck'), build('DDD', 'doe'), 'doe', 'Unknown Granddam');
 
-  if (s) {
-    s.sire = ss;
-    s.dam = sd;
-  } else if (ss || sd) {
-    const placeholder = createEmptyDraft('buck');
-    placeholder.name = 'Unknown Sire';
-    placeholder.breed = globalBreed;
-    placeholder.sire = ss;
-    placeholder.dam = sd;
-    root.sire = placeholder;
-  }
+  root.sire = attach(build('S', 'buck'), ss, sd, 'buck', 'Unknown Sire');
+  root.dam = attach(build('D', 'doe'), ds, dd, 'doe', 'Unknown Dam');
 
-  if (d) {
-    d.sire = ds;
-    d.dam = dd;
-  } else if (ds || dd) {
-    const placeholder = createEmptyDraft('doe');
-    placeholder.name = 'Unknown Dam';
-    placeholder.breed = globalBreed;
-    placeholder.sire = ds;
-    placeholder.dam = dd;
-    root.dam = placeholder;
-  }
-
-  if (s) root.sire = s;
-  if (d) root.dam = d;
-
-  const ancestorCount = countAncestors(root);
+  const ancestorCount = countDraftAncestors(root);
   return {
     pedigree: root,
     mode: ancestorCount >= 1 ? 'labeled_pedigree' : 'single_card',
@@ -580,13 +853,35 @@ export function parseOcrPedigree(input: {
 }): OcrParseResult {
   const warnings: string[] = [];
 
-  // 1. Try labeled pedigree extraction first (highly reliable when labels like Sire:/Dam:/SS: exist)
-  const labeled = parseLabeledPedigree(input.rawText);
-  const labeledAncestors = countAncestors(labeled.pedigree);
+  // 0. Check for structured JSON or CSV exports first (zero-loss exact import!)
+  const jsonDraft = tryStructuredJsonParse(input.rawText);
+  if (jsonDraft) {
+    return {
+      pedigree: jsonDraft,
+      detectedMode: 'structured_file',
+      ancestorsFound: countDraftAncestors(jsonDraft),
+      warnings,
+    };
+  }
 
-  // 2. Try spatial horizontal pedigree layout if bounding boxes were supplied
+  const cleanedText = stripHtmlToText(input.rawText);
+  const csvDraft = tryCsvParse(cleanedText);
+  if (csvDraft) {
+    return {
+      pedigree: csvDraft,
+      detectedMode: 'structured_file',
+      ancestorsFound: countDraftAncestors(csvDraft),
+      warnings,
+    };
+  }
+
+  // 1. Try labeled pedigree extraction (works for vertical pedigrees, text/HTML exports, Ahnentafel lists)
+  const labeled = parseLabeledPedigree(cleanedText);
+  const labeledAncestors = countDraftAncestors(labeled.pedigree);
+
+  // 2. Try spatial horizontal pedigree layout if bounding boxes were supplied (images & PDFs!)
   const spatial = input.lines ? trySpatialPedigreeParse(input.lines, input.imageSize) : null;
-  const spatialAncestors = countAncestors(spatial);
+  const spatialAncestors = countDraftAncestors(spatial);
 
   let chosen: OcrRabbitDraft;
   let detectedMode: OcrParseResult['detectedMode'];
@@ -599,17 +894,20 @@ export function parseOcrPedigree(input: {
     detectedMode = labeled.mode;
   }
 
+  if (cleanedText.trim().length < 15) {
+    warnings.push('Very little text was read — try rotating the image, turning Contrast/B&W mode on, or using a sharper photo.');
+  }
   if (!chosen.name) {
-    warnings.push('Could not confidently detect the rabbit name — please review and enter it before importing.');
+    warnings.push('Could not confidently detect the rabbit name — click the Subject card in the preview below to enter it.');
   }
   if (!chosen.breed) {
-    warnings.push('Breed was not matched automatically — select or type the breed below.');
+    warnings.push('Breed was not matched automatically — select the breed in the preview editor before importing.');
   }
 
   return {
     pedigree: chosen,
     detectedMode,
-    ancestorsFound: countAncestors(chosen),
+    ancestorsFound: countDraftAncestors(chosen),
     warnings,
   };
 }

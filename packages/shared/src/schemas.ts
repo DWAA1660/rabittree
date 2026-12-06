@@ -17,6 +17,7 @@ export const loginSchema = z.object({
 export const rabbitCreateSchema = z.object({
   prefix: z.string().max(50).optional().default(''),
   name: z.string().min(1).max(100),
+  breederName: z.string().max(120).optional().default(''),
   tattoo: z.string().max(40).optional().default(''),
   registrationNumber: z.string().max(50).optional().default(''),
   gcNumber: z.string().max(50).optional().default(''),

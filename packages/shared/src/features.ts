@@ -126,30 +126,30 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   },
   {
     id: 'ocr-pedigree-import',
-    title: 'OCR Photo Pedigree Auto-Import',
-    badge: 'New',
+    title: 'Multi-Format OCR & PDF Pedigree Import',
+    badge: 'Updated',
     category: 'Genetics & Pedigrees',
     summary:
-      'Snap a photo, upload an image, or press Ctrl+V on a screenshot of a paper ARBA/Evans pedigree to auto-extract up to 4 generations.',
+      'Import pedigrees from digital or scanned PDFs, phone photos, screenshots (Ctrl+V), CSV spreadsheets, HTML certificates, or JSON — then preview & edit every rabbit visually before saving.',
     highlights: [
-      'Instant in-browser photo scanning — snap paper pedigrees right from your phone',
-      'Auto-detects both labeled pedigrees and horizontal multi-column ARBA sheets',
-      'Create a new rabbit + pedigree tree or attach directly to an existing rabbit',
+      'Direct digital PDF coordinate extraction + smart Tesseract OCR with upscaling, 90° rotation, B&W filter, and multi-column splitting',
+      'Live interactive visual pedigree preview where you click any rabbit card to edit Name, Breeder, Tattoo, Weight, Variety, or Genotype before importing',
+      'Supports Everbreed, Evans, Kintraks, ARBA sheets, Ahnentafel lists, CSV, JSON, and HTML files',
     ],
     route: '/ocr-import',
     isNew: true,
   },
   {
     id: 'pedigrees-coi',
-    title: '4–8 Generation Pedigrees, Sales Transfers & Wright COI',
+    title: '6 Pedigree Export Themes, Sales Transfers & Wright COI',
     badge: 'Updated',
     category: 'Genetics & Pedigrees',
     summary:
-      'Build interactive pedigrees up to 8 generations deep, transfer full lineages directly to buyers when selling a rabbit, toggle pedigrees Public or Private, and print branded ARBA PDFs.',
+      'Choose from 6 printable pedigree certificate themes (Classic ARBA Forest, Royal Championship Gold, Vintage Parchment, Ink-Saver Minimal, Botanical Farmhouse, Pastel Meadow), display Breeder Names, and transfer lineages on sale.',
     highlights: [
-      'Sell & Transfer Pedigree directly to another RabbitTree breeder or via shareable claim link — deep-clones up to 8 generations into the buyer’s barn',
-      'Per-rabbit Public / Private pedigree privacy toggle for complete lineage control',
-      'Automatic Wright Coefficient of Inbreeding (COI %) & shared ancestor list',
+      '6 selectable pedigree export themes with Print/Save Themed PDF & standalone Styled HTML download',
+      'Breeder Name printed on pedigree certificates and individual ancestor cards + preserved on sale transfers',
+      'Sell & Transfer Pedigree + Photo Log directly to another breeder or via claim link + per-rabbit Public/Private toggle',
     ],
     route: '/pedigrees',
     isNew: true,
@@ -269,6 +269,17 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 ];
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.12.0',
+    date: '2026-12-06',
+    title: '6 Pedigree Export Themes, Breeder Names & Multi-Format OCR With Visual Preview Editor',
+    items: [
+      'Added 6 Pedigree Export Themes (Classic ARBA Forest, Royal Championship Gold, Vintage Parchment Heritage, Modern Ink-Saver Minimal, Botanical Farmhouse, and Pastel Meadow) with Print/Save Themed PDF and standalone Styled HTML export',
+      'Added Breeder Name to every rabbit, ancestor, OCR import, sale transfer, and pedigree certificate header & cards',
+      'Upgraded OCR & Import to accept PDFs (digital coordinate extraction + scanned PDF OCR), all image formats, CSV/TSV, JSON, and HTML files, fixing tall headers, desk margins, glued columns, ARBA dash weights (3-12), and sideways scans with 90° Rotate + Auto-Upscale + B&W filters',
+      'Added a Live Interactive Pedigree Preview right on the Import screen so you can click and edit every detected rabbit before saving into your barn',
+    ],
+  },
   {
     version: '0.11.0',
     date: '2026-12-06',
