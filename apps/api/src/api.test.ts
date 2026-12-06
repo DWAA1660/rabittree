@@ -383,5 +383,11 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(repRes.status).toBe(200);
     expect(repRes.body.overview.totalLitters).toBeGreaterThanOrEqual(3);
     expect(repRes.body.breederLeaderboard.length).toBeGreaterThanOrEqual(2);
+
+    // Public Marketplace serves for-sale rabbits separated from community posts
+    const mktRes = await request(app).get('/api/v1/public/marketplace?breed=Holland%20Lop');
+    expect(mktRes.status).toBe(200);
+    expect(mktRes.body.listings.length).toBeGreaterThanOrEqual(1);
+    expect(mktRes.body.listings[0].breed).toBe('Holland Lop');
   });
 });

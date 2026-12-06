@@ -209,9 +209,10 @@ export function HomePage() {
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-600">
             <a href="#interactive-demo" className="hover:text-[#1B4332]">Live Demos</a>
-            <a href="#features" className="hover:text-[#1B4332]">All Features ({RABBITTREE_FEATURES.length})</a>
+            <a href="#features" className="hover:text-[#1B4332]">Features ({RABBITTREE_FEATURES.length})</a>
+            <Link to="/marketplace" className="hover:text-[#1B4332] font-semibold text-[#1B4332]">For Sale</Link>
             <a href="#whats-new" className="hover:text-[#1B4332]">What&apos;s New</a>
-            <Link to="/help" className="hover:text-[#1B4332]">Help & Guides</Link>
+            <Link to="/help" className="hover:text-[#1B4332]">Help</Link>
           </nav>
 
           <div className="flex items-center gap-2">

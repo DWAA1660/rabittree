@@ -21,6 +21,7 @@ import {
   Rabbit as RabbitIcon,
   ScanLine,
   Settings,
+  ShoppingBag,
   Truck,
   WifiOff,
   X,
@@ -31,7 +32,8 @@ import { PageHelpBanner } from './PageHelpBanner';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/community', label: 'Community', icon: MessageSquare },
+  { to: '/community', label: 'Posts & Connect', icon: MessageSquare },
+  { to: '/marketplace', label: 'For Sale', icon: ShoppingBag },
   { to: '/rabbits', label: 'Breeders', icon: RabbitIcon },
   { to: '/litters', label: 'Litters & Kits', icon: Baby },
   { to: '/pedigrees', label: 'Pedigrees & Lab', icon: GitFork },

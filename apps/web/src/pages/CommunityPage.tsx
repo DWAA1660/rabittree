@@ -37,6 +37,14 @@ interface BreedGroup {
   breedersCount: number;
 }
 
+const SOCIAL_POST_TYPES: Array<Exclude<CommunityPostType, 'for_sale'>> = [
+  'update',
+  'litter_announcement',
+  'show_win',
+  'question',
+  'transport',
+];
+
 const POST_TYPE_META: Record<CommunityPostType, { label: string; color: string }> = {
   update: { label: 'Barn Update', color: 'bg-stone-100 text-stone-700' },
   for_sale: { label: 'For Sale', color: 'bg-emerald-100 text-emerald-800' },
@@ -292,9 +300,12 @@ export function CommunityPage() {
       {/* Header + Main Section Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry Community &amp; Connections</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry Posts &amp; Connections</h1>
           <p className="text-sm text-stone-600">
-            Post updates to All Breeds or specific Breed Groups, follow other rabbitries, and message breeders directly.
+            Social posts, Breed Groups, breeder connections, and direct messaging. Looking to buy or list rabbits? Visit the{' '}
+            <Link to="/marketplace" className="font-bold text-[#1B4332] hover:underline">
+              For-Sale Marketplace →
+            </Link>
           </p>
         </div>
 
@@ -431,7 +442,7 @@ export function CommunityPage() {
                   Post as <span className="text-[#1B4332]">{settings?.name || 'Your Rabbitry'}</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {(Object.keys(POST_TYPE_META) as CommunityPostType[]).map((pt) => (
+                  {SOCIAL_POST_TYPES.map((pt) => (
                     <button
                       type="button"
                       key={pt}
@@ -567,8 +578,8 @@ export function CommunityPage() {
                 onChange={(e) => setTypeFilter(e.target.value)}
                 className="px-3 py-1.5 rounded-xl border border-stone-200 text-xs font-medium bg-white"
               >
-                <option value="all">All Post Types</option>
-                {(Object.keys(POST_TYPE_META) as CommunityPostType[]).map((pt) => (
+                <option value="all">All Social Posts</option>
+                {SOCIAL_POST_TYPES.map((pt) => (
                   <option key={pt} value={pt}>
                     {POST_TYPE_META[pt].label}
                   </option>
@@ -1066,7 +1077,7 @@ export function CommunityPage() {
                   onChange={(e) => setEditingPost({ ...editingPost, postType: e.target.value as CommunityPostType })}
                   className="px-3 py-2 rounded-xl border border-stone-300 text-xs bg-white font-semibold"
                 >
-                  {(Object.keys(POST_TYPE_META) as CommunityPostType[]).map((pt) => (
+                  {SOCIAL_POST_TYPES.map((pt) => (
                     <option key={pt} value={pt}>{POST_TYPE_META[pt].label}</option>
                   ))}
                 </select>

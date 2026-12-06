@@ -55,6 +55,87 @@ export function createPublicRouter(db: DB): Router {
     });
   });
 
+  // Public RabbitTree Marketplace — all rabbits marked for sale across public rabbitries
+  router.get('/public/marketplace', (req, res) => {
+    const breed = String(req.query.breed || '').trim();
+    const sex = String(req.query.sex || 'all');
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const maxPriceCents = req.query.maxPriceCents ? Number(req.query.maxPriceCents) : null;
+    const sort = String(req.query.sort || 'newest');
+
+    const rows = db.prepare(`
+      SELECT r.*,
+        s.name as sire_name, d.name as dam_name,
+        rs.name as rabbitry_name, rs.slug as rabbitry_slug, rs.owner_name as rabbitry_owner,
+        rs.location as rabbitry_location, rs.email as rabbitry_email, rs.phone as rabbitry_phone,
+        rs.weight_unit, rs.currency,
+        (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
+      FROM rabbits r
+      JOIN rabbitry_settings rs ON rs.user_id = r.user_id
+      LEFT JOIN rabbits s ON s.id = r.sire_id
+      LEFT JOIN rabbits d ON d.id = r.dam_id
+      WHERE rs.public_profile_enabled = 1
+        AND r.origin != 'external'
+        AND (r.is_public_for_sale = 1 OR r.status = 'for_sale')
+        AND r.status NOT IN ('sold', 'butchered', 'deceased', 'archived')
+      ORDER BY r.updated_at DESC
+      LIMIT 200
+    `).all() as any[];
+
+    const breedCountsMap = new Map<string, number>();
+    for (const row of rows) {
+      if (row.breed) {
+        breedCountsMap.set(row.breed, (breedCountsMap.get(row.breed) || 0) + 1);
+      }
+    }
+
+    let listings = rows.map((row) => ({
+      ...mapRabbit(row),
+      rabbitryName: row.rabbitry_name,
+      rabbitrySlug: row.rabbitry_slug,
+      rabbitryOwner: row.rabbitry_owner,
+      rabbitryLocation: row.rabbitry_location || '',
+      rabbitryEmail: row.rabbitry_email || '',
+      rabbitryPhone: row.rabbitry_phone || '',
+      weightUnit: row.weight_unit || 'lbs_oz',
+      currency: row.currency || 'USD',
+    }));
+
+    if (breed && breed !== 'all') {
+      listings = listings.filter((l) => l.breed.toLowerCase() === breed.toLowerCase());
+    }
+    if (sex !== 'all') {
+      listings = listings.filter((l) => l.sex === sex);
+    }
+    if (maxPriceCents && maxPriceCents > 0) {
+      listings = listings.filter((l) => l.priceCents !== null && l.priceCents <= maxPriceCents);
+    }
+    if (q) {
+      listings = listings.filter(
+        (l) =>
+          l.name.toLowerCase().includes(q) ||
+          l.prefix.toLowerCase().includes(q) ||
+          l.breed.toLowerCase().includes(q) ||
+          l.variety.toLowerCase().includes(q) ||
+          l.rabbitryName.toLowerCase().includes(q) ||
+          l.rabbitryLocation.toLowerCase().includes(q) ||
+          l.notes.toLowerCase().includes(q)
+      );
+    }
+
+    if (sort === 'price_asc') {
+      listings.sort((a, b) => (a.priceCents ?? Number.MAX_SAFE_INTEGER) - (b.priceCents ?? Number.MAX_SAFE_INTEGER));
+    } else if (sort === 'price_desc') {
+      listings.sort((a, b) => (b.priceCents ?? 0) - (a.priceCents ?? 0));
+    }
+
+    const breeds = Array.from(breedCountsMap.entries())
+      .map(([name, count]) => ({ breed: name, count }))
+      .sort((a, b) => b.count - a.count || a.breed.localeCompare(b.breed));
+
+    res.json({ listings, breeds });
+  });
+
   // Public Rabbitry Profile & For-Sale Showcase
   router.get('/public/rabbitry/:slug', (req, res) => {
     const settingsRow = db

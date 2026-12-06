@@ -39,6 +39,7 @@ export function PublicRabbitryPage() {
   const { slug } = useParams();
   const { user } = useAuth();
   const [data, setData] = useState<PublicRabbitryPayload | null>(null);
+  const [activeTab, setActiveTab] = useState<'sales' | 'posts'>('sales');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -101,78 +102,102 @@ export function PublicRabbitryPage() {
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
-        <h2 className="text-xl font-bold text-[#1C241E]">
-          Available Rabbits ({availableRabbits.length})
-        </h2>
+        <div className="flex gap-2 border-b border-[#E5E2D8] pb-3">
+          <button
+            onClick={() => setActiveTab('sales')}
+            className={`px-4 py-2 rounded-xl text-sm font-bold cursor-pointer ${
+              activeTab === 'sales' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+            }`}
+          >
+            For Sale ({availableRabbits.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('posts')}
+            className={`px-4 py-2 rounded-xl text-sm font-bold cursor-pointer ${
+              activeTab === 'posts' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+            }`}
+          >
+            Barn Posts ({posts.length})
+          </button>
+        </div>
 
-        {availableRabbits.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-10 text-center text-stone-500 text-sm">
-            No rabbits are currently listed for sale. Reach out directly to join our waitlist!
-          </div>
-        ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {availableRabbits.map((r) => (
-              <div key={r.id} className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-xs flex flex-col">
-                <div className="h-44 bg-stone-100 flex items-center justify-center overflow-hidden">
-                  {r.photoUrl ? (
-                    <img src={apiUrl(r.photoUrl)} alt={r.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="text-5xl">🐇</span>
-                  )}
-                </div>
-                <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-bold text-base text-[#1C241E]">
-                        {r.prefix ? `${r.prefix} ` : ''}{r.name}
-                      </h3>
-                      {r.priceCents ? (
-                        <span className="font-bold text-sm text-emerald-700">
-                          {formatCurrency(r.priceCents, rabbitry.currency)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="text-xs text-stone-600 mt-0.5">
-                      {r.breed} • {r.variety} • <span className="capitalize">{r.sex}</span>
-                    </p>
-                    <p className="text-xs text-stone-500 mt-1">
-                      {r.dob ? `DOB: ${r.dob}` : ''} {r.weightGrams ? `• ${formatWeight(r.weightGrams, rabbitry.weightUnit)}` : ''}
-                    </p>
-                    {r.notes && <p className="text-xs text-stone-600 mt-2">{r.notes}</p>}
-                  </div>
-                  <Link
-                    to={`/p/${r.shareToken}`}
-                    className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC]"
-                  >
-                    <GitFork className="w-3.5 h-3.5" /> View 8-Gen Pedigree
-                  </Link>
-                </div>
+        {activeTab === 'sales' && (
+          <>
+            {availableRabbits.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-10 text-center text-stone-500 text-sm">
+                No rabbits are currently listed for sale. Reach out directly to join our waitlist!
               </div>
-            ))}
-          </div>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {availableRabbits.map((r) => (
+                  <div key={r.id} className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-xs flex flex-col">
+                    <div className="h-44 bg-stone-100 flex items-center justify-center overflow-hidden">
+                      {r.photoUrl ? (
+                        <img src={apiUrl(r.photoUrl)} alt={r.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="text-5xl">🐇</span>
+                      )}
+                    </div>
+                    <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-bold text-base text-[#1C241E]">
+                            {r.prefix ? `${r.prefix} ` : ''}{r.name}
+                          </h3>
+                          {r.priceCents ? (
+                            <span className="font-bold text-sm text-emerald-700">
+                              {formatCurrency(r.priceCents, rabbitry.currency)}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-stone-600 mt-0.5">
+                          {r.breed} • {r.variety} • <span className="capitalize">{r.sex}</span>
+                        </p>
+                        <p className="text-xs text-stone-500 mt-1">
+                          {r.dob ? `DOB: ${r.dob}` : ''} {r.weightGrams ? `• ${formatWeight(r.weightGrams, rabbitry.weightUnit)}` : ''}
+                        </p>
+                        {r.notes && <p className="text-xs text-stone-600 mt-2">{r.notes}</p>}
+                      </div>
+                      <Link
+                        to={`/p/${r.shareToken}`}
+                        className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC]"
+                      >
+                        <GitFork className="w-3.5 h-3.5" /> View 8-Gen Pedigree
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
 
-        {posts.length > 0 && (
-          <section className="space-y-4 pt-4">
-            <h2 className="text-xl font-bold text-[#1C241E]">Recent Barn Posts ({posts.length})</h2>
-            <div className="grid md:grid-cols-2 gap-4">
-              {posts.map((p) => (
-                <div key={p.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold uppercase text-[#1B4332]">
-                      {p.breedTag ? `#${p.breedTag}` : p.postType.replace('_', ' ')}
-                    </span>
-                    <span className="text-stone-400">{p.createdAt.slice(0, 10)}</span>
+        {activeTab === 'posts' && (
+          <>
+            {posts.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-10 text-center text-stone-500 text-sm">
+                This rabbitry hasn&apos;t published any barn posts yet.
+              </div>
+            ) : (
+              <div className="grid md:grid-cols-2 gap-4">
+                {posts.map((p) => (
+                  <div key={p.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold uppercase text-[#1B4332]">
+                        {p.breedTag ? `#${p.breedTag}` : p.postType.replace('_', ' ')}
+                      </span>
+                      <span className="text-stone-400">{p.createdAt.slice(0, 10)}</span>
+                    </div>
+                    {p.title && <h3 className="font-bold text-sm text-[#1C241E]">{p.title}</h3>}
+                    <p className="text-xs text-stone-600 whitespace-pre-wrap">{p.body}</p>
+                    {p.photoUrl && (
+                      <img src={apiUrl(p.photoUrl)} alt={p.title || 'Post'} className="rounded-xl max-h-56 w-full object-cover" />
+                    )}
                   </div>
-                  {p.title && <h3 className="font-bold text-sm text-[#1C241E]">{p.title}</h3>}
-                  <p className="text-xs text-stone-600 whitespace-pre-wrap">{p.body}</p>
-                  {p.photoUrl && (
-                    <img src={apiUrl(p.photoUrl)} alt={p.title || 'Post'} className="rounded-xl max-h-56 w-full object-cover" />
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </main>
     </div>

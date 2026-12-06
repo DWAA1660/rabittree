@@ -240,7 +240,7 @@ export function seedDemoRabbitry(db: DB, userId: string): void {
   insertTx.run(newId('txn'), userId, 'income', 'Rabbit Sales', 12500, addDays(today, -5), 'Deposit on L-2026-01 Broken Black Tort doe', doe1, litter1, c1, now);
   insertTx.run(newId('txn'), userId, 'expense', 'Hay & Bedding', 2200, addDays(today, -3), 'Pine shavings & nest box straw', null, litter2, c2, now);
 
-  // Sample community posts so demo accounts immediately see rich posts in the Barn Feed
+  // Sample community posts (social updates — For Sale rabbits live on the dedicated Marketplace page)
   const insertPost = db.prepare(`
     INSERT INTO community_posts (
       id, user_id, post_type, title, body, rabbit_id, breed_tag, location_tag, created_at, updated_at
@@ -249,10 +249,10 @@ export function seedDemoRabbitry(db: DB, userId: string): void {
   insertPost.run(
     newId('pst'),
     userId,
-    'for_sale',
-    'Broken Blue Tort Holland Lop Junior Doe Available',
-    'Juniper is ready for her new barn! Sweet temperament, nice compact shoulders, and full multi-generation pedigree attached below. Message us if you would like to reserve or coordinate show transport.',
-    junior1,
+    'litter_announcement',
+    '5 Vigorous Holland Lop Kits Growing Fast!',
+    'Clover is doing an amazing job with her litter of 5 torts and brokens. Everyone hit 4-week weights cleanly and just started exploring outside the nest box!',
+    doe1,
     'Holland Lop',
     'Colorado Front Range',
     now,

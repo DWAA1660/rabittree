@@ -18,6 +18,7 @@ import { HealthPage } from './pages/HealthPage';
 import { ShowsPage } from './pages/ShowsPage';
 import { FinancesPage } from './pages/FinancesPage';
 import { CommunityPage } from './pages/CommunityPage';
+import { MarketplacePage } from './pages/MarketplacePage';
 import { DeliveriesPage } from './pages/DeliveriesPage';
 import { BarnPage } from './pages/BarnPage';
 import { ReportsPage } from './pages/ReportsPage';
@@ -58,6 +59,13 @@ function AuthRoute() {
   return <AuthPage />;
 }
 
+function MarketplaceShell() {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <MarketplacePage standalone />;
+  return <Layout />;
+}
+
 export function App() {
   return (
     <AuthProvider>
@@ -69,6 +77,11 @@ export function App() {
           <Route path="/auth" element={<AuthRoute />} />
           <Route path="/p/:shareToken" element={<PublicPedigreePage />} />
           <Route path="/r/:slug" element={<PublicRabbitryPage />} />
+
+          {/* For-Sale Marketplace (standalone when logged out, inside app sidebar when signed in) */}
+          <Route path="/marketplace" element={<MarketplaceShell />}>
+            <Route index element={<MarketplacePage />} />
+          </Route>
 
           {/* Root: Interactive Home Page when signed out, Dashboard when signed in */}
           <Route path="/" element={<RootRoute />}>

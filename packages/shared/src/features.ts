@@ -36,9 +36,24 @@ export interface PageHelpGuide {
 
 export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   {
+    id: 'for-sale-marketplace',
+    title: 'Dedicated For-Sale Rabbit Marketplace',
+    badge: 'New',
+    category: 'Business & Mobile',
+    summary:
+      'Shop or list available breeding stock, show prospects, and meat rabbits in a dedicated For-Sale marketplace separated cleanly from community posts.',
+    highlights: [
+      'Filter listings by ARBA Breed Group, sex, max price, location, and sort by price or newest',
+      'Every listing links straight to the rabbit’s live 8-generation pedigree and seller showcase',
+      'Sellers can list rabbits, edit asking prices, or mark rabbits Sold in one click',
+    ],
+    route: '/marketplace',
+    isNew: true,
+  },
+  {
     id: 'barn-ops-inventory',
     title: 'Barn Map, Cage Sanitization & Feed Inventory',
-    badge: 'New',
+    badge: 'Barn Ops',
     category: 'Breeding & Barn',
     summary:
       'Map every cage and grow-out pen in your barn, track live rabbit occupancy and sanitization schedules, and monitor feed, hay, bedding, and medical stock.',
@@ -254,6 +269,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.7.0',
+    date: '2026-12-06',
+    title: 'Dedicated For-Sale Marketplace Separated From Community Posts',
+    items: [
+      'Added a standalone For-Sale Marketplace (/marketplace) filterable by ARBA breed, sex, max price, location, and sort order',
+      'Separated social Posts & Breed Groups (/community) cleanly from sale listings so neither page gets cluttered',
+      'Added separate For Sale and Barn Posts tabs on every rabbitry’s Public Showcase (/r/slug)',
+    ],
+  },
+  {
     version: '0.6.0',
     date: '2026-12-06',
     title: 'Deep Litter Journals, Batch Weighing, Barn Cages, Feed Inventory & Production Reports',
@@ -339,6 +364,21 @@ export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
     tips: [
       'Every KPI card is clickable — click Active Herd, Active Litters, Barn Tasks, or Net Profit to jump directly to that section.',
       'If you lose Wi-Fi in the barn, RabbitTree switches to Offline Barn Mode so you can still view cached records.',
+    ],
+  },
+  {
+    routePattern: '/marketplace',
+    title: 'Rabbits For Sale Marketplace',
+    shortDescription:
+      'Browse available rabbits across RabbitTree breeders by breed, sex, price, and location — or list your own rabbits for sale separately from social posts.',
+    steps: [
+      'Use the "Shop by Breed" panel on the left to browse All Breeds or narrow down to a specific ARBA breed.',
+      'Filter by Sex, Max Price, or search by variety, city, or rabbitry name.',
+      'Click "8-Gen Pedigree" on any rabbit to inspect its lineage, or "Message Seller" to inquire directly.',
+      'Click "+ List a Rabbit For Sale" to publish one of your rabbits with a price and description, or use "Edit" / "Sold" on your own listings.',
+    ],
+    tips: [
+      'Your For-Sale listings also appear automatically under the "For Sale" tab of your Public Rabbitry Showcase (/r/your-slug).',
     ],
   },
   {
