@@ -29,9 +29,10 @@ function timeAgo(iso: string): string {
 interface NotificationsMenuProps {
   variant?: 'desktop' | 'mobile';
   onCountChange?: (count: number) => void;
+  onCountsChange?: (counts: { total: number; messages: number }) => void;
 }
 
-export function NotificationsMenu({ variant = 'desktop', onCountChange }: NotificationsMenuProps) {
+export function NotificationsMenu({ variant = 'desktop', onCountChange, onCountsChange }: NotificationsMenuProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<NotificationsPayload>({
@@ -51,6 +52,10 @@ export function NotificationsMenu({ variant = 'desktop', onCountChange }: Notifi
       const res = await apiFetch<NotificationsPayload>('/notifications');
       setData(res);
       onCountChange?.(res.unreadCount);
+      onCountsChange?.({
+        total: res.unreadCount,
+        messages: (res.dmUnreadCount || 0) + (res.inquiryUnreadCount || 0),
+      });
     } catch {
       // Ignore transient offline errors
     }
@@ -275,7 +280,7 @@ export function NotificationsMenu({ variant = 'desktop', onCountChange }: Notifi
 
           <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-200 flex items-center justify-between text-xs">
             <Link
-              to="/community?tab=messages"
+              to="/messages"
               onClick={() => setOpen(false)}
               className="font-bold text-[#1B4332] hover:underline inline-flex items-center gap-1"
             >

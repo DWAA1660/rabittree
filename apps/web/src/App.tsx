@@ -107,6 +107,7 @@ export function App() {
           {/* Authenticated Rabbitry App */}
           <Route element={<ProtectedShell />}>
             <Route path="/community" element={<CommunityPage />} />
+            <Route path="/messages" element={<CommunityPage defaultTab="messages" />} />
             <Route path="/rabbits" element={<RabbitsPage />} />
             <Route path="/rabbits/:id" element={<RabbitDetailPage />} />
             <Route path="/pedigrees" element={<PedigreesPage />} />

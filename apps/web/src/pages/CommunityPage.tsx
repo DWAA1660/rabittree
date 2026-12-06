@@ -115,10 +115,10 @@ function Avatar({
   );
 }
 
-export function CommunityPage() {
+export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | 'directory' | 'messages' }) {
   const { user, settings, setSettings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get('tab') as 'feed' | 'directory' | 'messages') || 'feed';
+  const initialTab = (searchParams.get('tab') as 'feed' | 'directory' | 'messages') || defaultTab;
   const [section, setSection] = useState<'feed' | 'directory' | 'messages'>(initialTab);
 
   // Feed & Breed Groups state
@@ -191,11 +191,13 @@ export function CommunityPage() {
     priceCents: number | null;
   } | null>(null);
 
-  // Stay synced whenever user clicks a Notification or external Marketplace link
+  // Stay synced whenever user clicks a Notification, Messages nav, or external Marketplace link
   useEffect(() => {
     const tabParam = searchParams.get('tab') as 'feed' | 'directory' | 'messages' | null;
     if (tabParam && ['feed', 'directory', 'messages'].includes(tabParam)) {
       setSection(tabParam);
+    } else if (defaultTab === 'messages') {
+      setSection('messages');
     }
     const boxParam = searchParams.get('box');
     if (boxParam === 'inquiries') {

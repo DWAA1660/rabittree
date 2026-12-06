@@ -15,6 +15,7 @@ import {
   Home,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   MessageSquare,
   QrCode,
@@ -36,8 +37,9 @@ import { NotificationsMenu } from './NotificationsMenu';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Barn', icon: LayoutDashboard, end: true },
-  { to: '/community', label: 'Posts & Connect', icon: MessageSquare },
+  { to: '/messages', label: 'Messages', icon: Mail },
   { to: '/marketplace', label: 'For Sale', icon: ShoppingBag },
+  { to: '/community', label: 'Posts & Connect', icon: MessageSquare },
   { to: '/rabbits', label: 'Breeders', icon: RabbitIcon },
   { to: '/litters', label: 'Litters & Kits', icon: Baby },
   { to: '/pedigrees', label: 'Pedigrees & Lab', icon: GitFork },
@@ -66,7 +68,7 @@ export function Layout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
-  const [notifCount, setNotifCount] = useState(0);
+  const [msgUnreadCount, setMsgUnreadCount] = useState(0);
   const [showTips, setShowTips] = useState(() => localStorage.getItem(TIPS_KEY) !== 'false');
 
   const terms = getSpeciesTerms(settings?.speciesMode);
@@ -121,9 +123,9 @@ export function Layout() {
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate flex-1">{label}</span>
-              {to === '/community' && notifCount > 0 && (
+              {to === '/messages' && msgUnreadCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none">
-                  {notifCount > 99 ? '99+' : notifCount}
+                  {msgUnreadCount > 99 ? '99+' : msgUnreadCount}
                 </span>
               )}
             </NavLink>
@@ -192,7 +194,22 @@ export function Layout() {
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <NotificationsMenu variant="mobile" onCountChange={setNotifCount} />
+          <Link
+            to="/messages"
+            className="relative p-2 rounded-lg bg-white/10 hover:bg-white/15 text-white"
+            aria-label="Messages"
+          >
+            <Mail className="w-5 h-5" />
+            {msgUnreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow">
+                {msgUnreadCount > 99 ? '99+' : msgUnreadCount}
+              </span>
+            )}
+          </Link>
+          <NotificationsMenu
+            variant="mobile"
+            onCountsChange={({ messages }) => setMsgUnreadCount(messages)}
+          />
           {settings?.rabbitreeNumber && (
             <button
               type="button"
@@ -245,7 +262,12 @@ export function Layout() {
                   }
                 >
                   <Icon className="w-4 h-4" />
-                  <span>{label}</span>
+                  <span className="flex-1">{label}</span>
+                  {to === '/messages' && msgUnreadCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none">
+                      {msgUnreadCount > 99 ? '99+' : msgUnreadCount}
+                    </span>
+                  )}
                 </NavLink>
               ))}
               <div className="pt-2 mt-2 border-t border-white/10 space-y-1">
@@ -314,7 +336,26 @@ export function Layout() {
               Show page tips
             </button>
           )}
-          <NotificationsMenu variant="desktop" onCountChange={setNotifCount} />
+          <Link
+            to="/messages"
+            className={`relative inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border shadow-2xs transition ${
+              msgUnreadCount > 0
+                ? 'bg-[#EDF6F0] border-[#B7E4C7] text-[#1B4332] hover:bg-[#D8F3DC]'
+                : 'bg-white border-[#E5E2D8] text-stone-700 hover:border-[#1B4332] hover:text-[#1B4332]'
+            }`}
+          >
+            <Mail className="w-3.5 h-3.5" />
+            <span>Messages</span>
+            {msgUnreadCount > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center">
+                {msgUnreadCount > 99 ? '99+' : msgUnreadCount}
+              </span>
+            )}
+          </Link>
+          <NotificationsMenu
+            variant="desktop"
+            onCountsChange={({ messages }) => setMsgUnreadCount(messages)}
+          />
           <Link
             to="/help"
             className="inline-flex items-center gap-1 text-xs font-semibold text-stone-600 hover:text-[#1B4332] px-2.5 py-1.5 rounded-lg hover:bg-stone-200/60"
