@@ -13,11 +13,20 @@ import { config } from '../config.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapRabbit } from '../mappers.js';
 
+interface SnapshotPhoto {
+  photoUrl: string;
+  takenDate: string;
+  ageLabel: string;
+  tag: string;
+  caption: string;
+}
+
 interface TransferSnapshot {
   tree: PedigreeNode;
   analysis: PedigreeAnalysis;
   rootPhotoUrl: string | null;
   rootNotes: string;
+  photos: SnapshotPhoto[];
   capturedAt: string;
 }
 
@@ -59,6 +68,7 @@ function mapTransferRow(row: any): PedigreeTransfer {
     notes: row.notes || '',
     status: row.status,
     ancestorsCount: Number(row.ancestors_count || 0),
+    photosCount: Number(row.photos_count || 0),
     createdAt: row.created_at,
     acceptedAt: row.accepted_at || null,
   };
@@ -85,6 +95,7 @@ export function createPedigreeTransferRecord(
     salePriceCents?: number | null;
     markSold?: boolean;
     recordSaleTransaction?: boolean;
+    includePhotoLog?: boolean;
     notes?: string;
   }
 ): PedigreeTransfer {
@@ -140,6 +151,21 @@ export function createPedigreeTransferRecord(
       ? Math.max(0, Math.round(Number(opts.salePriceCents)))
       : root.priceCents;
 
+  const includePhotoLog = opts.includePhotoLog !== false;
+  const photoRows = includePhotoLog
+    ? (db
+        .prepare('SELECT * FROM rabbit_photos WHERE rabbit_id = ? AND user_id = ? ORDER BY taken_date ASC, created_at ASC')
+        .all(root.id, sellerUserId) as any[])
+    : [];
+
+  const photos: SnapshotPhoto[] = photoRows.map((p) => ({
+    photoUrl: p.photo_url,
+    takenDate: p.taken_date,
+    ageLabel: p.age_label || '',
+    tag: p.tag || 'general',
+    caption: p.caption || '',
+  }));
+
   const id = newId('xfr');
   const token = newToken();
   const now = new Date().toISOString();
@@ -148,6 +174,7 @@ export function createPedigreeTransferRecord(
     analysis,
     rootPhotoUrl: root.photoUrl,
     rootNotes: root.notes,
+    photos,
     capturedAt: now,
   };
 
@@ -156,8 +183,8 @@ export function createPedigreeTransferRecord(
       id, transfer_token, seller_user_id, recipient_user_id,
       buyer_name, buyer_email, source_rabbit_id,
       rabbit_name, rabbit_prefix, rabbit_breed, rabbit_variety, rabbit_tattoo, rabbit_sex, rabbit_photo_url,
-      sale_price_cents, notes, snapshot_json, ancestors_count, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+      sale_price_cents, notes, snapshot_json, ancestors_count, photos_count, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
   `).run(
     id,
     token,
@@ -177,6 +204,7 @@ export function createPedigreeTransferRecord(
     String(opts.notes || '').slice(0, 1000),
     JSON.stringify(snapshot),
     ancestorsCount,
+    photos.length,
     now
   );
 
@@ -251,6 +279,7 @@ export function createTransfersRouter(db: DB): Router {
       transfer,
       tree: snapshot?.tree || null,
       analysis: snapshot?.analysis || null,
+      photos: snapshot?.photos || [],
       isSeller: viewerId === transfer.sellerUserId,
       canAccept,
     });
@@ -299,6 +328,7 @@ export function createTransfersRouter(db: DB): Router {
         salePriceCents: b.salePriceCents !== undefined && b.salePriceCents !== null ? Number(b.salePriceCents) : null,
         markSold: b.markSold !== false,
         recordSaleTransaction: Boolean(b.recordSaleTransaction),
+        includePhotoLog: b.includePhotoLog !== false,
         notes: b.notes || '',
       });
       res.status(201).json(transfer);
@@ -430,6 +460,31 @@ export function createTransfersRouter(db: DB): Router {
 
     const importedRabbitId = cloneNode(snapshot.tree, true)!;
 
+    // Clone all transferred photo log entries into the buyer's barn
+    let importedPhotosCount = 0;
+    const snapshotPhotos = Array.isArray(snapshot.photos) ? snapshot.photos : [];
+    if (snapshotPhotos.length > 0) {
+      const insertPhotoStmt = db.prepare(`
+        INSERT INTO rabbit_photos (id, rabbit_id, user_id, photo_url, taken_date, age_label, tag, caption, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const p of snapshotPhotos) {
+        if (!p.photoUrl) continue;
+        insertPhotoStmt.run(
+          newId('pho'),
+          importedRabbitId,
+          uid,
+          p.photoUrl,
+          p.takenDate || today,
+          p.ageLabel || '',
+          p.tag || 'general',
+          p.caption || '',
+          now
+        );
+        importedPhotosCount += 1;
+      }
+    }
+
     // Optional purchase expense in buyer's ledger
     const priceCents = row.sale_price_cents ? Number(row.sale_price_cents) : 0;
     if (recordPurchaseExpense && priceCents > 0) {
@@ -459,6 +514,7 @@ export function createTransfersRouter(db: DB): Router {
       transfer: mapTransferRow(updated),
       importedRabbitId,
       importedAncestorsCount,
+      importedPhotosCount,
     });
   });
 

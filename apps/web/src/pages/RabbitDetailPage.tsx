@@ -37,6 +37,7 @@ import {
   type PedigreeAnalysis,
   type PedigreeNode,
   type Rabbit,
+  type RabbitPhoto,
   type ShowRecord,
   type WeightLog,
 } from '@rabbittree/shared';
@@ -44,6 +45,7 @@ import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
 import { SellTransferModal } from '../components/SellTransferModal';
+import { RabbitPhotoLog } from '../components/RabbitPhotoLog';
 
 interface RabbitDetailPayload {
   rabbit: Rabbit;
@@ -52,6 +54,7 @@ interface RabbitDetailPayload {
   health: HealthRecord[];
   shows: ShowRecord[];
   offspring: Rabbit[];
+  photos: RabbitPhoto[];
   financials: { incomeCents: number; expenseCents: number; netCents: number };
 }
 
@@ -62,7 +65,7 @@ export function RabbitDetailPage() {
   const [data, setData] = useState<RabbitDetailPayload | null>(null);
   const [pedigree, setPedigree] = useState<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string } | null>(null);
   const [generations, setGenerations] = useState(4);
-  const [tab, setTab] = useState<'overview' | 'pedigree' | 'weights' | 'litters' | 'records'>('overview');
+  const [tab, setTab] = useState<'overview' | 'pedigree' | 'photos' | 'weights' | 'litters' | 'records'>('overview');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -291,7 +294,7 @@ export function RabbitDetailPage() {
     return <div className="py-12 text-center text-stone-500 text-sm">Loading rabbit profile...</div>;
   }
 
-  const { rabbit, weights, litters, health, shows, offspring, financials } = data;
+  const { rabbit, weights, litters, health, shows, offspring, photos = [], financials } = data;
   const fullName = `${rabbit.prefix ? `${rabbit.prefix} ` : ''}${rabbit.name}`;
 
   const weightChartData = weights.map((w) => ({
@@ -407,6 +410,7 @@ export function RabbitDetailPage() {
         {[
           { id: 'overview', label: 'Overview' },
           { id: 'pedigree', label: 'Pedigree (4–8 Gen)' },
+          { id: 'photos', label: `Photo Log (${photos.length})` },
           { id: 'weights', label: `Weights (${weights.length})` },
           { id: 'litters', label: `Litters & Offspring (${litters.length})` },
           { id: 'records', label: `Health & Shows (${health.length + shows.length})` },
@@ -643,6 +647,11 @@ export function RabbitDetailPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Photo Log Tab */}
+      {tab === 'photos' && (
+        <RabbitPhotoLog rabbit={rabbit} photos={photos} onChanged={load} />
       )}
 
       {/* Weights Tab */}
@@ -1085,6 +1094,7 @@ export function RabbitDetailPage() {
       {showTransferModal && (
         <SellTransferModal
           rabbit={rabbit}
+          photosCount={photos.length}
           onClose={() => setShowTransferModal(false)}
           onCreated={() => load()}
         />

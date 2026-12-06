@@ -116,11 +116,11 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
     badge: 'Everbreed Parity',
     category: 'Core Herd',
     summary:
-      'Keep every buck, doe, junior, and external pedigree ancestor organized with tattoos, cages, photos, weights, and status history.',
+      'Keep every buck, doe, junior, and external pedigree ancestor organized with tattoos, cages, visual growth Photo Logs, weights, and status history.',
     highlights: [
       '50+ ARBA-recognized breeds built in with searchable selector',
-      'Weight progression charts in ARBA lbs/oz, decimal lbs, kg, or grams',
-      'Instant per-breeder ROI and offspring lineage tracking',
+      'Visual Photo Log per rabbit with age tags, conformation notes, side-by-side comparison, and sale transfer',
+      'Weight progression charts in ARBA lbs/oz, decimal lbs, kg, or grams + instant per-breeder ROI',
     ],
     route: '/rabbits',
   },
@@ -269,6 +269,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 ];
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.11.0',
+    date: '2026-12-06',
+    title: 'Rabbit Visual Photo Logs & Transfer With Sales',
+    items: [
+      'Added a dedicated Photo Log tab on every rabbit profile to track looks over time with Date Taken, auto-computed Age at Photo, Look Tags (Conformation, Growth, Show Table, Coat & Color, Ears & Crown, Nestbox), captions, and full-screen Lightbox',
+      'Added Side-by-Side Photo Comparison so breeders can compare earlier vs. current photos to evaluate type, crown, ear carriage, and coat development',
+      'Bundled Photo Logs directly into Sell & Transfer Pedigree so buyers preview and inherit the rabbit’s entire photo timeline alongside its 8-generation pedigree',
+    ],
+  },
   {
     version: '0.10.0',
     date: '2026-12-06',

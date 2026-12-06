@@ -5,6 +5,7 @@ import { apiFetch } from '../lib/api';
 
 interface SellTransferModalProps {
   rabbit: Rabbit;
+  photosCount?: number;
   defaultBuyerName?: string;
   defaultBuyerEmail?: string;
   defaultSalePriceCents?: number | null;
@@ -14,6 +15,7 @@ interface SellTransferModalProps {
 
 export function SellTransferModal({
   rabbit,
+  photosCount,
   defaultBuyerName = '',
   defaultBuyerEmail = '',
   defaultSalePriceCents,
@@ -33,6 +35,10 @@ export function SellTransferModal({
   });
   const [markSold, setMarkSold] = useState(true);
   const [recordSaleTransaction, setRecordSaleTransaction] = useState(true);
+  const [includePhotoLog, setIncludePhotoLog] = useState(true);
+  const [resolvedPhotosCount, setResolvedPhotosCount] = useState<number | null>(
+    photosCount !== undefined ? photosCount : null
+  );
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -43,7 +49,12 @@ export function SellTransferModal({
     apiFetch<BreederDirectoryItem[]>('/community/directory')
       .then((list) => setDirectory(list.filter((b) => !b.isMe)))
       .catch(() => {});
-  }, []);
+    if (photosCount === undefined) {
+      apiFetch<any[]>(`/rabbits/${rabbit.id}/photos`)
+        .then((list) => setResolvedPhotosCount(list.length))
+        .catch(() => setResolvedPhotosCount(0));
+    }
+  }, [rabbit.id, photosCount]);
 
   const filteredBreeders = directory.filter((b) => {
     const q = breederSearch.trim().toLowerCase();
@@ -74,6 +85,7 @@ export function SellTransferModal({
           salePriceCents,
           markSold,
           recordSaleTransaction: recordSaleTransaction && Boolean(salePriceCents && salePriceCents > 0),
+          includePhotoLog,
           notes: notes.trim(),
         }),
       });
@@ -119,7 +131,8 @@ export function SellTransferModal({
           <div className="space-y-4">
             <div className="rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] p-4 space-y-2">
               <div className="font-bold text-sm text-[#1B4332]">
-                Pedigree Transfer Ready! ({created.ancestorsCount} ancestor{created.ancestorsCount === 1 ? '' : 's'} included)
+                Transfer Ready! ({created.ancestorsCount} ancestor{created.ancestorsCount === 1 ? '' : 's'}
+                {created.photosCount > 0 ? ` & ${created.photosCount} growth photo${created.photosCount === 1 ? '' : 's'}` : ''} included)
               </div>
               <p className="text-xs text-stone-700">
                 {created.recipientRabbitryName
@@ -164,7 +177,7 @@ export function SellTransferModal({
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 text-xs text-stone-600">
-              Snapshots this rabbit and up to <strong>8 generations of pedigree ancestors</strong> for the buyer while keeping your historical breeding &amp; litter records intact.
+              Snapshots this rabbit, up to <strong>8 generations of pedigree ancestors</strong>, and its <strong>Photo Log</strong> for the buyer while keeping your historical breeding &amp; litter records intact.
             </div>
 
             {error && (
@@ -283,6 +296,16 @@ export function SellTransferModal({
             </div>
 
             <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includePhotoLog}
+                  onChange={(e) => setIncludePhotoLog(e.target.checked)}
+                  className="accent-[#1B4332]"
+                />
+                Include Rabbit Photo Log{' '}
+                {resolvedPhotosCount !== null ? `(${resolvedPhotosCount} photo${resolvedPhotosCount === 1 ? '' : 's'})` : ''} with sale transfer
+              </label>
               <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
                 <input
                   type="checkbox"

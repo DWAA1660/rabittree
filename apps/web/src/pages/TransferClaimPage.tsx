@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowRightLeft,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -10,6 +11,7 @@ import {
   LogIn,
   MapPin,
   UserPlus,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -22,10 +24,19 @@ import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
 
+interface SnapshotPhoto {
+  photoUrl: string;
+  takenDate: string;
+  ageLabel: string;
+  tag: string;
+  caption: string;
+}
+
 interface TransferPreviewPayload {
   transfer: PedigreeTransfer;
   tree: PedigreeNode | null;
   analysis: PedigreeAnalysis | null;
+  photos?: SnapshotPhoto[];
   isSeller: boolean;
   canAccept: boolean;
 }
@@ -45,6 +56,8 @@ export function TransferClaimPage() {
   const [acceptError, setAcceptError] = useState('');
   const [importedRabbitId, setImportedRabbitId] = useState<string | null>(null);
   const [importedAncestorsCount, setImportedAncestorsCount] = useState(0);
+  const [importedPhotosCount, setImportedPhotosCount] = useState(0);
+  const [lightboxPhoto, setLightboxPhoto] = useState<SnapshotPhoto | null>(null);
   const [copied, setCopied] = useState(false);
 
   async function load() {
@@ -72,6 +85,7 @@ export function TransferClaimPage() {
         transfer: PedigreeTransfer;
         importedRabbitId: string;
         importedAncestorsCount: number;
+        importedPhotosCount?: number;
       }>(`/transfers/${token}/accept`, {
         method: 'POST',
         body: JSON.stringify({
@@ -82,6 +96,7 @@ export function TransferClaimPage() {
       });
       setImportedRabbitId(res.importedRabbitId);
       setImportedAncestorsCount(res.importedAncestorsCount);
+      setImportedPhotosCount(res.importedPhotosCount || 0);
       load();
     } catch (err: any) {
       setAcceptError(err.message || 'Failed to accept pedigree transfer');
@@ -131,7 +146,7 @@ export function TransferClaimPage() {
     );
   }
 
-  const { transfer, tree, analysis, isSeller, canAccept } = data;
+  const { transfer, tree, analysis, photos = [], isSeller, canAccept } = data;
   const fullRabbitName = `${transfer.rabbitPrefix ? `${transfer.rabbitPrefix} ` : ''}${transfer.rabbitName}`;
   const nextEncoded = encodeURIComponent(`/transfer/${transfer.transferToken}`);
 
@@ -225,8 +240,15 @@ export function TransferClaimPage() {
                   )}
                   <span>• {transfer.createdAt.slice(0, 10)}</span>
                 </div>
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[#EDF6F0] text-[#1B4332] px-2.5 py-1 rounded-full">
-                  <GitFork className="w-3.5 h-3.5" /> Includes {transfer.ancestorsCount} pedigree ancestor{transfer.ancestorsCount === 1 ? '' : 's'}
+                <div className="flex flex-wrap gap-1.5">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[#EDF6F0] text-[#1B4332] px-2.5 py-1 rounded-full">
+                    <GitFork className="w-3.5 h-3.5" /> {transfer.ancestorsCount} pedigree ancestor{transfer.ancestorsCount === 1 ? '' : 's'}
+                  </div>
+                  {photos.length > 0 && (
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-200 px-2.5 py-1 rounded-full">
+                      <Camera className="w-3.5 h-3.5" /> {photos.length} growth photo{photos.length === 1 ? '' : 's'} included
+                    </div>
+                  )}
                 </div>
                 {transfer.notes && (
                   <p className="text-xs text-stone-700 bg-stone-50 rounded-xl p-3 border border-stone-200">
@@ -243,8 +265,14 @@ export function TransferClaimPage() {
                   <CheckCircle2 className="w-10 h-10 text-[#1B4332] mx-auto" />
                   <h2 className="font-bold text-base text-[#1C241E]">Pedigree Imported Into Your Barn!</h2>
                   <p className="text-xs text-stone-600">
-                    <strong>{fullRabbitName}</strong> and{' '}
-                    <strong>{importedAncestorsCount} pedigree ancestor{importedAncestorsCount === 1 ? '' : 's'}</strong> are now in your RabbitTree herd.
+                    <strong>{fullRabbitName}</strong>,{' '}
+                    <strong>{importedAncestorsCount} pedigree ancestor{importedAncestorsCount === 1 ? '' : 's'}</strong>
+                    {importedPhotosCount > 0 ? (
+                      <>
+                        , and <strong>{importedPhotosCount} photo log entr{importedPhotosCount === 1 ? 'y' : 'ies'}</strong>
+                      </>
+                    ) : null}{' '}
+                    are now in your RabbitTree herd.
                   </p>
                   <Link
                     to={`/rabbits/${importedRabbitId}`}
@@ -387,6 +415,51 @@ export function TransferClaimPage() {
           </div>
         </div>
 
+        {/* Included Photo Log Gallery Preview */}
+        {photos.length > 0 && (
+          <div className="bg-white rounded-3xl border border-[#E5E2D8] p-5 space-y-4">
+            <div>
+              <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-1.5">
+                <Camera className="w-4 h-4 text-[#1B4332]" /> Included Visual Photo Log ({photos.length})
+              </h2>
+              <p className="text-xs text-stone-500">
+                Growth &amp; conformation photos logged by {transfer.sellerRabbitryName} — imported directly into your rabbit&apos;s Photo Log upon acceptance.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+              {photos.map((p, idx) => (
+                <div
+                  key={`${p.photoUrl}-${idx}`}
+                  onClick={() => setLightboxPhoto(p)}
+                  className="rounded-2xl border border-stone-200 overflow-hidden bg-stone-50 cursor-pointer group"
+                >
+                  <div className="relative h-40 overflow-hidden bg-stone-100">
+                    <img
+                      src={apiUrl(p.photoUrl)}
+                      alt={p.caption || p.takenDate}
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
+                    />
+                    {p.ageLabel && (
+                      <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/65 text-white text-[10px] font-bold">
+                        {p.ageLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-2.5 text-xs space-y-0.5">
+                    <div className="font-bold text-[#1C241E] flex items-center justify-between gap-1">
+                      <span>{p.takenDate}</span>
+                      <span className="text-[10px] font-semibold uppercase text-[#1B4332]">
+                        {p.tag.replace('_', ' ')}
+                      </span>
+                    </div>
+                    {p.caption && <p className="text-stone-600 line-clamp-2 text-[11px]">{p.caption}</p>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Full Interactive Pedigree Preview */}
         {tree && (
           <div className="bg-white rounded-3xl border border-[#E5E2D8] p-5 space-y-4">
@@ -421,6 +494,32 @@ export function TransferClaimPage() {
           </div>
         )}
       </main>
+
+      {lightboxPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setLightboxPhoto(null)}
+        >
+          <div className="relative max-w-3xl w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+            <button
+              onClick={() => setLightboxPhoto(null)}
+              className="absolute -top-10 right-0 text-white/80 hover:text-white p-1 cursor-pointer"
+            >
+              <X className="w-6 h-6" />
+            </button>
+            <img
+              src={apiUrl(lightboxPhoto.photoUrl)}
+              alt={lightboxPhoto.caption || lightboxPhoto.takenDate}
+              className="max-h-[75vh] mx-auto rounded-2xl object-contain"
+            />
+            <div className="bg-white/10 text-white rounded-xl px-4 py-2 text-xs text-center">
+              <strong>{lightboxPhoto.takenDate}</strong>
+              {lightboxPhoto.ageLabel ? ` • ${lightboxPhoto.ageLabel}` : ''}
+              {lightboxPhoto.caption ? ` — ${lightboxPhoto.caption}` : ''}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

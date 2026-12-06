@@ -402,6 +402,22 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       SELECT * FROM rabbits WHERE user_id = ? AND (sire_id = ? OR dam_id = ?) ORDER BY dob DESC
     `).all(uid, rabbit.id, rabbit.id).map(mapRabbit);
 
+    const photos = db.prepare(`
+      SELECT * FROM rabbit_photos WHERE rabbit_id = ? AND user_id = ?
+      ORDER BY taken_date DESC, created_at DESC
+    `).all(rabbit.id, uid).map((p: any) => ({
+      id: p.id,
+      rabbitId: p.rabbit_id,
+      userId: p.user_id,
+      photoUrl: p.photo_url,
+      takenDate: p.taken_date,
+      ageLabel: p.age_label || '',
+      tag: p.tag || 'general',
+      caption: p.caption || '',
+      isProfilePhoto: rabbit.photoUrl === p.photo_url,
+      createdAt: p.created_at,
+    }));
+
     res.json({
       rabbit,
       weights,
@@ -409,6 +425,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       health,
       shows,
       offspring,
+      photos,
       financials: {
         incomeCents: Number(financials.incomeCents || 0),
         expenseCents: Number(financials.expenseCents || 0),
@@ -482,9 +499,9 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     res.json({ ok: true });
   });
 
-  // Upload photo
+  // Upload primary profile photo (also records into the rabbit's Photo Log so old looks are preserved!)
   router.post('/rabbits/:id/photo', upload.single('photo'), (req: AuthRequest, res) => {
-    const existing = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    const existing = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId) as any;
     if (!existing) {
       res.status(404).json({ error: 'Rabbit not found' });
       return;
@@ -493,10 +510,162 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       res.status(400).json({ error: 'Photo file is required' });
       return;
     }
+    const now = new Date().toISOString();
     const photoUrl = `/uploads/${req.file.filename}`;
     db.prepare('UPDATE rabbits SET photo_url = ?, updated_at = ? WHERE id = ?')
-      .run(photoUrl, new Date().toISOString(), req.params.id);
+      .run(photoUrl, now, req.params.id);
+    db.prepare(`
+      INSERT INTO rabbit_photos (id, rabbit_id, user_id, photo_url, taken_date, age_label, tag, caption, created_at)
+      VALUES (?, ?, ?, ?, ?, '', 'general', 'Profile photo', ?)
+    `).run(newId('pho'), req.params.id, req.userId, photoUrl, now.slice(0, 10), now);
     res.json({ photoUrl });
+  });
+
+  // Photo Log: List all photos for a rabbit
+  router.get('/rabbits/:id/photos', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id, photo_url FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId) as any;
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    const rows = db.prepare(`
+      SELECT * FROM rabbit_photos WHERE rabbit_id = ? AND user_id = ?
+      ORDER BY taken_date DESC, created_at DESC
+    `).all(rab.id, req.userId);
+    res.json(
+      rows.map((p: any) => ({
+        id: p.id,
+        rabbitId: p.rabbit_id,
+        userId: p.user_id,
+        photoUrl: p.photo_url,
+        takenDate: p.taken_date,
+        ageLabel: p.age_label || '',
+        tag: p.tag || 'general',
+        caption: p.caption || '',
+        isProfilePhoto: rab.photo_url === p.photo_url,
+        createdAt: p.created_at,
+      }))
+    );
+  });
+
+  // Photo Log: Upload a new photo with date, age label, tag, and caption
+  router.post('/rabbits/:id/photos', upload.single('photo'), (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId) as any;
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Photo file is required' });
+      return;
+    }
+    const id = newId('pho');
+    const now = new Date().toISOString();
+    const photoUrl = `/uploads/${req.file.filename}`;
+    const takenDate = String(req.body?.takenDate || now.slice(0, 10)).slice(0, 10);
+    const ageLabel = String(req.body?.ageLabel || '').trim().slice(0, 40);
+    const tag = String(req.body?.tag || 'general').trim().slice(0, 30);
+    const caption = String(req.body?.caption || '').trim().slice(0, 500);
+    const setAsProfile = req.body?.setAsProfile === 'true' || req.body?.setAsProfile === true || !rab.photo_url;
+
+    db.prepare(`
+      INSERT INTO rabbit_photos (id, rabbit_id, user_id, photo_url, taken_date, age_label, tag, caption, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, rab.id, req.userId, photoUrl, takenDate, ageLabel, tag, caption, now);
+
+    if (setAsProfile) {
+      db.prepare('UPDATE rabbits SET photo_url = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(photoUrl, now, rab.id, req.userId);
+    }
+
+    res.status(201).json({
+      id,
+      rabbitId: rab.id,
+      userId: req.userId,
+      photoUrl,
+      takenDate,
+      ageLabel,
+      tag,
+      caption,
+      isProfilePhoto: setAsProfile,
+      createdAt: now,
+    });
+  });
+
+  // Photo Log: Edit caption/date/age/tag or set as primary profile photo
+  router.put('/rabbits/:id/photos/:photoId', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id, photo_url FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId) as any;
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT * FROM rabbit_photos WHERE id = ? AND rabbit_id = ? AND user_id = ?')
+      .get(req.params.photoId, rab.id, req.userId) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Photo log entry not found' });
+      return;
+    }
+
+    const b = req.body || {};
+    const takenDate = b.takenDate !== undefined ? String(b.takenDate).slice(0, 10) : existing.taken_date;
+    const ageLabel = b.ageLabel !== undefined ? String(b.ageLabel).trim().slice(0, 40) : existing.age_label;
+    const tag = b.tag !== undefined ? String(b.tag).trim().slice(0, 30) : existing.tag;
+    const caption = b.caption !== undefined ? String(b.caption).trim().slice(0, 500) : existing.caption;
+
+    db.prepare(`
+      UPDATE rabbit_photos SET taken_date = ?, age_label = ?, tag = ?, caption = ?
+      WHERE id = ? AND user_id = ?
+    `).run(takenDate, ageLabel, tag, caption, existing.id, req.userId);
+
+    let isProfilePhoto = rab.photo_url === existing.photo_url;
+    if (b.setAsProfile) {
+      db.prepare('UPDATE rabbits SET photo_url = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(existing.photo_url, new Date().toISOString(), rab.id, req.userId);
+      isProfilePhoto = true;
+    }
+
+    res.json({
+      id: existing.id,
+      rabbitId: existing.rabbit_id,
+      userId: existing.user_id,
+      photoUrl: existing.photo_url,
+      takenDate,
+      ageLabel,
+      tag,
+      caption,
+      isProfilePhoto,
+      createdAt: existing.created_at,
+    });
+  });
+
+  // Photo Log: Delete a logged photo
+  router.delete('/rabbits/:id/photos/:photoId', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id, photo_url FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId) as any;
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    const existing = db
+      .prepare('SELECT * FROM rabbit_photos WHERE id = ? AND rabbit_id = ? AND user_id = ?')
+      .get(req.params.photoId, rab.id, req.userId) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Photo log entry not found' });
+      return;
+    }
+
+    db.prepare('DELETE FROM rabbit_photos WHERE id = ? AND user_id = ?').run(existing.id, req.userId);
+
+    // If deleted photo was the profile photo, fall back to the next most recent logged photo
+    if (rab.photo_url === existing.photo_url) {
+      const nextPhoto = db
+        .prepare('SELECT photo_url FROM rabbit_photos WHERE rabbit_id = ? AND user_id = ? ORDER BY taken_date DESC, created_at DESC LIMIT 1')
+        .get(rab.id, req.userId) as any;
+      db.prepare('UPDATE rabbits SET photo_url = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(nextPhoto ? nextPhoto.photo_url : null, new Date().toISOString(), rab.id, req.userId);
+    }
+
+    res.json({ ok: true });
   });
 
   // Log weight

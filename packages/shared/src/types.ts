@@ -571,6 +571,28 @@ export interface InventoryItem {
   createdAt: string;
 }
 
+export type RabbitPhotoTag =
+  | 'conformation'
+  | 'growth'
+  | 'show_table'
+  | 'coat_color'
+  | 'ears_crown'
+  | 'nestbox'
+  | 'general';
+
+export interface RabbitPhoto {
+  id: string;
+  rabbitId: string;
+  userId: string;
+  photoUrl: string;
+  takenDate: string;
+  ageLabel: string;
+  tag: RabbitPhotoTag;
+  caption: string;
+  isProfilePhoto: boolean;
+  createdAt: string;
+}
+
 export type PedigreeTransferStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
 
 export interface PedigreeTransfer {
@@ -600,6 +622,7 @@ export interface PedigreeTransfer {
   notes: string;
   status: PedigreeTransferStatus;
   ancestorsCount: number;
+  photosCount: number;
   createdAt: string;
   acceptedAt: string | null;
 }

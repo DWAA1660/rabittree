@@ -213,7 +213,10 @@ export function RabbitsPage() {
                   {pendingIncoming[0].rabbitPrefix ? `${pendingIncoming[0].rabbitPrefix} ` : ''}
                   {pendingIncoming[0].rabbitName}
                 </strong>{' '}
-                with {pendingIncoming[0].ancestorsCount} pedigree ancestor{pendingIncoming[0].ancestorsCount === 1 ? '' : 's'}.
+                with {pendingIncoming[0].ancestorsCount} pedigree ancestor{pendingIncoming[0].ancestorsCount === 1 ? '' : 's'}
+                {pendingIncoming[0].photosCount > 0
+                  ? ` & ${pendingIncoming[0].photosCount} growth photo${pendingIncoming[0].photosCount === 1 ? '' : 's'}`
+                  : ''}.
               </div>
             </div>
           </div>
@@ -271,6 +274,7 @@ export function RabbitsPage() {
                         </div>
                         <div className="text-stone-500">
                           From {t.sellerRabbitryName} • {t.ancestorsCount} ancestors
+                          {t.photosCount > 0 ? ` • ${t.photosCount} photos` : ''}
                         </div>
                       </div>
                       <span
@@ -326,6 +330,7 @@ export function RabbitsPage() {
                         <div className="text-stone-500">
                           To {t.recipientRabbitryName || t.buyerName || t.buyerEmail || 'Shareable Link'} •{' '}
                           {t.ancestorsCount} ancestors
+                          {t.photosCount > 0 ? ` • ${t.photosCount} photos` : ''}
                         </div>
                       </div>
                       <span

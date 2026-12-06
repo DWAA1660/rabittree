@@ -547,7 +547,40 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(saleRabRes.status).toBe(201);
     const saleRabbitId = saleRabRes.body.id;
 
-    // Seller creates Pedigree Transfer addressed by buyer email + records sale income
+    // Upload 2 growth/conformation photos into the rabbit's Photo Log
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const pho1 = await request(app)
+      .post(`/api/v1/rabbits/${saleRabbitId}/photos`)
+      .set('Authorization', `Bearer ${token}`)
+      .field('takenDate', '2026-10-15')
+      .field('ageLabel', '6 wks')
+      .field('tag', 'growth')
+      .field('caption', 'Nice early crown development')
+      .attach('photo', tinyPng, 'maple-6wk.png');
+    expect(pho1.status).toBe(201);
+
+    const pho2 = await request(app)
+      .post(`/api/v1/rabbits/${saleRabbitId}/photos`)
+      .set('Authorization', `Bearer ${token}`)
+      .field('takenDate', '2026-12-01')
+      .field('ageLabel', '12 wks')
+      .field('tag', 'conformation')
+      .field('caption', 'Junior posing table shot')
+      .field('setAsProfile', 'true')
+      .attach('photo', tinyPng, 'maple-12wk.png');
+    expect(pho2.status).toBe(201);
+
+    const editPho = await request(app)
+      .put(`/api/v1/rabbits/${saleRabbitId}/photos/${pho1.body.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ caption: 'Nice early crown & ear carriage' });
+    expect(editPho.status).toBe(200);
+    expect(editPho.body.caption).toBe('Nice early crown & ear carriage');
+
+    // Seller creates Pedigree Transfer addressed by buyer email + records sale income + includes photo log
     const xfrRes = await request(app)
       .post('/api/v1/transfers')
       .set('Authorization', `Bearer ${token}`)
@@ -558,11 +591,13 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
         salePriceCents: 15000,
         markSold: true,
         recordSaleTransaction: true,
+        includePhotoLog: true,
         notes: 'Thank you for giving Maple a great show home!',
       });
     expect(xfrRes.status).toBe(201);
     expect(xfrRes.body.status).toBe('pending');
     expect(xfrRes.body.ancestorsCount).toBeGreaterThanOrEqual(2);
+    expect(xfrRes.body.photosCount).toBe(2);
     const transferToken = xfrRes.body.transferToken;
 
     // Seller's rabbit is automatically marked sold & unlisted
@@ -572,12 +607,13 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(sellerRabCheck.body.rabbit.status).toBe('sold');
     expect(sellerRabCheck.body.rabbit.isPublicForSale).toBe(false);
 
-    // Public transfer preview works and includes the full pedigree snapshot tree
+    // Public transfer preview works and includes the full pedigree snapshot tree + photo log
     const previewRes = await request(app).get(`/api/v1/public/transfers/${transferToken}`);
     expect(previewRes.status).toBe(200);
     expect(previewRes.body.tree.name).toBe('Maple Junior');
     expect(previewRes.body.tree.sire).toBeTruthy();
     expect(previewRes.body.tree.dam).toBeTruthy();
+    expect(previewRes.body.photos).toHaveLength(2);
 
     // Buyer sees it in their incoming transfers list
     const incomingRes = await request(app)
@@ -594,15 +630,18 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(acceptRes.status).toBe(200);
     expect(acceptRes.body.ok).toBe(true);
     expect(acceptRes.body.importedAncestorsCount).toBeGreaterThanOrEqual(2);
+    expect(acceptRes.body.importedPhotosCount).toBe(2);
     const buyerRabbitId = acceptRes.body.importedRabbitId;
 
-    // Buyer's imported rabbit has its full multi-gen pedigree intact!
+    // Buyer's imported rabbit has its full multi-gen pedigree & photo log intact!
     const buyerDetailRes = await request(app)
       .get(`/api/v1/rabbits/${buyerRabbitId}`)
       .set('Authorization', `Bearer ${buyerToken}`);
     expect(buyerDetailRes.status).toBe(200);
     expect(buyerDetailRes.body.rabbit.origin).toBe('purchased');
     expect(buyerDetailRes.body.rabbit.cage).toBe('B-04');
+    expect(buyerDetailRes.body.photos).toHaveLength(2);
+    expect(buyerDetailRes.body.photos.some((p: any) => p.caption === 'Nice early crown & ear carriage')).toBe(true);
 
     const buyerPedRes = await request(app)
       .get(`/api/v1/rabbits/${buyerRabbitId}/pedigree?generations=4`)

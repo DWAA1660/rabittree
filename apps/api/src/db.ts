@@ -497,6 +497,7 @@ export function runMigrations(db: DB): void {
       notes TEXT NOT NULL DEFAULT '',
       snapshot_json TEXT NOT NULL,
       ancestors_count INTEGER NOT NULL DEFAULT 0,
+      photos_count INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'pending',
       created_at TEXT NOT NULL,
       accepted_at TEXT
@@ -504,6 +505,19 @@ export function runMigrations(db: DB): void {
     CREATE INDEX IF NOT EXISTS idx_transfers_seller ON pedigree_transfers(seller_user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_transfers_recipient ON pedigree_transfers(recipient_user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_transfers_token ON pedigree_transfers(transfer_token);
+
+    CREATE TABLE IF NOT EXISTS rabbit_photos (
+      id TEXT PRIMARY KEY,
+      rabbit_id TEXT NOT NULL REFERENCES rabbits(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      photo_url TEXT NOT NULL,
+      taken_date TEXT NOT NULL,
+      age_label TEXT NOT NULL DEFAULT '',
+      tag TEXT NOT NULL DEFAULT 'general',
+      caption TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rabbit_photos_rabbit ON rabbit_photos(rabbit_id, taken_date DESC, created_at DESC);
   `);
 
   // Safe additive column migrations for existing databases
@@ -516,4 +530,5 @@ export function runMigrations(db: DB): void {
   ensureColumn('rabbitry_settings', 'avatar_url', 'TEXT');
   ensureColumn('rabbitry_settings', 'cover_url', 'TEXT');
   ensureColumn('rabbits', 'is_pedigree_public', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('pedigree_transfers', 'photos_count', 'INTEGER NOT NULL DEFAULT 0');
 }
