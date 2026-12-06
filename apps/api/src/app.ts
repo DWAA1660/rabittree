@@ -14,6 +14,7 @@ import { createHealthRouter } from './routes/health.js';
 import { createShowsRouter } from './routes/shows.js';
 import { createFinancesRouter } from './routes/finances.js';
 import { createCommunityRouter } from './routes/community.js';
+import { createDeliveriesRouter } from './routes/deliveries.js';
 import { createPublicRouter } from './routes/public.js';
 
 export function createApp(db: DB): express.Express {
@@ -66,6 +67,7 @@ export function createApp(db: DB): express.Express {
   app.use('/api/v1', createShowsRouter(db));
   app.use('/api/v1', createFinancesRouter(db));
   app.use('/api/v1', createCommunityRouter(db));
+  app.use('/api/v1', createDeliveriesRouter(db));
 
   // Production single-server mode (ideal for Pterodactyl VPS): serve built Web app & SPA fallback
   if (fs.existsSync(config.webDistDir)) {

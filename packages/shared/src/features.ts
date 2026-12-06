@@ -36,9 +36,24 @@ export interface PageHelpGuide {
 
 export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   {
+    id: 'delivery-routes-pickups',
+    title: 'Delivery Routes, Show Runs & Barn Pickups',
+    badge: 'New',
+    category: 'Breeding & Barn',
+    summary:
+      'Plan multi-stop delivery routes ("rabbit trains"), schedule barn or ARBA show pickups, track deposits & balance due at hand-off, and share open carrier spots.',
+    highlights: [
+      'Multi-stop Route Planner with cities, exit meeting spots, ETAs, and open carrier hole counts',
+      'Pickup & Handoff cards with Deposit / Balance Due calculator and Pedigree + Tattoo + Carrier checklists',
+      'Public Rabbit Train Board so breeders can find show runs & request transport spots via Direct Message',
+    ],
+    route: '/deliveries',
+    isNew: true,
+  },
+  {
     id: 'community-connect',
     title: 'Rabbitry Posts, Breeder Network & Messaging',
-    badge: 'New',
+    badge: 'Community',
     category: 'Business & Mobile',
     summary:
       'Share barn updates, litter announcements, show wins, and available rabbits — follow other rabbitries and message breeders directly.',
@@ -209,6 +224,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.5.0',
+    date: '2026-12-06',
+    title: 'Delivery Routes, Rabbit Trains & Scheduled Pickups',
+    items: [
+      'Added dedicated Delivery Routes & Pickups page (/deliveries) built around real rabbitry transport workflows',
+      'Added multi-stop Route & Show Run planner with open carrier spot counts, fees per hole, and public Rabbit Train sharing',
+      'Added Pickup & Handoff tracker with Deposit / Balance Due at hand-off, Pedigree/Tattoo/Carrier checklists, auto-calendar reminders, and one-click Complete & Record Sale',
+    ],
+  },
+  {
     version: '0.4.0',
     date: '2026-12-06',
     title: 'Rabbitry Community Feed, Breeder Connections & Direct Messages',
@@ -264,6 +289,27 @@ export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
     tips: [
       'Every KPI card is clickable — click Active Herd, Active Litters, Barn Tasks, or Net Profit to jump directly to that section.',
       'If you lose Wi-Fi in the barn, RabbitTree switches to Offline Barn Mode so you can still view cached records.',
+    ],
+  },
+  {
+    routePattern: '/deliveries',
+    title: 'Delivery Routes, Rabbit Trains & Pickups',
+    shortDescription:
+      'Coordinate barn pickups, ARBA show hand-offs, multi-stop delivery runs, and public community transport routes ("rabbit trains") in one place.',
+    steps: [
+      'Use the "Pickups & Handoffs" tab to schedule buyer barn pickups, show meetups, route deliveries, or incoming stock you are buying.',
+      'Check off Pedigree Ready, Tattoo Verified, and Carrier Ready right on each card, and see exact Balance Due at the car window.',
+      'Click "Complete & Record Sale" when a rabbit is handed off to mark it delivered, update the rabbit status to Sold, and log the sale in Finances.',
+      'Use "My Routes" to map multi-stop delivery runs or show trips with cities, meeting spots, ETAs, and open carrier holes — toggle "Public Rabbit Train" to let other breeders request spots.',
+      'Browse "Community Rabbit Trains" to search public transport runs by city, state, or show name and message the driver directly.',
+    ],
+    tips: [
+      'Every scheduled pickup automatically creates a reminder on your Tasks list and syncs to your Apple/Google Calendar (.ics feed).',
+      'Use the printable Trip Sheet button on any route to bring a clean paper manifest with stop times, buyer phone numbers, and balances due on the road.',
+    ],
+    glossary: [
+      { term: 'Rabbit Train', definition: 'A community transport route where a breeder or transporter driving between cities or ARBA shows carries rabbits in spare carrier holes for other breeders.' },
+      { term: 'Fee per Hole', definition: 'The transport cost charged per single carrier compartment ("hole") on a rabbit train.' },
     ],
   },
   {

@@ -270,4 +270,55 @@ export function seedDemoRabbitry(db: DB, userId: string): void {
     now,
     now
   );
+
+  // Sample Delivery Route (Rabbit Train) & Scheduled Pickup
+  const demoRouteId = newId('rte');
+  db.prepare(`
+    INSERT INTO delivery_routes (
+      id, user_id, title, route_type, departure_date, origin, destination,
+      stops_json, total_spots, booked_spots, fee_per_hole_cents, is_public, status, notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?, ?)
+  `).run(
+    demoRouteId,
+    userId,
+    'I-25 Front Range Show Run & Rabbit Train',
+    'show_run',
+    addDays(today, 9),
+    'Boulder, CO',
+    'Cheyenne, WY',
+    JSON.stringify([
+      { city: 'Longmont, CO', meetingSpot: 'I-25 Exit 240 Love’s Travel Stop', eta: '7:30 AM' },
+      { city: 'Fort Collins, CO', meetingSpot: 'Harmony Rd Exit 265 Park & Ride', eta: '8:15 AM' },
+      { city: 'Cheyenne, WY', meetingSpot: 'Laramie County Fairgrounds Show Hall', eta: '9:15 AM' },
+    ]),
+    8,
+    2,
+    2500,
+    'Climate-controlled SUV with clean stacking carriers. Message us to reserve a carrier hole!',
+    now
+  );
+
+  db.prepare(`
+    INSERT INTO pickup_handoffs (
+      id, user_id, route_id, rabbit_id, contact_id, contact_name, contact_phone,
+      pickup_type, scheduled_date, time_window, location, price_cents, deposit_cents,
+      paid_in_full, pedigree_ready, tattoo_checked, carrier_ready, status, notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, 1, 0, 'confirmed', ?, ?)
+  `).run(
+    newId('pku'),
+    userId,
+    demoRouteId,
+    junior1,
+    c1,
+    'Sarah Jenkins',
+    '555-0142',
+    'route_delivery',
+    addDays(today, 9),
+    '8:15 AM – 8:30 AM',
+    'Fort Collins, CO — Harmony Rd Exit 265 Park & Ride',
+    12500,
+    4000,
+    'Bringing printed 4-gen pedigree + transition bag of pellets.',
+    now
+  );
 }

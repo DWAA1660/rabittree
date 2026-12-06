@@ -394,3 +394,64 @@ export interface MessageThread {
   lastMessageAt: string;
   unreadCount: number;
 }
+
+export type RouteStatus = 'planned' | 'open' | 'in_transit' | 'completed' | 'cancelled';
+
+export interface RouteStop {
+  city: string;
+  meetingSpot: string;
+  eta: string;
+}
+
+export interface DeliveryRoute {
+  id: string;
+  userId: string;
+  driverRabbitryName?: string;
+  driverSlug?: string;
+  driverOwnerName?: string;
+  title: string;
+  routeType: 'delivery_run' | 'show_run' | 'rabbit_train';
+  departureDate: string;
+  returnDate: string | null;
+  origin: string;
+  destination: string;
+  stops: RouteStop[];
+  totalSpots: number;
+  bookedSpots: number;
+  feePerHoleCents: number | null;
+  isPublic: boolean;
+  status: RouteStatus;
+  notes: string;
+  createdAt: string;
+  pickupsCount?: number;
+}
+
+export type PickupType = 'barn_pickup' | 'show_pickup' | 'route_delivery' | 'incoming_pickup';
+export type PickupStatus = 'scheduled' | 'confirmed' | 'in_transit' | 'completed' | 'cancelled';
+
+export interface PickupHandoff {
+  id: string;
+  userId: string;
+  routeId: string | null;
+  routeTitle?: string | null;
+  rabbitId: string | null;
+  rabbitName?: string | null;
+  rabbitTattoo?: string | null;
+  contactId: string | null;
+  contactName: string;
+  contactPhone: string;
+  pickupType: PickupType;
+  scheduledDate: string;
+  timeWindow: string;
+  location: string;
+  priceCents: number;
+  depositCents: number;
+  balanceDueCents: number;
+  paidInFull: boolean;
+  pedigreeReady: boolean;
+  tattooChecked: boolean;
+  carrierReady: boolean;
+  status: PickupStatus;
+  notes: string;
+  createdAt: string;
+}

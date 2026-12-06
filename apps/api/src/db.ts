@@ -352,5 +352,49 @@ export function runMigrations(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_dm_pair ON direct_messages(sender_user_id, recipient_user_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS delivery_routes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      route_type TEXT NOT NULL DEFAULT 'delivery_run',
+      departure_date TEXT NOT NULL,
+      return_date TEXT,
+      origin TEXT NOT NULL,
+      destination TEXT NOT NULL,
+      stops_json TEXT NOT NULL DEFAULT '[]',
+      total_spots INTEGER NOT NULL DEFAULT 6,
+      booked_spots INTEGER NOT NULL DEFAULT 0,
+      fee_per_hole_cents INTEGER,
+      is_public INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'open',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_routes_user ON delivery_routes(user_id, departure_date);
+
+    CREATE TABLE IF NOT EXISTS pickup_handoffs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      route_id TEXT REFERENCES delivery_routes(id) ON DELETE SET NULL,
+      rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+      contact_name TEXT NOT NULL DEFAULT '',
+      contact_phone TEXT NOT NULL DEFAULT '',
+      pickup_type TEXT NOT NULL DEFAULT 'barn_pickup',
+      scheduled_date TEXT NOT NULL,
+      time_window TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      price_cents INTEGER NOT NULL DEFAULT 0,
+      deposit_cents INTEGER NOT NULL DEFAULT 0,
+      paid_in_full INTEGER NOT NULL DEFAULT 0,
+      pedigree_ready INTEGER NOT NULL DEFAULT 0,
+      tattoo_checked INTEGER NOT NULL DEFAULT 0,
+      carrier_ready INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pickups_user ON pickup_handoffs(user_id, scheduled_date);
   `);
 }

@@ -19,6 +19,7 @@ import {
   Rabbit as RabbitIcon,
   ScanLine,
   Settings,
+  Truck,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ const NAV_ITEMS = [
   { to: '/pedigrees', label: 'Pedigrees & Lab', icon: GitFork },
   { to: '/ocr-import', label: 'OCR Photo Import', icon: ScanLine },
   { to: '/tasks', label: 'Tasks & Chains', icon: CalendarCheck },
+  { to: '/deliveries', label: 'Routes & Pickups', icon: Truck },
   { to: '/cage-cards', label: 'Cage Cards & QR', icon: QrCode },
   { to: '/health', label: 'Health', icon: HeartPulse },
   { to: '/shows', label: 'Shows & Legs', icon: Award },

@@ -282,4 +282,56 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(threadsRes.body).toHaveLength(1);
     expect(threadsRes.body[0].unreadCount).toBe(1);
   });
+
+  it('creates a multi-stop delivery route, schedules a pickup with balance due, and completes & records sale', async () => {
+    const routeRes = await request(app)
+      .post('/api/v1/deliveries/routes')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Midwest ARBA Transport Run',
+        routeType: 'rabbit_train',
+        departureDate: '2026-12-20',
+        origin: 'Denver, CO',
+        destination: 'Omaha, NE',
+        stops: [{ city: 'North Platte, NE', meetingSpot: 'I-80 Exit 177', eta: '1:00 PM' }],
+        totalSpots: 6,
+        feePerHoleCents: 3000,
+        isPublic: true,
+      });
+    expect(routeRes.status).toBe(201);
+    const routeId = routeRes.body.id;
+
+    const pickupRes = await request(app)
+      .post('/api/v1/deliveries/pickups')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        routeId,
+        rabbitId: buckId,
+        contactName: 'Jordan Buyer',
+        contactPhone: '555-8822',
+        pickupType: 'route_delivery',
+        scheduledDate: '2026-12-20',
+        timeWindow: '1:00 PM',
+        location: 'North Platte, NE — I-80 Exit 177',
+        priceCents: 15000,
+        depositCents: 5000,
+      });
+    expect(pickupRes.status).toBe(201);
+    expect(pickupRes.body.balanceDueCents).toBe(10000);
+
+    const completeRes = await request(app)
+      .put(`/api/v1/deliveries/pickups/${pickupRes.body.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ completeAndRecordSale: true });
+    expect(completeRes.status).toBe(200);
+    expect(completeRes.body.status).toBe('completed');
+    expect(completeRes.body.balanceDueCents).toBe(0);
+
+    // Public Rabbit Train board shows the open route
+    const communityRoutes = await request(app)
+      .get('/api/v1/deliveries/routes?scope=community&q=Omaha')
+      .set('Authorization', `Bearer ${token}`);
+    expect(communityRoutes.status).toBe(200);
+    expect(communityRoutes.body.some((r: any) => r.id === routeId)).toBe(true);
+  });
 });
