@@ -147,6 +147,10 @@ export function RabbitDetailPage() {
       sireId: r.sireId || '',
       damId: r.damId || '',
       priceDollars: r.priceCents ? String(r.priceCents / 100) : '',
+      routeMeetMiles:
+        r.routeMeetMiles !== null && r.routeMeetMiles !== undefined
+          ? String(r.routeMeetMiles)
+          : '',
       isPublicForSale: r.isPublicForSale,
       isPedigreePublic: r.isPedigreePublic,
       notes: r.notes,
@@ -183,6 +187,10 @@ export function RabbitDetailPage() {
         sireId: editForm.sireId || null,
         damId: editForm.damId || null,
         priceCents,
+        routeMeetMiles:
+          editForm.routeMeetMiles === '' || editForm.routeMeetMiles === undefined
+            ? null
+            : Math.max(0, Math.min(2000, Math.round(Number(editForm.routeMeetMiles)))),
         isPublicForSale: editForm.isPublicForSale,
         isPedigreePublic: editForm.isPedigreePublic,
         notes: editForm.notes,
@@ -946,6 +954,25 @@ export function RabbitDetailPage() {
                 <div>
                   <label className="block text-xs font-semibold text-stone-600 mb-1">Price ($)</label>
                   <input type="number" step="0.01" value={editForm.priceDollars} onChange={(e) => setEditForm({ ...editForm, priceDollars: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-600 mb-1">
+                  Max Miles to Meet a Delivery Route (For-Sale Listings)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    max="2000"
+                    placeholder={`Default (${settings?.maxRouteMeetMiles ?? 50} mi)`}
+                    value={editForm.routeMeetMiles}
+                    onChange={(e) => setEditForm({ ...editForm, routeMeetMiles: e.target.value })}
+                    className="w-40 px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                  <span className="text-[11px] text-stone-500">
+                    Leave blank to use your Settings default ({settings?.maxRouteMeetMiles ?? 50} mi), or enter 0 for local pickup only.
+                  </span>
                 </div>
               </div>
               <div className="grid sm:grid-cols-2 gap-3">

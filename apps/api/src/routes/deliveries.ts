@@ -106,7 +106,11 @@ function mapRoute(row: any): DeliveryRoute {
     departureDate: row.departure_date,
     returnDate: row.return_date || null,
     origin: row.origin,
+    originLat: row.origin_lat !== null && row.origin_lat !== undefined ? Number(row.origin_lat) : null,
+    originLon: row.origin_lon !== null && row.origin_lon !== undefined ? Number(row.origin_lon) : null,
     destination: row.destination,
+    destinationLat: row.destination_lat !== null && row.destination_lat !== undefined ? Number(row.destination_lat) : null,
+    destinationLon: row.destination_lon !== null && row.destination_lon !== undefined ? Number(row.destination_lon) : null,
     stops,
     totalSpots: Number(row.total_spots || 0),
     bookedSpots: Number(row.booked_spots || 0),
@@ -409,12 +413,18 @@ export function createDeliveriesRouter(db: DB): Router {
           }))
       : [];
 
+    const originLat = b.originLat !== undefined && b.originLat !== null && b.originLat !== '' ? Number(b.originLat) : null;
+    const originLon = b.originLon !== undefined && b.originLon !== null && b.originLon !== '' ? Number(b.originLon) : null;
+    const destinationLat = b.destinationLat !== undefined && b.destinationLat !== null && b.destinationLat !== '' ? Number(b.destinationLat) : null;
+    const destinationLon = b.destinationLon !== undefined && b.destinationLon !== null && b.destinationLon !== '' ? Number(b.destinationLon) : null;
+
     db.prepare(`
       INSERT INTO delivery_routes (
         id, user_id, title, route_type, departure_date, return_date,
-        origin, destination, stops_json, total_spots, booked_spots,
+        origin, origin_lat, origin_lon, destination, destination_lat, destination_lon,
+        stops_json, total_spots, booked_spots,
         fee_per_hole_cents, is_public, status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       uid,
@@ -423,7 +433,11 @@ export function createDeliveriesRouter(db: DB): Router {
       String(b.departureDate),
       b.returnDate || null,
       String(b.origin).trim(),
+      Number.isFinite(originLat as number) ? originLat : null,
+      Number.isFinite(originLon as number) ? originLon : null,
       String(b.destination).trim(),
+      Number.isFinite(destinationLat as number) ? destinationLat : null,
+      Number.isFinite(destinationLon as number) ? destinationLon : null,
       JSON.stringify(stops),
       Number(b.totalSpots ?? 6),
       Number(b.bookedSpots ?? 0),
@@ -471,10 +485,16 @@ export function createDeliveriesRouter(db: DB): Router {
       res.status(400).json({ error: 'Return date must be on or after the departure date' });
       return;
     }
+    const nextOriginLat = b.originLat !== undefined ? (b.originLat === null || b.originLat === '' ? null : Number(b.originLat)) : existing.origin_lat;
+    const nextOriginLon = b.originLon !== undefined ? (b.originLon === null || b.originLon === '' ? null : Number(b.originLon)) : existing.origin_lon;
+    const nextDestLat = b.destinationLat !== undefined ? (b.destinationLat === null || b.destinationLat === '' ? null : Number(b.destinationLat)) : existing.destination_lat;
+    const nextDestLon = b.destinationLon !== undefined ? (b.destinationLon === null || b.destinationLon === '' ? null : Number(b.destinationLon)) : existing.destination_lon;
+
     db.prepare(`
       UPDATE delivery_routes SET
         title = ?, route_type = ?, departure_date = ?, return_date = ?,
-        origin = ?, destination = ?, stops_json = ?, total_spots = ?, booked_spots = ?,
+        origin = ?, origin_lat = ?, origin_lon = ?, destination = ?, destination_lat = ?, destination_lon = ?,
+        stops_json = ?, total_spots = ?, booked_spots = ?,
         fee_per_hole_cents = ?, is_public = ?, status = ?, notes = ?
       WHERE id = ? AND user_id = ?
     `).run(
@@ -483,7 +503,11 @@ export function createDeliveriesRouter(db: DB): Router {
       b.departureDate ?? existing.departure_date,
       b.returnDate !== undefined ? b.returnDate : existing.return_date,
       b.origin ?? existing.origin,
+      nextOriginLat !== null && Number.isFinite(nextOriginLat) ? nextOriginLat : null,
+      nextOriginLon !== null && Number.isFinite(nextOriginLon) ? nextOriginLon : null,
       b.destination ?? existing.destination,
+      nextDestLat !== null && Number.isFinite(nextDestLat) ? nextDestLat : null,
+      nextDestLon !== null && Number.isFinite(nextDestLon) ? nextDestLon : null,
       Array.isArray(b.stops) ? JSON.stringify(b.stops) : existing.stops_json,
       b.totalSpots !== undefined ? Number(b.totalSpots) : existing.total_spots,
       b.bookedSpots !== undefined ? Number(b.bookedSpots) : existing.booked_spots,

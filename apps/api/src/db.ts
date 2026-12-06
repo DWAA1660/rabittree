@@ -563,7 +563,15 @@ export function runMigrations(db: DB): void {
   };
   ensureColumn('rabbitry_settings', 'avatar_url', 'TEXT');
   ensureColumn('rabbitry_settings', 'cover_url', 'TEXT');
+  ensureColumn('rabbitry_settings', 'location_lat', 'REAL');
+  ensureColumn('rabbitry_settings', 'location_lon', 'REAL');
+  ensureColumn('rabbitry_settings', 'max_route_meet_miles', 'INTEGER NOT NULL DEFAULT 50');
   ensureColumn('rabbits', 'is_pedigree_public', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('rabbits', 'breeder_name', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('rabbits', 'route_meet_miles', 'INTEGER');
   ensureColumn('pedigree_transfers', 'photos_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('delivery_routes', 'origin_lat', 'REAL');
+  ensureColumn('delivery_routes', 'origin_lon', 'REAL');
+  ensureColumn('delivery_routes', 'destination_lat', 'REAL');
+  ensureColumn('delivery_routes', 'destination_lon', 'REAL');
 }

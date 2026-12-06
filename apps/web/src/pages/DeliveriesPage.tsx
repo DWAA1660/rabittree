@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -76,13 +76,17 @@ interface RouteHubPayload {
 
 export function DeliveriesPage() {
   const { user, settings } = useAuth();
-  const [tab, setTab] = useState<'pickups' | 'routes' | 'trains'>('pickups');
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const [tab, setTab] = useState<'pickups' | 'routes' | 'trains'>(
+    initialTab === 'trains' || initialTab === 'routes' || initialTab === 'pickups' ? initialTab : 'pickups'
+  );
   const [pickups, setPickups] = useState<PickupHandoff[]>([]);
   const [myRoutes, setMyRoutes] = useState<DeliveryRoute[]>([]);
   const [communityRoutes, setCommunityRoutes] = useState<DeliveryRoute[]>([]);
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [trainSearch, setTrainSearch] = useState('');
+  const [trainSearch, setTrainSearch] = useState(() => searchParams.get('q') || '');
   const [transferPickup, setTransferPickup] = useState<{
     rabbit: Rabbit;
     buyerName: string;
@@ -120,8 +124,12 @@ export function DeliveriesPage() {
     returnDate: '',
     origin: '',
     originVerified: false,
+    originLat: null as number | null,
+    originLon: null as number | null,
     destination: '',
     destinationVerified: false,
+    destinationLat: null as number | null,
+    destinationLon: null as number | null,
     totalSpots: 6,
     feeDollars: '25',
     isPublic: true,
@@ -210,8 +218,12 @@ export function DeliveriesPage() {
       returnDate: '',
       origin: '',
       originVerified: false,
+      originLat: null,
+      originLon: null,
       destination: '',
       destinationVerified: false,
+      destinationLat: null,
+      destinationLon: null,
       totalSpots: 6,
       feeDollars: '25',
       isPublic: true,
@@ -241,8 +253,12 @@ export function DeliveriesPage() {
       returnDate: rt.returnDate || '',
       origin: rt.origin,
       originVerified: true,
+      originLat: rt.originLat ?? null,
+      originLon: rt.originLon ?? null,
       destination: rt.destination,
       destinationVerified: true,
+      destinationLat: rt.destinationLat ?? null,
+      destinationLon: rt.destinationLon ?? null,
       totalSpots: rt.totalSpots,
       feeDollars: rt.feePerHoleCents ? String(rt.feePerHoleCents / 100) : '',
       isPublic: rt.isPublic,
@@ -347,7 +363,11 @@ export function DeliveriesPage() {
       departureDate: routeForm.departureDate,
       returnDate: routeForm.returnDate || null,
       origin: routeForm.origin,
+      originLat: routeForm.originLat,
+      originLon: routeForm.originLon,
       destination: routeForm.destination,
+      destinationLat: routeForm.destinationLat,
+      destinationLon: routeForm.destinationLon,
       totalSpots: Number(routeForm.totalSpots),
       feePerHoleCents: routeForm.feeDollars ? Math.round(Number(routeForm.feeDollars) * 100) : null,
       isPublic: routeForm.isPublic,
@@ -1516,7 +1536,13 @@ export function DeliveriesPage() {
                     verified={routeForm.originVerified}
                     placeholder="Type town & click to verify (e.g. Boulder, CO)"
                     onChange={(res) =>
-                      setRouteForm((f) => ({ ...f, origin: res.value, originVerified: res.verified }))
+                      setRouteForm((f) => ({
+                        ...f,
+                        origin: res.value,
+                        originVerified: res.verified,
+                        originLat: res.lat ?? null,
+                        originLon: res.lon ?? null,
+                      }))
                     }
                   />
                 </div>
@@ -1529,7 +1555,13 @@ export function DeliveriesPage() {
                     verified={routeForm.destinationVerified}
                     placeholder="Type town & click to verify (e.g. Cheyenne, WY)"
                     onChange={(res) =>
-                      setRouteForm((f) => ({ ...f, destination: res.value, destinationVerified: res.verified }))
+                      setRouteForm((f) => ({
+                        ...f,
+                        destination: res.value,
+                        destinationVerified: res.verified,
+                        destinationLat: res.lat ?? null,
+                        destinationLon: res.lon ?? null,
+                      }))
                     }
                   />
                 </div>

@@ -60,6 +60,9 @@ export interface RabbitrySettings {
   email: string;
   phone: string;
   location: string;
+  locationLat?: number | null;
+  locationLon?: number | null;
+  maxRouteMeetMiles?: number;
   website: string;
   bio: string;
   avatarUrl: string | null;
@@ -97,6 +100,7 @@ export interface Rabbit {
   priceCents: number | null;
   isPublicForSale: boolean;
   isPedigreePublic: boolean;
+  routeMeetMiles?: number | null;
   photoUrl: string | null;
   notes: string;
   shareToken: string;
@@ -483,6 +487,43 @@ export interface DeliveryRoute {
   pickupsCount?: number;
   reservationsCount?: number;
   myReservationStatus?: RouteReservation['status'] | null;
+}
+
+export interface AvailableRouteSummary {
+  id: string;
+  title: string;
+  routeType: DeliveryRoute['routeType'];
+  departureDate: string;
+  returnDate: string | null;
+  origin: string;
+  destination: string;
+  driverUserId: string;
+  driverRabbitryName: string;
+  driverSlug: string;
+  openSpots: number;
+  totalSpots: number;
+  feePerHoleCents: number | null;
+  nearestStopCity: string;
+  nearestStopSpot: string;
+  distanceMiles: number | null;
+  isSellerRoute: boolean;
+  stops: Array<{ city: string; meetingSpot: string; eta: string }>;
+}
+
+export interface MarketplaceListing extends Rabbit {
+  rabbitryName: string;
+  rabbitrySlug: string;
+  rabbitryOwner: string;
+  rabbitryLocation: string;
+  sellerLocationLat?: number | null;
+  sellerLocationLon?: number | null;
+  effectiveRouteMeetMiles: number;
+  availableRoutesCount: number;
+  availableRoutes: AvailableRouteSummary[];
+  rabbitryEmail: string;
+  rabbitryPhone: string;
+  weightUnit: WeightUnit;
+  currency: string;
 }
 
 export type PickupType = 'barn_pickup' | 'show_pickup' | 'route_delivery' | 'incoming_pickup';

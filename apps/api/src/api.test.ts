@@ -735,4 +735,172 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(rsvpRes.body.myRsvp).toBe('interested');
     expect(rsvpRes.body.interestedCount).toBe(1);
   });
+
+  it('counts available delivery routes per for-sale rabbit based on seller route meet miles', async () => {
+    // Register a seller in Fort Collins, CO
+    const sellerReg = await request(app).post('/api/v1/auth/register').send({
+      email: 'seller-routes@test.local',
+      password: 'password123',
+      ownerName: 'Taylor Seller',
+      rabbitryName: 'Front Range Lops',
+      prefix: 'FRL',
+      seedDemo: false,
+    });
+    expect(sellerReg.status).toBe(201);
+    const sellerToken = sellerReg.body.token;
+    const sellerSlug = sellerReg.body.settings.slug;
+
+    // Set seller location (Fort Collins, CO) & default maxRouteMeetMiles = 40
+    const setRes = await request(app)
+      .put('/api/v1/settings')
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({
+        location: 'Fort Collins, Colorado',
+        locationLat: 40.5853,
+        locationLon: -105.0844,
+        maxRouteMeetMiles: 40,
+      });
+    expect(setRes.status).toBe(200);
+    expect(setRes.body.maxRouteMeetMiles).toBe(40);
+
+    // Another driver creates 2 upcoming open routes (one ~13 mi away in Loveland, one ~122 mi away in Colorado Springs)
+    const driverReg = await request(app).post('/api/v1/auth/register').send({
+      email: 'driver-routes@test.local',
+      password: 'password123',
+      ownerName: 'Jordan Driver',
+      rabbitryName: 'Mountain Transport',
+      prefix: 'MTN',
+      seedDemo: false,
+    });
+    expect(driverReg.status).toBe(201);
+    const driverToken = driverReg.body.token;
+
+    const futureDate = new Date(Date.now() + 1000 * 60 * 60 * 24 * 14).toISOString().slice(0, 10);
+
+    const nearRoute = await request(app)
+      .post('/api/v1/deliveries/routes')
+      .set('Authorization', `Bearer ${driverToken}`)
+      .send({
+        title: 'Northern CO Rabbit Train',
+        routeType: 'rabbit_train',
+        departureDate: futureDate,
+        origin: 'Loveland, Colorado',
+        originLat: 40.3978,
+        originLon: -105.075,
+        destination: 'Cheyenne, Wyoming',
+        destinationLat: 41.14,
+        destinationLon: -104.8202,
+        totalSpots: 8,
+        feePerHoleCents: 2500,
+        isPublic: true,
+        stops: [
+          {
+            city: 'Loveland, Colorado',
+            cityVerified: true,
+            meetingSpot: 'Tractor Supply Co',
+            addressVerified: true,
+            lat: 40.3978,
+            lon: -105.075,
+            eta: `${futureDate}T09:00`,
+          },
+        ],
+      });
+    expect(nearRoute.status).toBe(201);
+
+    const midRoute = await request(app)
+      .post('/api/v1/deliveries/routes')
+      .set('Authorization', `Bearer ${driverToken}`)
+      .send({
+        title: 'Southern CO Show Run',
+        routeType: 'show_run',
+        departureDate: futureDate,
+        origin: 'Colorado Springs, Colorado',
+        originLat: 38.8339,
+        originLon: -104.8214,
+        destination: 'Pueblo, Colorado',
+        destinationLat: 38.2544,
+        destinationLon: -104.6091,
+        totalSpots: 6,
+        feePerHoleCents: 3000,
+        isPublic: true,
+        stops: [],
+      });
+    expect(midRoute.status).toBe(201);
+
+    // Bunny 1: inherits seller default (40 mi) -> matches only Loveland route (1 route)
+    const b1 = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({
+        name: 'RouteDefaultBunny',
+        sex: 'doe',
+        breed: 'Holland Lop',
+        status: 'for_sale',
+        isPublicForSale: true,
+        priceCents: 10000,
+      });
+    expect(b1.status).toBe(201);
+
+    // Bunny 2: custom routeMeetMiles = 150 -> matches both Loveland & Colorado Springs (2+ routes)
+    const b2 = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({
+        name: 'RouteWideBunny',
+        sex: 'buck',
+        breed: 'Holland Lop',
+        status: 'for_sale',
+        isPublicForSale: true,
+        priceCents: 12000,
+        routeMeetMiles: 150,
+      });
+    expect(b2.status).toBe(201);
+
+    // Bunny 3: local pickup only (routeMeetMiles = 0) -> 0 routes
+    const b3 = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({
+        name: 'LocalOnlyBunny',
+        sex: 'doe',
+        breed: 'Holland Lop',
+        status: 'for_sale',
+        isPublicForSale: true,
+        priceCents: 8000,
+        routeMeetMiles: 0,
+      });
+    expect(b3.status).toBe(201);
+
+    const mktRes = await request(app).get('/api/v1/public/marketplace?q=Front%20Range%20Lops');
+    expect(mktRes.status).toBe(200);
+    const byName = new Map<string, any>(mktRes.body.listings.map((x: any) => [x.name, x]));
+
+    const item1 = byName.get('RouteDefaultBunny');
+    const item2 = byName.get('RouteWideBunny');
+    const item3 = byName.get('LocalOnlyBunny');
+
+    expect(item1.effectiveRouteMeetMiles).toBe(40);
+    expect(item1.availableRoutesCount).toBeGreaterThanOrEqual(1);
+    expect(item1.availableRoutes.some((r: any) => r.title === 'Northern CO Rabbit Train')).toBe(true);
+    expect(item1.availableRoutes.some((r: any) => r.title === 'Southern CO Show Run')).toBe(false);
+
+    expect(item2.effectiveRouteMeetMiles).toBe(150);
+    expect(item2.availableRoutesCount).toBeGreaterThan(item1.availableRoutesCount);
+    expect(item2.availableRoutes.some((r: any) => r.title === 'Southern CO Show Run')).toBe(true);
+
+    expect(item3.effectiveRouteMeetMiles).toBe(0);
+    expect(item3.availableRoutesCount).toBe(0);
+
+    // Filter marketplace by hasRoutes=true -> excludes LocalOnlyBunny
+    const onlyRoutesRes = await request(app).get('/api/v1/public/marketplace?q=Front%20Range%20Lops&hasRoutes=true');
+    expect(onlyRoutesRes.status).toBe(200);
+    expect(onlyRoutesRes.body.listings.some((x: any) => x.name === 'LocalOnlyBunny')).toBe(false);
+    expect(onlyRoutesRes.body.listings.some((x: any) => x.name === 'RouteWideBunny')).toBe(true);
+
+    // Public rabbitry profile also exposes availableRoutesCount per rabbit
+    const pubProfileRes = await request(app).get(`/api/v1/public/rabbitry/${sellerSlug}`);
+    expect(pubProfileRes.status).toBe(200);
+    const pubWide = pubProfileRes.body.availableRabbits.find((x: any) => x.name === 'RouteWideBunny');
+    expect(pubWide.availableRoutesCount).toBeGreaterThanOrEqual(2);
+  });
 });

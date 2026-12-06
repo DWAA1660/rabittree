@@ -1,10 +1,193 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
-import { analyzePedigree, buildPedigreeTree, type Rabbit } from '@rabbittree/shared';
+import {
+  analyzePedigree,
+  buildPedigreeTree,
+  type AvailableRouteSummary,
+  type Rabbit,
+  type RouteStop,
+} from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId } from '../auth.js';
 import { mapRabbit, mapSettings } from '../mappers.js';
+
+function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 3958.7613;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(Math.min(1, a)));
+}
+
+function normalizeCityToken(raw: string): string {
+  return raw.toLowerCase().split(',')[0].replace(/[^a-z0-9\s]/g, '').trim();
+}
+
+interface ActivePublicRoute {
+  id: string;
+  userId: string;
+  title: string;
+  routeType: 'delivery_run' | 'show_run' | 'rabbit_train';
+  departureDate: string;
+  returnDate: string | null;
+  origin: string;
+  originLat: number | null;
+  originLon: number | null;
+  destination: string;
+  destinationLat: number | null;
+  destinationLon: number | null;
+  stops: RouteStop[];
+  totalSpots: number;
+  bookedSpots: number;
+  feePerHoleCents: number | null;
+  driverRabbitryName: string;
+  driverSlug: string;
+}
+
+function loadActivePublicRoutes(db: DB): ActivePublicRoute[] {
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = db.prepare(`
+    SELECT r.*,
+      s.name as driver_rabbitry_name,
+      s.slug as driver_slug
+    FROM delivery_routes r
+    JOIN rabbitry_settings s ON s.user_id = r.user_id
+    WHERE r.is_public = 1
+      AND r.status IN ('open', 'planned')
+      AND r.booked_spots < r.total_spots
+      AND COALESCE(NULLIF(r.return_date, ''), r.departure_date) >= ?
+    ORDER BY r.departure_date ASC
+    LIMIT 250
+  `).all(today) as any[];
+
+  return rows.map((row) => {
+    let stops: RouteStop[] = [];
+    try {
+      stops = JSON.parse(row.stops_json || '[]');
+    } catch {
+      stops = [];
+    }
+    return {
+      id: row.id,
+      userId: row.user_id,
+      title: row.title,
+      routeType: row.route_type || 'delivery_run',
+      departureDate: row.departure_date,
+      returnDate: row.return_date || null,
+      origin: row.origin || '',
+      originLat: row.origin_lat !== null && row.origin_lat !== undefined ? Number(row.origin_lat) : null,
+      originLon: row.origin_lon !== null && row.origin_lon !== undefined ? Number(row.origin_lon) : null,
+      destination: row.destination || '',
+      destinationLat: row.destination_lat !== null && row.destination_lat !== undefined ? Number(row.destination_lat) : null,
+      destinationLon: row.destination_lon !== null && row.destination_lon !== undefined ? Number(row.destination_lon) : null,
+      stops,
+      totalSpots: Number(row.total_spots || 0),
+      bookedSpots: Number(row.booked_spots || 0),
+      feePerHoleCents:
+        row.fee_per_hole_cents !== null && row.fee_per_hole_cents !== undefined
+          ? Number(row.fee_per_hole_cents)
+          : null,
+      driverRabbitryName: row.driver_rabbitry_name || '',
+      driverSlug: row.driver_slug || '',
+    };
+  });
+}
+
+function matchAvailableRoutesForSeller(
+  sellerUserId: string,
+  sellerLocation: string,
+  sellerLat: number | null,
+  sellerLon: number | null,
+  maxMeetMiles: number,
+  activeRoutes: ActivePublicRoute[]
+): AvailableRouteSummary[] {
+  const hasSellerCoords = sellerLat !== null && sellerLon !== null && Number.isFinite(sellerLat) && Number.isFinite(sellerLon);
+  const sellerCityToken = normalizeCityToken(sellerLocation || '');
+  const matched: AvailableRouteSummary[] = [];
+
+  for (const rt of activeRoutes) {
+    const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
+    if (openSpots <= 0) continue;
+
+    const isSellerRoute = rt.userId === sellerUserId;
+    let bestDist: number | null = null;
+    let bestCity = rt.origin;
+    let bestSpot = '';
+
+    if (isSellerRoute) {
+      bestDist = 0;
+      bestCity = rt.origin || rt.stops[0]?.city || '';
+      bestSpot = rt.stops[0]?.meetingSpot || '';
+    } else {
+      const waypoints: Array<{ city: string; spot: string; lat: number | null; lon: number | null }> = [
+        { city: rt.origin, spot: '', lat: rt.originLat, lon: rt.originLon },
+        ...rt.stops.map((st) => ({
+          city: st.city || '',
+          spot: st.meetingSpot || '',
+          lat: st.lat !== undefined && st.lat !== null ? Number(st.lat) : null,
+          lon: st.lon !== undefined && st.lon !== null ? Number(st.lon) : null,
+        })),
+        { city: rt.destination, spot: '', lat: rt.destinationLat, lon: rt.destinationLon },
+      ];
+
+      for (const wp of waypoints) {
+        if (hasSellerCoords && wp.lat !== null && wp.lon !== null && Number.isFinite(wp.lat) && Number.isFinite(wp.lon)) {
+          const dist = Math.round(haversineMiles(sellerLat!, sellerLon!, wp.lat, wp.lon) * 10) / 10;
+          if (bestDist === null || dist < bestDist) {
+            bestDist = dist;
+            bestCity = wp.city;
+            bestSpot = wp.spot;
+          }
+        } else if (sellerCityToken && wp.city && normalizeCityToken(wp.city) === sellerCityToken) {
+          if (bestDist === null || 0 < bestDist) {
+            bestDist = 0;
+            bestCity = wp.city;
+            bestSpot = wp.spot;
+          }
+        }
+      }
+    }
+
+    if (bestDist !== null && bestDist <= maxMeetMiles) {
+      matched.push({
+        id: rt.id,
+        title: rt.title,
+        routeType: rt.routeType,
+        departureDate: rt.departureDate,
+        returnDate: rt.returnDate,
+        origin: rt.origin,
+        destination: rt.destination,
+        driverUserId: rt.userId,
+        driverRabbitryName: rt.driverRabbitryName,
+        driverSlug: rt.driverSlug,
+        openSpots,
+        totalSpots: rt.totalSpots,
+        feePerHoleCents: rt.feePerHoleCents,
+        nearestStopCity: bestCity,
+        nearestStopSpot: bestSpot,
+        distanceMiles: bestDist,
+        isSellerRoute,
+        stops: rt.stops.map((st) => ({
+          city: st.city,
+          meetingSpot: st.meetingSpot,
+          eta: st.eta,
+        })),
+      });
+    }
+  }
+
+  matched.sort(
+    (a, b) =>
+      Number(b.isSellerRoute) - Number(a.isSellerRoute) ||
+      (a.distanceMiles ?? 99999) - (b.distanceMiles ?? 99999) ||
+      a.departureDate.localeCompare(b.departureDate)
+  );
+  return matched;
+}
 
 function icsEscape(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
@@ -90,13 +273,16 @@ export function createPublicRouter(db: DB): Router {
     const sex = String(req.query.sex || 'all');
     const q = String(req.query.q || '').trim().toLowerCase();
     const maxPriceCents = req.query.maxPriceCents ? Number(req.query.maxPriceCents) : null;
+    const hasRoutes = req.query.hasRoutes === 'true';
     const sort = String(req.query.sort || 'newest');
 
     const rows = db.prepare(`
       SELECT r.*,
         s.name as sire_name, d.name as dam_name,
         rs.name as rabbitry_name, rs.slug as rabbitry_slug, rs.owner_name as rabbitry_owner,
-        rs.location as rabbitry_location, rs.email as rabbitry_email, rs.phone as rabbitry_phone,
+        rs.location as rabbitry_location, rs.location_lat as rabbitry_lat, rs.location_lon as rabbitry_lon,
+        rs.max_route_meet_miles as rabbitry_max_route_miles,
+        rs.email as rabbitry_email, rs.phone as rabbitry_phone,
         rs.weight_unit, rs.currency,
         (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
       FROM rabbits r
@@ -111,6 +297,8 @@ export function createPublicRouter(db: DB): Router {
       LIMIT 200
     `).all() as any[];
 
+    const activeRoutes = loadActivePublicRoutes(db);
+
     const breedCountsMap = new Map<string, number>();
     for (const row of rows) {
       if (row.breed) {
@@ -118,17 +306,45 @@ export function createPublicRouter(db: DB): Router {
       }
     }
 
-    let listings = rows.map((row) => ({
-      ...mapRabbit(row),
-      rabbitryName: row.rabbitry_name,
-      rabbitrySlug: row.rabbitry_slug,
-      rabbitryOwner: row.rabbitry_owner,
-      rabbitryLocation: row.rabbitry_location || '',
-      rabbitryEmail: row.rabbitry_email || '',
-      rabbitryPhone: row.rabbitry_phone || '',
-      weightUnit: row.weight_unit || 'lbs_oz',
-      currency: row.currency || 'USD',
-    }));
+    let listings = rows.map((row) => {
+      const rabbit = mapRabbit(row);
+      const sellerLat = row.rabbitry_lat !== null && row.rabbitry_lat !== undefined ? Number(row.rabbitry_lat) : null;
+      const sellerLon = row.rabbitry_lon !== null && row.rabbitry_lon !== undefined ? Number(row.rabbitry_lon) : null;
+      const defaultMeetMiles =
+        row.rabbitry_max_route_miles !== null && row.rabbitry_max_route_miles !== undefined
+          ? Number(row.rabbitry_max_route_miles)
+          : 50;
+      const effectiveRouteMeetMiles =
+        rabbit.routeMeetMiles !== null && rabbit.routeMeetMiles !== undefined
+          ? rabbit.routeMeetMiles
+          : defaultMeetMiles;
+
+      const availableRoutes = matchAvailableRoutesForSeller(
+        row.user_id,
+        row.rabbitry_location || '',
+        sellerLat,
+        sellerLon,
+        effectiveRouteMeetMiles,
+        activeRoutes
+      );
+
+      return {
+        ...rabbit,
+        rabbitryName: row.rabbitry_name,
+        rabbitrySlug: row.rabbitry_slug,
+        rabbitryOwner: row.rabbitry_owner,
+        rabbitryLocation: row.rabbitry_location || '',
+        sellerLocationLat: sellerLat,
+        sellerLocationLon: sellerLon,
+        effectiveRouteMeetMiles,
+        availableRoutesCount: availableRoutes.length,
+        availableRoutes,
+        rabbitryEmail: row.rabbitry_email || '',
+        rabbitryPhone: row.rabbitry_phone || '',
+        weightUnit: row.weight_unit || 'lbs_oz',
+        currency: row.currency || 'USD',
+      };
+    });
 
     if (breed && breed !== 'all') {
       listings = listings.filter((l) => l.breed.toLowerCase() === breed.toLowerCase());
@@ -138,6 +354,9 @@ export function createPublicRouter(db: DB): Router {
     }
     if (maxPriceCents && maxPriceCents > 0) {
       listings = listings.filter((l) => l.priceCents !== null && l.priceCents <= maxPriceCents);
+    }
+    if (hasRoutes) {
+      listings = listings.filter((l) => l.availableRoutesCount > 0);
     }
     if (q) {
       listings = listings.filter(
@@ -156,6 +375,8 @@ export function createPublicRouter(db: DB): Router {
       listings.sort((a, b) => (a.priceCents ?? Number.MAX_SAFE_INTEGER) - (b.priceCents ?? Number.MAX_SAFE_INTEGER));
     } else if (sort === 'price_desc') {
       listings.sort((a, b) => (b.priceCents ?? 0) - (a.priceCents ?? 0));
+    } else if (sort === 'routes_desc') {
+      listings.sort((a, b) => b.availableRoutesCount - a.availableRoutesCount);
     }
 
     const breeds = Array.from(breedCountsMap.entries())
@@ -176,6 +397,7 @@ export function createPublicRouter(db: DB): Router {
     }
 
     const settings = mapSettings(settingsRow);
+    const activeRoutes = loadActivePublicRoutes(db);
     const availableRabbits = db.prepare(`
       SELECT r.*, s.name as sire_name, d.name as dam_name,
         (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
@@ -183,8 +405,29 @@ export function createPublicRouter(db: DB): Router {
       LEFT JOIN rabbits s ON s.id = r.sire_id
       LEFT JOIN rabbits d ON d.id = r.dam_id
       WHERE r.user_id = ? AND (r.is_public_for_sale = 1 OR r.status = 'for_sale')
+        AND r.status NOT IN ('sold', 'butchered', 'deceased', 'archived')
       ORDER BY r.updated_at DESC
-    `).all(settings.userId).map(mapRabbit);
+    `).all(settings.userId).map((row: any) => {
+      const rabbit = mapRabbit(row);
+      const effectiveRouteMeetMiles =
+        rabbit.routeMeetMiles !== null && rabbit.routeMeetMiles !== undefined
+          ? rabbit.routeMeetMiles
+          : (settings.maxRouteMeetMiles ?? 50);
+      const availableRoutes = matchAvailableRoutesForSeller(
+        settings.userId,
+        settings.location || '',
+        settings.locationLat ?? null,
+        settings.locationLon ?? null,
+        effectiveRouteMeetMiles,
+        activeRoutes
+      );
+      return {
+        ...rabbit,
+        effectiveRouteMeetMiles,
+        availableRoutesCount: availableRoutes.length,
+        availableRoutes,
+      };
+    });
 
     const posts = db.prepare(`
       SELECT p.*,
@@ -240,6 +483,7 @@ export function createPublicRouter(db: DB): Router {
         arbaNumber: settings.arbaNumber,
         ownerName: settings.ownerName,
         location: settings.location,
+        maxRouteMeetMiles: settings.maxRouteMeetMiles ?? 50,
         website: settings.website,
         email: settings.email,
         phone: settings.phone,

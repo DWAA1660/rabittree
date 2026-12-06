@@ -13,14 +13,28 @@ import {
   Pencil,
   Phone,
   Send,
+  Truck,
   UserCheck,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { formatCurrency, formatWeight, type Rabbit, type WeightUnit } from '@rabbittree/shared';
+import {
+  formatCurrency,
+  formatWeight,
+  type AvailableRouteSummary,
+  type Rabbit,
+  type WeightUnit,
+} from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
+
+interface PublicForSaleRabbit extends Rabbit {
+  effectiveRouteMeetMiles?: number;
+  availableRoutesCount?: number;
+  availableRoutes?: AvailableRouteSummary[];
+}
 
 interface PublicRabbitryPayload {
   rabbitry: {
@@ -31,6 +45,7 @@ interface PublicRabbitryPayload {
     arbaNumber: string;
     ownerName: string;
     location: string;
+    maxRouteMeetMiles?: number;
     website?: string;
     email: string;
     phone: string;
@@ -44,7 +59,7 @@ interface PublicRabbitryPayload {
     isFollowing?: boolean;
     breeds?: string[];
   };
-  availableRabbits: Rabbit[];
+  availableRabbits: PublicForSaleRabbit[];
   posts?: Array<{
     id: string;
     postType: string;
@@ -63,6 +78,7 @@ export function PublicRabbitryPage() {
   const { user } = useAuth();
   const [data, setData] = useState<PublicRabbitryPayload | null>(null);
   const [activeTab, setActiveTab] = useState<'sales' | 'posts'>('sales');
+  const [routesModalRabbit, setRoutesModalRabbit] = useState<PublicForSaleRabbit | null>(null);
   const [error, setError] = useState('');
 
   // Connect state (signed-in breeders)
@@ -373,6 +389,36 @@ export function PublicRabbitryPage() {
                         <p className="text-xs text-stone-500 mt-1">
                           {r.dob ? `DOB: ${r.dob}` : ''} {r.weightGrams ? `• ${formatWeight(r.weightGrams, rabbitry.weightUnit)}` : ''}
                         </p>
+                        {(r.availableRoutesCount ?? 0) > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setRoutesModalRabbit(r)}
+                            className="mt-2 w-full text-left rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] px-2.5 py-1.5 transition cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#1B4332]">
+                                <Truck className="w-3.5 h-3.5 shrink-0" />
+                                {r.availableRoutesCount} Available Route{r.availableRoutesCount === 1 ? '' : 's'}
+                              </span>
+                              <span className="text-[10px] font-bold text-[#1B4332] underline">View</span>
+                            </div>
+                            <div className="text-[11px] text-stone-600">
+                              Seller drives up to <strong>{r.effectiveRouteMeetMiles ?? rabbitry.maxRouteMeetMiles ?? 50} mi</strong>
+                            </div>
+                          </button>
+                        ) : (
+                          <div className="mt-2 rounded-xl bg-stone-50 border border-stone-200 px-2.5 py-1.5 text-[11px] text-stone-600 inline-flex items-center gap-1.5 w-full">
+                            <Truck className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                            {(r.effectiveRouteMeetMiles ?? rabbitry.maxRouteMeetMiles ?? 50) === 0 ? (
+                              <span>Local pickup only</span>
+                            ) : (
+                              <span>
+                                0 open routes within{' '}
+                                <strong>{r.effectiveRouteMeetMiles ?? rabbitry.maxRouteMeetMiles ?? 50} mi</strong>
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {r.notes && <p className="text-xs text-stone-600 mt-2">{r.notes}</p>}
                       </div>
 
@@ -581,6 +627,28 @@ export function PublicRabbitryPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* Available Delivery Routes Modal */}
+      {routesModalRabbit && (
+        <AvailableRoutesModal
+          rabbitName={`${routesModalRabbit.prefix ? `${routesModalRabbit.prefix} ` : ''}${routesModalRabbit.name}`}
+          sellerName={rabbitry.name}
+          sellerLocation={rabbitry.location}
+          sellerUserId={rabbitry.userId}
+          sellerSlug={rabbitry.slug}
+          effectiveRouteMeetMiles={routesModalRabbit.effectiveRouteMeetMiles ?? rabbitry.maxRouteMeetMiles ?? 50}
+          routes={routesModalRabbit.availableRoutes || []}
+          currency={rabbitry.currency}
+          isSignedIn={Boolean(user)}
+          isOwner={isOwner}
+          onClose={() => setRoutesModalRabbit(null)}
+          onMessageSeller={() =>
+            openMessageModal(
+              `Hi ${rabbitry.name}, I saw ${routesModalRabbit.prefix ? `${routesModalRabbit.prefix} ` : ''}${routesModalRabbit.name} has delivery routes available — could we coordinate transport?`
+            )
+          }
+        />
       )}
     </div>
   );

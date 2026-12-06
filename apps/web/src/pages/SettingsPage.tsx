@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
-import { Calendar, Camera, Check, Download, ExternalLink, Save, Upload } from 'lucide-react';
+import { Calendar, Camera, Check, Download, ExternalLink, Navigation, Save, Upload } from 'lucide-react';
 import type { RabbitrySettings } from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 
 export function SettingsPage() {
   const { settings, setSettings } = useAuth();
   const [form, setForm] = useState<RabbitrySettings | null>(settings);
+  const [locationVerified, setLocationVerified] = useState<boolean>(
+    Boolean(settings?.location && settings?.locationLat !== null && settings?.locationLat !== undefined)
+  );
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [restoreMsg, setRestoreMsg] = useState('');
@@ -164,12 +168,23 @@ export function SettingsPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">Location</label>
-            <input
+            <label className="block text-xs font-semibold text-stone-700 mb-1">
+              Location (Town / City — used to match Delivery Routes)
+            </label>
+            <VerifiedPlaceInput
+              kind="city"
               value={form.location}
-              onChange={(e) => setForm({ ...form, location: e.target.value })}
-              placeholder="City, State"
-              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              verified={locationVerified}
+              placeholder="Search & click your town (e.g. Fort Collins, CO)"
+              onChange={(res) => {
+                setLocationVerified(res.verified);
+                setForm({
+                  ...form,
+                  location: res.value,
+                  locationLat: res.lat ?? null,
+                  locationLon: res.lon ?? null,
+                });
+              }}
             />
           </div>
           <div>
@@ -179,6 +194,29 @@ export function SettingsPage() {
               onChange={(e) => setForm({ ...form, slug: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
             />
+          </div>
+          <div className="sm:col-span-2 rounded-xl bg-[#EDF6F0]/60 border border-[#B7E4C7] p-3">
+            <label className="block text-xs font-bold text-[#1B4332] mb-1 flex items-center gap-1">
+              <Navigation className="w-3.5 h-3.5" /> Default Max Miles You&apos;ll Drive to Meet a Delivery Route
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="number"
+                min="0"
+                max="2000"
+                value={form.maxRouteMeetMiles ?? 50}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    maxRouteMeetMiles: Math.max(0, Math.min(2000, Math.round(Number(e.target.value || 0)))),
+                  })
+                }
+                className="w-28 px-3 py-1.5 rounded-xl border border-stone-300 bg-white text-sm font-semibold"
+              />
+              <span className="text-xs text-stone-600">
+                miles (applies to your For-Sale rabbits unless overridden per bunny; 0 = local pickup only)
+              </span>
+            </div>
           </div>
         </div>
 

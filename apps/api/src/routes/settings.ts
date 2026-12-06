@@ -82,11 +82,33 @@ export function createSettingsRouter(db: DB): Router {
       }
     }
 
+    const nextLocationLat =
+      body.locationLat !== undefined
+        ? body.locationLat === null || body.locationLat === ''
+          ? null
+          : Number.isFinite(Number(body.locationLat))
+            ? Number(body.locationLat)
+            : null
+        : current.location_lat;
+    const nextLocationLon =
+      body.locationLon !== undefined
+        ? body.locationLon === null || body.locationLon === ''
+          ? null
+          : Number.isFinite(Number(body.locationLon))
+            ? Number(body.locationLon)
+            : null
+        : current.location_lon;
+    const nextMaxRouteMeetMiles =
+      body.maxRouteMeetMiles !== undefined && body.maxRouteMeetMiles !== null && body.maxRouteMeetMiles !== ''
+        ? Math.max(0, Math.min(2000, Math.round(Number(body.maxRouteMeetMiles))))
+        : current.max_route_meet_miles ?? 50;
+
     const now = new Date().toISOString();
     db.prepare(`
       UPDATE rabbitry_settings SET
         name = ?, slug = ?, prefix = ?, arba_number = ?, owner_name = ?,
-        email = ?, phone = ?, location = ?, website = ?, bio = ?,
+        email = ?, phone = ?, location = ?, location_lat = ?, location_lon = ?,
+        max_route_meet_miles = ?, website = ?, bio = ?,
         weight_unit = ?, currency = ?, public_profile_enabled = ?, updated_at = ?
       WHERE user_id = ?
     `).run(
@@ -98,6 +120,9 @@ export function createSettingsRouter(db: DB): Router {
       body.email ?? current.email,
       body.phone ?? current.phone,
       body.location ?? current.location,
+      nextLocationLat,
+      nextLocationLon,
+      nextMaxRouteMeetMiles,
       body.website ?? current.website,
       body.bio ?? current.bio,
       body.weightUnit ?? current.weight_unit,

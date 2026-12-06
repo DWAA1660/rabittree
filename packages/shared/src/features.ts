@@ -37,15 +37,15 @@ export interface PageHelpGuide {
 export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   {
     id: 'for-sale-marketplace',
-    title: 'Dedicated For-Sale Rabbit Marketplace',
-    badge: 'New',
+    title: 'For-Sale Marketplace & Live Route Matching',
+    badge: 'Updated',
     category: 'Business & Mobile',
     summary:
-      'Shop or list available breeding stock, show prospects, and meat rabbits in a dedicated For-Sale marketplace separated cleanly from community posts.',
+      'Shop or list available breeding stock, show prospects, and meat rabbits with live matching to open Delivery Routes & Rabbit Trains based on how far the seller will drive to meet a route.',
     highlights: [
-      'Filter listings by ARBA Breed Group, sex, max price, location, and sort by price or newest',
-      'Every listing links straight to the rabbit’s live 8-generation pedigree and seller showcase',
-      'Sellers can list rabbits, edit asking prices, or mark rabbits Sold in one click',
+      'Shows how many open Delivery Routes & Rabbit Trains each for-sale bunny can ride on (with click-to-view stops, dates, and hole fees)',
+      'Sellers set how many miles they are willing to drive to meet a delivery route — globally in Settings or per rabbit',
+      'Filter by ARBA breed, sex, max price, Has Available Routes, and links straight to live 8-gen pedigrees',
     ],
     route: '/marketplace',
     isNew: true,
@@ -270,6 +270,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 ];
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.14.0',
+    date: '2026-12-06',
+    title: 'Available Delivery Route Counts on For-Sale Rabbits & Seller Route Meet Distance',
+    items: [
+      'Every For-Sale rabbit on the Marketplace and on Public Rabbitry Showcases now shows how many open Delivery Routes & Rabbit Trains that bunny can ride on, with a clickable breakdown of every matching route, nearest stop distance, dates, open spots, and fees',
+      'Sellers can set the maximum distance (in miles) they are willing to drive to drop a rabbit off at a delivery route — both as a default in Rabbitry Settings and per individual rabbit when listing for sale',
+      'Added a "Has Available Routes" filter and "Most Available Routes" sort option on the For-Sale Marketplace, plus verified pickup town coordinates in Settings and Delivery Route origin/destination geocoding',
+    ],
+  },
   {
     version: '0.13.0',
     date: '2026-12-06',

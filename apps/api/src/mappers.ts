@@ -25,6 +25,12 @@ export function mapSettings(row: any): RabbitrySettings {
     email: row.email,
     phone: row.phone,
     location: row.location,
+    locationLat: row.location_lat !== null && row.location_lat !== undefined ? Number(row.location_lat) : null,
+    locationLon: row.location_lon !== null && row.location_lon !== undefined ? Number(row.location_lon) : null,
+    maxRouteMeetMiles:
+      row.max_route_meet_miles !== null && row.max_route_meet_miles !== undefined
+        ? Number(row.max_route_meet_miles)
+        : 50,
     website: row.website,
     bio: row.bio,
     avatarUrl: row.avatar_url || null,
@@ -64,6 +70,8 @@ export function mapRabbit(row: any): Rabbit {
     priceCents: row.price_cents,
     isPublicForSale: Boolean(row.is_public_for_sale),
     isPedigreePublic: row.is_pedigree_public === undefined ? true : Boolean(row.is_pedigree_public),
+    routeMeetMiles:
+      row.route_meet_miles !== null && row.route_meet_miles !== undefined ? Number(row.route_meet_miles) : null,
     photoUrl: row.photo_url,
     notes: row.notes,
     shareToken: row.share_token,

@@ -7,41 +7,43 @@ import {
   GitFork,
   MapPin,
   MessageSquare,
+  Navigation,
   Pencil,
   Plus,
   Search,
   ShoppingBag,
   Tag,
+  Truck,
   X,
 } from 'lucide-react';
 import {
   ARBA_BREEDS,
   formatCurrency,
   formatWeight,
+  type MarketplaceListing,
   type Rabbit,
-  type WeightUnit,
+  type RabbitrySettings,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-
-interface MarketplaceListing extends Rabbit {
-  rabbitryName: string;
-  rabbitrySlug: string;
-  rabbitryOwner: string;
-  rabbitryLocation: string;
-  rabbitryEmail: string;
-  rabbitryPhone: string;
-  weightUnit: WeightUnit;
-  currency: string;
-}
+import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
+import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 
 interface MarketplaceResponse {
   listings: MarketplaceListing[];
   breeds: Array<{ breed: string; count: number }>;
 }
 
+const ROUTE_MILE_PRESETS = [
+  { label: '0 mi (Local)', miles: 0 },
+  { label: '25 mi', miles: 25 },
+  { label: '50 mi', miles: 50 },
+  { label: '100 mi', miles: 100 },
+  { label: '150 mi', miles: 150 },
+];
+
 export function MarketplacePage({ standalone = false }: { standalone?: boolean }) {
-  const { user } = useAuth();
+  const { user, settings, setSettings } = useAuth();
   const [data, setData] = useState<MarketplaceResponse>({ listings: [], breeds: [] });
   const [myRabbits, setMyRabbits] = useState<Rabbit[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,11 +55,20 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [sort, setSort] = useState('newest');
   const [q, setQ] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
+  const [onlyWithRoutes, setOnlyWithRoutes] = useState(false);
+
+  // Available Routes Modal
+  const [routesModalListing, setRoutesModalListing] = useState<MarketplaceListing | null>(null);
 
   // Quick List / Edit Sale Listing Modal
   const [showListModal, setShowListModal] = useState(false);
   const [listRabbitId, setListRabbitId] = useState('');
   const [listPriceDollars, setListPriceDollars] = useState('');
+  const [listRouteMeetMiles, setListRouteMeetMiles] = useState('50');
+  const [listSellerCity, setListSellerCity] = useState('');
+  const [listSellerCityVerified, setListSellerCityVerified] = useState(false);
+  const [listSellerLat, setListSellerLat] = useState<number | null>(null);
+  const [listSellerLon, setListSellerLon] = useState<number | null>(null);
   const [listNotes, setListNotes] = useState('');
 
   async function load() {
@@ -67,6 +78,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       if (selectedBreed !== 'all') qs.set('breed', selectedBreed);
       if (sex !== 'all') qs.set('sex', sex);
       if (maxPrice && Number(maxPrice) > 0) qs.set('maxPriceCents', String(Math.round(Number(maxPrice) * 100)));
+      if (onlyWithRoutes) qs.set('hasRoutes', 'true');
       if (sort !== 'newest') qs.set('sort', sort);
       if (q.trim()) qs.set('q', q.trim());
 
@@ -84,24 +96,66 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   useEffect(() => {
     load();
-  }, [selectedBreed, sex, sort, user]);
+  }, [selectedBreed, sex, sort, onlyWithRoutes, user]);
 
-  function openEditListing(r: Rabbit) {
+  function initSellerLocationFields() {
+    setListSellerCity(settings?.location || '');
+    setListSellerLat(settings?.locationLat ?? null);
+    setListSellerLon(settings?.locationLon ?? null);
+    setListSellerCityVerified(Boolean(settings?.location && settings?.locationLat !== null && settings?.locationLat !== undefined));
+  }
+
+  function openNewListingModal() {
+    const first = myRabbits[0];
+    setListRabbitId(first?.id || '');
+    setListPriceDollars(first?.priceCents ? String(first.priceCents / 100) : '');
+    const defaultMiles = first?.routeMeetMiles ?? settings?.maxRouteMeetMiles ?? 50;
+    setListRouteMeetMiles(String(defaultMiles));
+    setListNotes(first?.notes || '');
+    initSellerLocationFields();
+    setShowListModal(true);
+  }
+
+  function openEditListing(r: MarketplaceListing) {
     setListRabbitId(r.id);
     setListPriceDollars(r.priceCents ? String(r.priceCents / 100) : '');
+    setListRouteMeetMiles(String(r.routeMeetMiles ?? r.effectiveRouteMeetMiles ?? settings?.maxRouteMeetMiles ?? 50));
     setListNotes(r.notes || '');
+    initSellerLocationFields();
     setShowListModal(true);
   }
 
   async function handleSaveListing(e: React.FormEvent) {
     e.preventDefault();
     if (!listRabbitId) return;
+
+    const parsedMiles = listRouteMeetMiles.trim() === '' ? null : Math.max(0, Math.min(2000, Math.round(Number(listRouteMeetMiles))));
+
+    // If seller set or verified their pickup town here, update rabbitry settings so route matching uses exact coordinates
+    if (
+      settings &&
+      (listSellerCity.trim() !== (settings.location || '') ||
+        listSellerLat !== (settings.locationLat ?? null) ||
+        listSellerLon !== (settings.locationLon ?? null))
+    ) {
+      const updatedSettings = await apiFetch<RabbitrySettings>('/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          location: listSellerCity.trim(),
+          locationLat: listSellerLat,
+          locationLon: listSellerLon,
+        }),
+      });
+      setSettings(updatedSettings);
+    }
+
     await apiFetch(`/rabbits/${listRabbitId}`, {
       method: 'PUT',
       body: JSON.stringify({
         status: 'for_sale',
         isPublicForSale: true,
         priceCents: listPriceDollars ? Math.round(Number(listPriceDollars) * 100) : null,
+        routeMeetMiles: parsedMiles,
         notes: listNotes,
       }),
     });
@@ -142,12 +196,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 Barn Posts Feed →
               </Link>
               <button
-                onClick={() => {
-                  setListRabbitId(myRabbits[0]?.id || '');
-                  setListPriceDollars('');
-                  setListNotes('');
-                  setShowListModal(true);
-                }}
+                onClick={openNewListingModal}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> List a Rabbit For Sale
@@ -273,9 +322,19 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="newest">Newest Listed</option>
+              <option value="routes_desc">Most Available Routes</option>
               <option value="price_asc">Price: Low to High</option>
               <option value="price_desc">Price: High to Low</option>
             </select>
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4332] bg-[#EDF6F0] px-2.5 py-1.5 rounded-xl cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyWithRoutes}
+                onChange={(e) => setOnlyWithRoutes(e.target.checked)}
+                className="accent-[#1B4332]"
+              />
+              <Truck className="w-3.5 h-3.5" /> Has Routes
+            </label>
             {user && (
               <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 cursor-pointer">
                 <input
@@ -301,7 +360,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               <p className="font-semibold text-stone-700">No rabbits currently listed for sale matching these filters.</p>
               {user && (
                 <button
-                  onClick={() => setShowListModal(true)}
+                  onClick={openNewListingModal}
                   className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
                 >
                   <Plus className="w-4 h-4" /> List One of Your Rabbits
@@ -370,6 +429,63 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             </div>
                           )}
                         </div>
+
+                        {/* Available Delivery Routes Badge & Seller Meet Distance */}
+                        {r.availableRoutesCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setRoutesModalListing(r)}
+                            className="w-full text-left rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] px-3 py-2 transition cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1B4332]">
+                                <Truck className="w-3.5 h-3.5 shrink-0" />
+                                {r.availableRoutesCount} Available Route{r.availableRoutesCount === 1 ? '' : 's'}
+                              </span>
+                              <span className="text-[10px] font-bold text-[#1B4332] underline shrink-0">
+                                View routes
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-stone-600 mt-0.5 flex flex-wrap items-center gap-x-2">
+                              <span>
+                                Seller drives up to <strong>{r.effectiveRouteMeetMiles} mi</strong>
+                              </span>
+                              {r.availableRoutes[0] && (
+                                <span className="inline-flex items-center gap-0.5 text-emerald-800 font-medium">
+                                  •{' '}
+                                  {r.availableRoutes[0].isSellerRoute
+                                    ? 'Own route'
+                                    : r.availableRoutes[0].distanceMiles !== null
+                                      ? `Nearest: ${r.availableRoutes[0].distanceMiles} mi`
+                                      : r.availableRoutes[0].nearestStopCity}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        ) : (
+                          <div className="rounded-xl bg-stone-50 border border-stone-200 px-3 py-2 text-[11px] text-stone-600 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Truck className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                              {r.effectiveRouteMeetMiles === 0 ? (
+                                <span>Local pickup only (0 mi to routes)</span>
+                              ) : (
+                                <span>
+                                  <strong>0 open routes</strong> within{' '}
+                                  <strong>{r.effectiveRouteMeetMiles} mi</strong>
+                                </span>
+                              )}
+                            </span>
+                            {isMine && (
+                              <button
+                                type="button"
+                                onClick={() => openEditListing(r)}
+                                className="text-[10px] font-bold text-[#1B4332] hover:underline shrink-0 cursor-pointer"
+                              >
+                                Adjust mi
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {r.notes && <p className="text-xs text-stone-600 line-clamp-3">{r.notes}</p>}
                       </div>
@@ -452,6 +568,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     const rab = myRabbits.find((x) => x.id === id);
                     if (rab) {
                       setListPriceDollars(rab.priceCents ? String(rab.priceCents / 100) : '');
+                      setListRouteMeetMiles(String(rab.routeMeetMiles ?? settings?.maxRouteMeetMiles ?? 50));
                       setListNotes(rab.notes || '');
                     }
                   }}
@@ -477,6 +594,62 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
+
+              {/* Delivery Route Meet Distance & Verified Pickup Town */}
+              <div className="rounded-xl bg-[#EDF6F0]/60 border border-[#B7E4C7] p-3 space-y-2.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#1B4332] mb-1 flex items-center gap-1">
+                    <Navigation className="w-3.5 h-3.5" /> Max Miles You&apos;ll Drive to Meet a Delivery Route
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      max="2000"
+                      value={listRouteMeetMiles}
+                      onChange={(e) => setListRouteMeetMiles(e.target.value)}
+                      placeholder="e.g. 50"
+                      className="w-28 px-3 py-1.5 rounded-xl border border-stone-300 bg-white text-sm font-semibold"
+                    />
+                    <span className="text-xs text-stone-600">miles (0 = local pickup only)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {ROUTE_MILE_PRESETS.map((p) => (
+                      <button
+                        key={p.miles}
+                        type="button"
+                        onClick={() => setListRouteMeetMiles(String(p.miles))}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                          Number(listRouteMeetMiles) === p.miles
+                            ? 'bg-[#1B4332] text-white'
+                            : 'bg-white border border-stone-200 text-stone-700 hover:border-[#1B4332]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                    Your Pickup Town (used to match nearby delivery routes)
+                  </label>
+                  <VerifiedPlaceInput
+                    kind="city"
+                    value={listSellerCity}
+                    verified={listSellerCityVerified}
+                    placeholder="Type your town & click to verify (e.g. Fort Collins, CO)"
+                    onChange={(res) => {
+                      setListSellerCity(res.value);
+                      setListSellerCityVerified(res.verified);
+                      setListSellerLat(res.lat ?? null);
+                      setListSellerLon(res.lon ?? null);
+                    }}
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Listing Description &amp; Pickup Info</label>
                 <textarea
@@ -498,6 +671,23 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             </form>
           </div>
         </div>
+      )}
+
+      {/* Available Delivery Routes Modal */}
+      {routesModalListing && (
+        <AvailableRoutesModal
+          rabbitName={`${routesModalListing.prefix ? `${routesModalListing.prefix} ` : ''}${routesModalListing.name}`}
+          sellerName={routesModalListing.rabbitryName}
+          sellerLocation={routesModalListing.rabbitryLocation}
+          sellerUserId={routesModalListing.userId}
+          sellerSlug={routesModalListing.rabbitrySlug}
+          effectiveRouteMeetMiles={routesModalListing.effectiveRouteMeetMiles}
+          routes={routesModalListing.availableRoutes}
+          currency={routesModalListing.currency}
+          isSignedIn={Boolean(user)}
+          isOwner={Boolean(user && user.id === routesModalListing.userId)}
+          onClose={() => setRoutesModalListing(null)}
+        />
       )}
     </div>
   );

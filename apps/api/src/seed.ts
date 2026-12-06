@@ -271,13 +271,24 @@ export function seedDemoRabbitry(db: DB, userId: string): void {
     now
   );
 
+  // Seed coordinates for demo rabbitry if blank so route distance matching works immediately
+  db.prepare(`
+    UPDATE rabbitry_settings
+    SET location = CASE WHEN location = '' THEN 'Boulder, Colorado' ELSE location END,
+        location_lat = COALESCE(location_lat, 40.015),
+        location_lon = COALESCE(location_lon, -105.2705),
+        max_route_meet_miles = COALESCE(max_route_meet_miles, 50)
+    WHERE user_id = ?
+  `).run(userId);
+
   // Sample Delivery Route (Rabbit Train) & Scheduled Pickup
   const demoRouteId = newId('rte');
   db.prepare(`
     INSERT INTO delivery_routes (
-      id, user_id, title, route_type, departure_date, origin, destination,
+      id, user_id, title, route_type, departure_date, origin, origin_lat, origin_lon,
+      destination, destination_lat, destination_lon,
       stops_json, total_spots, booked_spots, fee_per_hole_cents, is_public, status, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'open', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, 40.015, -105.2705, ?, 41.14, -104.8202, ?, ?, ?, ?, 1, 'open', ?, ?)
   `).run(
     demoRouteId,
     userId,
