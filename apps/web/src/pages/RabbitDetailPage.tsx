@@ -149,12 +149,10 @@ export function RabbitDetailPage() {
       status: r.status,
       sireId: r.sireId || '',
       damId: r.damId || '',
-      priceDollars: r.priceCents ? String(r.priceCents / 100) : '',
       routeMeetMiles:
         r.routeMeetMiles !== null && r.routeMeetMiles !== undefined
           ? String(r.routeMeetMiles)
           : '',
-      isPublicForSale: r.isPublicForSale,
       isPedigreePublic: r.isPedigreePublic,
       notes: r.notes,
     });
@@ -167,7 +165,6 @@ export function RabbitDetailPage() {
     const lbs = Number(editForm.weightLbs || 0);
     const oz = Number(editForm.weightOz || 0);
     const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
-    const priceCents = editForm.priceDollars ? Math.round(Number(editForm.priceDollars) * 100) : null;
 
     await apiFetch(`/rabbits/${data.rabbit.id}`, {
       method: 'PUT',
@@ -190,12 +187,10 @@ export function RabbitDetailPage() {
         status: editForm.status,
         sireId: editForm.sireId || null,
         damId: editForm.damId || null,
-        priceCents,
         routeMeetMiles:
           editForm.routeMeetMiles === '' || editForm.routeMeetMiles === undefined
             ? null
             : Math.max(0, Math.min(2000, Math.round(Number(editForm.routeMeetMiles)))),
-        isPublicForSale: editForm.isPublicForSale,
         isPedigreePublic: editForm.isPedigreePublic,
         notes: editForm.notes,
       }),
@@ -255,19 +250,6 @@ export function RabbitDetailPage() {
     });
     setAncestorTarget(null);
     setAncestorForm({ prefix: '', name: '', breederName: '', tattoo: '', variety: '', genotype: '', registrationNumber: '', gcNumber: '' });
-    load();
-  }
-
-  async function handleToggleForSale() {
-    if (!data) return;
-    const nextForSale = !data.rabbit.isPublicForSale;
-    await apiFetch(`/rabbits/${data.rabbit.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        isPublicForSale: nextForSale,
-        status: nextForSale ? 'for_sale' : 'active',
-      }),
-    });
     load();
   }
 
@@ -335,16 +317,6 @@ export function RabbitDetailPage() {
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
           >
             <ArrowRightLeft className="w-3.5 h-3.5" /> Sell &amp; Transfer Pedigree
-          </button>
-          <button
-            onClick={handleToggleForSale}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-              rabbit.isPublicForSale
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                : 'bg-white border-stone-300 text-stone-700'
-            }`}
-          >
-            {rabbit.isPublicForSale ? 'Listed For Sale' : 'List For Sale'}
           </button>
           <button
             onClick={handleDelete}
@@ -939,7 +911,7 @@ export function RabbitDetailPage() {
                   <input value={editForm.gcNumber} onChange={(e) => setEditForm({ ...editForm, gcNumber: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
                 </div>
               </div>
-              <div className="grid sm:grid-cols-4 gap-3">
+              <div className="grid sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-600 mb-1">DOB</label>
                   <input type="date" value={editForm.dob} onChange={(e) => setEditForm({ ...editForm, dob: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
@@ -953,16 +925,12 @@ export function RabbitDetailPage() {
                   <select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
                     <option value="active">Active</option>
                     <option value="junior">Junior</option>
-                    <option value="for_sale">For Sale</option>
+                    {rabbit.status === 'for_sale' && <option value="for_sale">For Sale (manage on For Sale page)</option>}
                     <option value="sold">Sold</option>
                     <option value="butchered">Butchered</option>
                     <option value="deceased">Deceased</option>
                     <option value="archived">Archived</option>
                   </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Price ($)</label>
-                  <input type="number" step="0.01" value={editForm.priceDollars} onChange={(e) => setEditForm({ ...editForm, priceDollars: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
                 </div>
               </div>
               <div>

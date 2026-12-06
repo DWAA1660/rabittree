@@ -61,8 +61,6 @@ export function RabbitsPage() {
     status: 'active' as Rabbit['status'],
     sireId: '',
     damId: '',
-    priceDollars: '',
-    isPublicForSale: false,
     isPedigreePublic: true,
     notes: '',
   });
@@ -112,7 +110,6 @@ export function RabbitsPage() {
     const lbs = Number(form.weightLbs || 0);
     const oz = Number(form.weightOz || 0);
     const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
-    const priceCents = form.priceDollars ? Math.round(Number(form.priceDollars) * 100) : null;
 
     await apiFetch('/rabbits', {
       method: 'POST',
@@ -134,8 +131,8 @@ export function RabbitsPage() {
         status: form.status,
         sireId: form.sireId || null,
         damId: form.damId || null,
-        priceCents,
-        isPublicForSale: form.isPublicForSale || form.status === 'for_sale',
+        priceCents: null,
+        isPublicForSale: false,
         isPedigreePublic: form.isPedigreePublic,
         notes: form.notes,
       }),
@@ -158,8 +155,6 @@ export function RabbitsPage() {
       status: 'active',
       sireId: '',
       damId: '',
-      priceDollars: '',
-      isPublicForSale: false,
       notes: '',
     }));
     load();
@@ -701,7 +696,7 @@ export function RabbitsPage() {
                 }}
               />
 
-              <div className="grid sm:grid-cols-4 gap-3">
+              <div className="grid sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Weight (lbs)</label>
                   <input
@@ -734,21 +729,8 @@ export function RabbitsPage() {
                   >
                     <option value="active">Active Breeder</option>
                     <option value="junior">Junior / Keeper</option>
-                    <option value="for_sale">For Sale</option>
                     <option value="archived">Archived</option>
                   </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Sale Price ($)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={form.priceDollars}
-                    onChange={(e) => setForm({ ...form, priceDollars: e.target.value })}
-                    placeholder="100"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                  />
                 </div>
               </div>
 
