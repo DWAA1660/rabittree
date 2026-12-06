@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, Circle, Copy, Plus, Repeat, Trash2 } from 'lucide-react';
-import type { BreedChainTemplate, Task } from '@rabbittree/shared';
+import { Calendar, CheckCircle2, Circle, Copy, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
+import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -19,6 +19,14 @@ export function TasksPage() {
     recurrence: 'none' as Task['recurrence'],
     notes: '',
   });
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [editingChain, setEditingChain] = useState<{
+    id: string | null;
+    name: string;
+    description: string;
+    isDefault: boolean;
+    steps: BreedChainStep[];
+  } | null>(null);
 
   async function load() {
     const [t, c] = await Promise.all([
@@ -53,6 +61,48 @@ export function TasksPage() {
 
   async function deleteTask(id: string) {
     await apiFetch(`/tasks/${id}`, { method: 'DELETE' });
+    load();
+  }
+
+  async function saveEditTask(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingTask) return;
+    await apiFetch(`/tasks/${editingTask.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        title: editingTask.title,
+        dueDate: editingTask.dueDate,
+        category: editingTask.category,
+        priority: editingTask.priority,
+        recurrence: editingTask.recurrence,
+        notes: editingTask.notes,
+      }),
+    });
+    setEditingTask(null);
+    load();
+  }
+
+  async function saveChain(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingChain) return;
+    const payload = {
+      name: editingChain.name,
+      description: editingChain.description,
+      isDefault: editingChain.isDefault,
+      steps: editingChain.steps.filter((s) => s.title.trim()),
+    };
+    if (editingChain.id) {
+      await apiFetch(`/breed-chains/${editingChain.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/breed-chains', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    setEditingChain(null);
+    load();
+  }
+
+  async function deleteChain(id: string) {
+    if (!confirm('Delete this Breed Chain template?')) return;
+    await apiFetch(`/breed-chains/${id}`, { method: 'DELETE' });
     load();
   }
 
@@ -214,7 +264,10 @@ export function TasksPage() {
                   >
                     {t.dueDate}
                   </span>
-                  <button onClick={() => deleteTask(t.id)} className="text-stone-300 hover:text-red-500 cursor-pointer">
+                  <button onClick={() => setEditingTask({ ...t })} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit task">
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button onClick={() => deleteTask(t.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete task">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -226,30 +279,148 @@ export function TasksPage() {
 
       {/* Breed Chain Templates */}
       {tab === 'chains' && (
-        <div className="grid md:grid-cols-2 gap-4">
-          {chains.map((chain) => (
-            <div key={chain.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-bold text-base text-[#1C241E]">{chain.name}</h3>
-                  <p className="text-xs text-stone-500">{chain.description}</p>
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              onClick={() =>
+                setEditingChain({
+                  id: null,
+                  name: '',
+                  description: '',
+                  isDefault: false,
+                  steps: [
+                    { dayOffset: 14, title: 'Palpate doe', category: 'breeding', notes: '' },
+                    { dayOffset: 28, title: 'Place nest box', category: 'breeding', notes: '' },
+                    { dayOffset: 31, title: 'Expected kindling', category: 'breeding', notes: '' },
+                  ],
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> New Breed Chain
+            </button>
+          </div>
+          <div className="grid md:grid-cols-2 gap-4">
+            {chains.map((chain) => (
+              <div key={chain.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-base text-[#1C241E]">{chain.name}</h3>
+                    <p className="text-xs text-stone-500">{chain.description}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {chain.isDefault && (
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
+                        Default
+                      </span>
+                    )}
+                    <button
+                      onClick={() =>
+                        setEditingChain({
+                          id: chain.id,
+                          name: chain.name,
+                          description: chain.description,
+                          isDefault: chain.isDefault,
+                          steps: chain.steps.map((s) => ({ ...s })),
+                        })
+                      }
+                      className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer"
+                      title="Edit chain"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => deleteChain(chain.id)}
+                      className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                      title="Delete chain"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                {chain.isDefault && (
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
-                    Default
-                  </span>
-                )}
+                <div className="space-y-1.5">
+                  {chain.steps.map((s, idx) => (
+                    <div key={idx} className="flex items-center gap-3 text-xs p-2 rounded-lg bg-stone-50">
+                      <span className="font-mono font-bold text-[#1B4332] w-14 shrink-0">Day +{s.dayOffset}</span>
+                      <span className="font-medium text-stone-800">{s.title}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="space-y-1.5">
-                {chain.steps.map((s, idx) => (
-                  <div key={idx} className="flex items-center gap-3 text-xs p-2 rounded-lg bg-stone-50">
-                    <span className="font-mono font-bold text-[#1B4332] w-14 shrink-0">Day +{s.dayOffset}</span>
-                    <span className="font-medium text-stone-800">{s.title}</span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Task Modal */}
+      {editingTask && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Edit Task</h3>
+              <button onClick={() => setEditingTask(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveEditTask} className="space-y-3">
+              <input required value={editingTask.title} onChange={(e) => setEditingTask({ ...editingTask, title: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <div className="grid grid-cols-3 gap-2">
+                <input type="date" value={editingTask.dueDate} onChange={(e) => setEditingTask({ ...editingTask, dueDate: e.target.value })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
+                <select value={editingTask.priority} onChange={(e) => setEditingTask({ ...editingTask, priority: e.target.value as any })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
+                  <option value="low">Low</option>
+                  <option value="normal">Normal</option>
+                  <option value="high">High</option>
+                </select>
+                <select value={editingTask.recurrence} onChange={(e) => setEditingTask({ ...editingTask, recurrence: e.target.value as any })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
+                  <option value="none">One-time</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="biweekly">Biweekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </div>
+              <textarea rows={2} placeholder="Notes" value={editingTask.notes} onChange={(e) => setEditingTask({ ...editingTask, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setEditingTask(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Task</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit / Create Breed Chain Modal */}
+      {editingChain && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">{editingChain.id ? 'Edit Breed Chain' : 'New Breed Chain'}</h3>
+              <button onClick={() => setEditingChain(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveChain} className="space-y-3">
+              <input required placeholder="Template Name *" value={editingChain.name} onChange={(e) => setEditingChain({ ...editingChain, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <input placeholder="Description" value={editingChain.description} onChange={(e) => setEditingChain({ ...editingChain, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
+                <input type="checkbox" checked={editingChain.isDefault} onChange={(e) => setEditingChain({ ...editingChain, isDefault: e.target.checked })} className="accent-[#1B4332]" />
+                Use as Default Breed Chain
+              </label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-stone-600">
+                  <span>Scheduled Steps (days after breeding)</span>
+                  <button type="button" onClick={() => setEditingChain({ ...editingChain, steps: [...editingChain.steps, { dayOffset: 35, title: '', category: 'litter', notes: '' }] })} className="text-[#1B4332] hover:underline cursor-pointer">+ Add Step</button>
+                </div>
+                {editingChain.steps.map((st, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <input type="number" min="0" value={st.dayOffset} onChange={(e) => { const steps = [...editingChain.steps]; steps[idx] = { ...steps[idx], dayOffset: Number(e.target.value) }; setEditingChain({ ...editingChain, steps }); }} className="col-span-3 px-2 py-1.5 rounded-lg border border-stone-300 text-xs font-mono" />
+                    <input placeholder="Step title" value={st.title} onChange={(e) => { const steps = [...editingChain.steps]; steps[idx] = { ...steps[idx], title: e.target.value }; setEditingChain({ ...editingChain, steps }); }} className="col-span-8 px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs" />
+                    <button type="button" onClick={() => setEditingChain({ ...editingChain, steps: editingChain.steps.filter((_, i) => i !== idx) })} className="col-span-1 text-stone-400 hover:text-red-500 cursor-pointer"><X className="w-4 h-4" /></button>
                   </div>
                 ))}
               </div>
-            </div>
-          ))}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditingChain(null)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Chain</button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

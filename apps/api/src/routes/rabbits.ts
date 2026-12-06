@@ -525,6 +525,44 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     res.status(201).json(mapWeightLog(row));
   });
 
+  // Update weight log
+  router.put('/rabbits/:id/weights/:weightId', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    const existing = db.prepare('SELECT * FROM weight_logs WHERE id = ? AND rabbit_id = ?').get(req.params.weightId, req.params.id) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Weight log not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare('UPDATE weight_logs SET weight_grams = ?, recorded_at = ?, notes = ? WHERE id = ?').run(
+      b.weightGrams !== undefined ? Number(b.weightGrams) : existing.weight_grams,
+      b.recordedAt ?? existing.recorded_at,
+      b.notes ?? existing.notes,
+      existing.id
+    );
+    const latest = db.prepare('SELECT weight_grams FROM weight_logs WHERE rabbit_id = ? ORDER BY recorded_at DESC LIMIT 1').get(req.params.id) as any;
+    if (latest) {
+      db.prepare('UPDATE rabbits SET weight_grams = ?, updated_at = ? WHERE id = ?')
+        .run(latest.weight_grams, new Date().toISOString(), req.params.id);
+    }
+    res.json(mapWeightLog(db.prepare('SELECT * FROM weight_logs WHERE id = ?').get(existing.id)));
+  });
+
+  // Delete weight log
+  router.delete('/rabbits/:id/weights/:weightId', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    db.prepare('DELETE FROM weight_logs WHERE id = ? AND rabbit_id = ?').run(req.params.weightId, req.params.id);
+    res.json({ ok: true });
+  });
+
   // Get multi-generation pedigree + COI analysis (up to 8 generations)
   router.get('/rabbits/:id/pedigree', (req: AuthRequest, res) => {
     const generations = Math.min(8, Math.max(2, Number(req.query.generations || 4)));

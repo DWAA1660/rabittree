@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { DollarSign, Plus, Trash2, Users } from 'lucide-react';
+import { DollarSign, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   EXPENSE_CATEGORIES,
@@ -28,6 +28,8 @@ export function FinancesPage() {
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [editingContactId, setEditingContactId] = useState<string | null>(null);
 
   const [txForm, setTxForm] = useState({
     type: 'expense' as 'income' | 'expense',
@@ -66,32 +68,63 @@ export function FinancesPage() {
     load();
   }, []);
 
+  function startEditTx(t: Transaction) {
+    setEditingTxId(t.id);
+    setTxForm({
+      type: t.type,
+      category: t.category,
+      amountDollars: String(t.amountCents / 100),
+      date: t.date,
+      description: t.description,
+      rabbitId: t.rabbitId || '',
+      contactId: t.contactId || '',
+    });
+  }
+
   async function handleAddTx(e: React.FormEvent) {
     e.preventDefault();
     const amountCents = Math.round(Number(txForm.amountDollars) * 100);
     if (!amountCents || amountCents <= 0) return;
-    await apiFetch('/finances/transactions', {
-      method: 'POST',
-      body: JSON.stringify({
-        type: txForm.type,
-        category: txForm.category,
-        amountCents,
-        date: txForm.date,
-        description: txForm.description,
-        rabbitId: txForm.rabbitId || null,
-        contactId: txForm.contactId || null,
-      }),
-    });
+    const payload = {
+      type: txForm.type,
+      category: txForm.category,
+      amountCents,
+      date: txForm.date,
+      description: txForm.description,
+      rabbitId: txForm.rabbitId || null,
+      contactId: txForm.contactId || null,
+    };
+    if (editingTxId) {
+      await apiFetch(`/finances/transactions/${editingTxId}`, { method: 'PUT', body: JSON.stringify(payload) });
+      setEditingTxId(null);
+    } else {
+      await apiFetch('/finances/transactions', { method: 'POST', body: JSON.stringify(payload) });
+    }
     setTxForm((f) => ({ ...f, amountDollars: '', description: '' }));
     load();
   }
 
+  function startEditContact(c: Contact) {
+    setEditingContactId(c.id);
+    setContactForm({
+      name: c.name,
+      rabbitryName: c.rabbitryName,
+      contactType: c.contactType,
+      email: c.email,
+      phone: c.phone,
+      location: c.location,
+      notes: c.notes,
+    });
+  }
+
   async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/contacts', {
-      method: 'POST',
-      body: JSON.stringify(contactForm),
-    });
+    if (editingContactId) {
+      await apiFetch(`/contacts/${editingContactId}`, { method: 'PUT', body: JSON.stringify(contactForm) });
+      setEditingContactId(null);
+    } else {
+      await apiFetch('/contacts', { method: 'POST', body: JSON.stringify(contactForm) });
+    }
     setContactForm({ name: '', rabbitryName: '', contactType: 'buyer', email: '', phone: '', location: '', notes: '' });
     load();
   }
@@ -169,8 +202,19 @@ export function FinancesPage() {
       {tab === 'ledger' && (
         <div className="grid lg:grid-cols-3 gap-6">
           <form onSubmit={handleAddTx} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
-            <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-              <DollarSign className="w-4 h-4 text-[#1B4332]" /> Record Transaction
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
+                <DollarSign className="w-4 h-4 text-[#1B4332]" /> {editingTxId ? 'Edit Transaction' : 'Record Transaction'}
+              </div>
+              {editingTxId && (
+                <button
+                  type="button"
+                  onClick={() => { setEditingTxId(null); setTxForm((f) => ({ ...f, amountDollars: '', description: '' })); }}
+                  className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-2 bg-stone-100 p-1 rounded-xl">
               <button
@@ -254,7 +298,7 @@ export function FinancesPage() {
               type="submit"
               className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
             >
-              <Plus className="w-4 h-4" /> Save Entry
+              <Plus className="w-4 h-4" /> {editingTxId ? 'Update Entry' : 'Save Entry'}
             </button>
           </form>
 
@@ -275,6 +319,13 @@ export function FinancesPage() {
                     {t.type === 'income' ? '+' : '-'}
                     {formatCurrency(t.amountCents, settings?.currency)}
                   </span>
+                  <button
+                    onClick={() => startEditTx(t)}
+                    className="text-stone-400 hover:text-[#1B4332] cursor-pointer"
+                    title="Edit transaction"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
                   <button
                     onClick={async () => {
                       await apiFetch(`/finances/transactions/${t.id}`, { method: 'DELETE' });
@@ -344,8 +395,22 @@ export function FinancesPage() {
       {tab === 'contacts' && (
         <div className="grid lg:grid-cols-3 gap-6">
           <form onSubmit={handleAddContact} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
-            <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-              <Users className="w-4 h-4 text-[#1B4332]" /> Add Contact
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
+                <Users className="w-4 h-4 text-[#1B4332]" /> {editingContactId ? 'Edit Contact' : 'Add Contact'}
+              </div>
+              {editingContactId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingContactId(null);
+                    setContactForm({ name: '', rabbitryName: '', contactType: 'buyer', email: '', phone: '', location: '', notes: '' });
+                  }}
+                  className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
             <input
               required
@@ -405,7 +470,7 @@ export function FinancesPage() {
               type="submit"
               className="w-full py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
             >
-              Save Contact
+              {editingContactId ? 'Update Contact' : 'Save Contact'}
             </button>
           </form>
 
@@ -417,9 +482,25 @@ export function FinancesPage() {
                     <div className="font-bold text-sm text-[#1C241E]">{c.name}</div>
                     {c.rabbitryName && <div className="text-xs text-stone-500">{c.rabbitryName}</div>}
                   </div>
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
-                    {c.contactType}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
+                      {c.contactType}
+                    </span>
+                    <button onClick={() => startEditContact(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit contact">
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (!confirm(`Delete contact ${c.name}?`)) return;
+                        await apiFetch(`/contacts/${c.id}`, { method: 'DELETE' });
+                        load();
+                      }}
+                      className="p-1 text-stone-300 hover:text-red-500 cursor-pointer"
+                      title="Delete contact"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="text-xs text-stone-600 space-y-0.5">
                   {c.email && <div>{c.email}</div>}

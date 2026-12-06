@@ -171,6 +171,32 @@ export function createTasksRouter(db: DB): Router {
     res.status(201).json(mapBreedChain(row));
   });
 
+  router.put('/breed-chains/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM breed_chain_templates WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Breed chain template not found' });
+      return;
+    }
+    const { name, description, isDefault, steps } = req.body || {};
+    if (isDefault) {
+      db.prepare('UPDATE breed_chain_templates SET is_default = 0 WHERE user_id = ?').run(uid);
+    }
+    db.prepare(`
+      UPDATE breed_chain_templates SET name = ?, description = ?, is_default = ?, steps_json = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      name !== undefined ? String(name).trim() : existing.name,
+      description !== undefined ? String(description) : existing.description,
+      isDefault === undefined ? existing.is_default : isDefault ? 1 : 0,
+      Array.isArray(steps) ? JSON.stringify(steps) : existing.steps_json,
+      existing.id,
+      uid
+    );
+    const updated = db.prepare('SELECT * FROM breed_chain_templates WHERE id = ?').get(existing.id);
+    res.json(mapBreedChain(updated));
+  });
+
   router.delete('/breed-chains/:id', (req: AuthRequest, res) => {
     const info = db.prepare('DELETE FROM breed_chain_templates WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
     if (info.changes === 0) {

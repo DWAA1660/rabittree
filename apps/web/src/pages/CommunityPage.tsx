@@ -8,6 +8,7 @@ import {
   MapPin,
   MessageCircle,
   MessageSquare,
+  Pencil,
   Search,
   Send,
   Tag,
@@ -83,6 +84,13 @@ export function CommunityPage() {
   // Comments input per post
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
+  const [editingPost, setEditingPost] = useState<{
+    id: string;
+    postType: CommunityPostType;
+    title: string;
+    body: string;
+    breedTag: string;
+  } | null>(null);
 
   // Directory state
   const [directory, setDirectory] = useState<BreederDirectoryItem[]>([]);
@@ -216,6 +224,22 @@ export function CommunityPage() {
   async function handleDeletePost(postId: string) {
     if (!confirm('Delete this post?')) return;
     await apiFetch(`/community/posts/${postId}`, { method: 'DELETE' });
+    loadFeed();
+  }
+
+  async function handleSaveEditPost(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingPost) return;
+    await apiFetch(`/community/posts/${editingPost.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        postType: editingPost.postType,
+        title: editingPost.title,
+        body: editingPost.body,
+        breedTag: editingPost.breedTag,
+      }),
+    });
+    setEditingPost(null);
     loadFeed();
   }
 
@@ -655,13 +679,30 @@ export function CommunityPage() {
                               </button>
                             </>
                           ) : (
-                            <button
-                              onClick={() => handleDeletePost(post.id)}
-                              className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                              title="Delete post"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <>
+                              <button
+                                onClick={() =>
+                                  setEditingPost({
+                                    id: post.id,
+                                    postType: post.postType,
+                                    title: post.title,
+                                    body: post.body,
+                                    breedTag: post.breedTag,
+                                  })
+                                }
+                                className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer"
+                                title="Edit post"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleDeletePost(post.id)}
+                                className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                title="Delete post"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -1005,6 +1046,57 @@ export function CommunityPage() {
                 Select a conversation on the left or click &ldquo;Message&rdquo; on any rabbitry in the Connect directory.
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* EDIT POST MODAL */}
+      {editingPost && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Edit Post</h3>
+              <button onClick={() => setEditingPost(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditPost} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={editingPost.postType}
+                  onChange={(e) => setEditingPost({ ...editingPost, postType: e.target.value as CommunityPostType })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-xs bg-white font-semibold"
+                >
+                  {(Object.keys(POST_TYPE_META) as CommunityPostType[]).map((pt) => (
+                    <option key={pt} value={pt}>{POST_TYPE_META[pt].label}</option>
+                  ))}
+                </select>
+                <select
+                  value={editingPost.breedTag}
+                  onChange={(e) => setEditingPost({ ...editingPost, breedTag: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-xs bg-white font-semibold"
+                >
+                  <option value="">All Breeds</option>
+                  {ARBA_BREEDS.map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </div>
+              <input
+                placeholder="Headline (optional)"
+                value={editingPost.title}
+                onChange={(e) => setEditingPost({ ...editingPost, title: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-semibold"
+              />
+              <textarea
+                rows={4}
+                required
+                value={editingPost.body}
+                onChange={(e) => setEditingPost({ ...editingPost, body: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setEditingPost(null)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Post</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

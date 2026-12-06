@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Award, CheckCircle2, Plus, Trash2 } from 'lucide-react';
+import { Award, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { SHOW_PLACEMENTS, type Rabbit, type ShowRecord } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 
@@ -19,6 +19,7 @@ interface ShowsResponse {
 export function ShowsPage() {
   const [data, setData] = useState<ShowsResponse>({ records: [], gcTracker: [] });
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     rabbitId: '',
     showName: '',
@@ -48,17 +49,42 @@ export function ShowsPage() {
     load();
   }, []);
 
+  function startEdit(s: ShowRecord) {
+    setEditingId(s.id);
+    setForm({
+      rabbitId: s.rabbitId,
+      showName: s.showName,
+      showDate: s.showDate,
+      location: s.location,
+      judge: s.judge,
+      rabbitClass: s.rabbitClass,
+      placement: s.placement,
+      rabbitsInClass: s.rabbitsInClass,
+      exhibitorsInClass: s.exhibitorsInClass,
+      wonLeg: s.wonLeg,
+      legNumber: s.legNumber,
+      remarks: s.remarks,
+    });
+  }
+
+  function resetForm() {
+    setEditingId(null);
+    setForm((f) => ({ ...f, showName: '', judge: '', legNumber: '', remarks: '' }));
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/shows', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...form,
-        rabbitsInClass: Number(form.rabbitsInClass),
-        exhibitorsInClass: Number(form.exhibitorsInClass),
-      }),
-    });
-    setForm((f) => ({ ...f, showName: '', judge: '', legNumber: '', remarks: '' }));
+    const payload = {
+      ...form,
+      rabbitsInClass: Number(form.rabbitsInClass),
+      exhibitorsInClass: Number(form.exhibitorsInClass),
+    };
+    if (editingId) {
+      await apiFetch(`/shows/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/shows', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    resetForm();
     load();
   }
 
@@ -107,8 +133,15 @@ export function ShowsPage() {
 
       <div className="grid lg:grid-cols-3 gap-6">
         <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
-          <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-            <Award className="w-4 h-4 text-[#1B4332]" /> Log Show Result
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
+              <Award className="w-4 h-4 text-[#1B4332]" /> {editingId ? 'Edit Show Result' : 'Log Show Result'}
+            </div>
+            {editingId && (
+              <button type="button" onClick={resetForm} className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer">
+                Cancel
+              </button>
+            )}
           </div>
           <select
             required
@@ -209,7 +242,7 @@ export function ShowsPage() {
             type="submit"
             className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> Save Show Entry
+            <Plus className="w-4 h-4" /> {editingId ? 'Update Show Entry' : 'Save Show Entry'}
           </button>
         </form>
 
@@ -239,9 +272,14 @@ export function ShowsPage() {
                   </div>
                   {s.remarks && <p className="text-xs text-stone-500 italic">&ldquo;{s.remarks}&rdquo;</p>}
                 </div>
-                <button onClick={() => handleDelete(s.id)} className="text-stone-300 hover:text-red-500 cursor-pointer">
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button onClick={() => startEdit(s)} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit show entry">
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button onClick={() => handleDelete(s.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete show entry">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))
           )}

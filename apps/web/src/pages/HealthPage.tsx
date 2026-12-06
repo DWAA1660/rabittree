@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, HeartPulse, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, HeartPulse, Pencil, Plus, Trash2 } from 'lucide-react';
 import { addDays, formatCurrency, type HealthRecord, type Rabbit } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -9,6 +9,7 @@ export function HealthPage() {
   const { settings } = useAuth();
   const [records, setRecords] = useState<HealthRecord[]>([]);
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     rabbitId: '',
     recordType: 'treatment' as HealthRecord['recordType'],
@@ -36,25 +37,48 @@ export function HealthPage() {
     load();
   }, []);
 
+  function startEdit(h: HealthRecord) {
+    setEditingId(h.id);
+    setForm({
+      rabbitId: h.rabbitId,
+      recordType: h.recordType,
+      title: h.title,
+      date: h.date,
+      medication: h.medication,
+      dosage: h.dosage,
+      withdrawalDays: h.withdrawalDays !== null ? String(h.withdrawalDays) : '',
+      followUpDate: h.followUpDate || '',
+      costDollars: h.costCents ? String(h.costCents / 100) : '',
+      notes: h.notes,
+    });
+  }
+
+  function resetForm() {
+    setEditingId(null);
+    setForm((f) => ({ ...f, title: '', medication: '', dosage: '', withdrawalDays: '', followUpDate: '', costDollars: '', notes: '' }));
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/health', {
-      method: 'POST',
-      body: JSON.stringify({
-        rabbitId: form.rabbitId,
-        recordType: form.recordType,
-        title: form.title,
-        date: form.date,
-        medication: form.medication,
-        dosage: form.dosage,
-        withdrawalDays: form.withdrawalDays ? Number(form.withdrawalDays) : null,
-        followUpDate: form.followUpDate || null,
-        costCents: form.costDollars ? Math.round(Number(form.costDollars) * 100) : null,
-        notes: form.notes,
-        createFollowUpTask: true,
-      }),
-    });
-    setForm((f) => ({ ...f, title: '', medication: '', dosage: '', withdrawalDays: '', followUpDate: '', costDollars: '', notes: '' }));
+    const payload = {
+      rabbitId: form.rabbitId,
+      recordType: form.recordType,
+      title: form.title,
+      date: form.date,
+      medication: form.medication,
+      dosage: form.dosage,
+      withdrawalDays: form.withdrawalDays ? Number(form.withdrawalDays) : null,
+      followUpDate: form.followUpDate || null,
+      costCents: form.costDollars ? Math.round(Number(form.costDollars) * 100) : null,
+      notes: form.notes,
+      createFollowUpTask: !editingId,
+    };
+    if (editingId) {
+      await apiFetch(`/health/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/health', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    resetForm();
     load();
   }
 
@@ -76,8 +100,15 @@ export function HealthPage() {
 
       <div className="grid lg:grid-cols-3 gap-6">
         <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
-          <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-            <HeartPulse className="w-4 h-4 text-[#1B4332]" /> Log Health Entry
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
+              <HeartPulse className="w-4 h-4 text-[#1B4332]" /> {editingId ? 'Edit Health Entry' : 'Log Health Entry'}
+            </div>
+            {editingId && (
+              <button type="button" onClick={resetForm} className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer">
+                Cancel
+              </button>
+            )}
           </div>
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbit</label>
@@ -189,7 +220,7 @@ export function HealthPage() {
             type="submit"
             className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> Save Health Record
+            <Plus className="w-4 h-4" /> {editingId ? 'Update Health Record' : 'Save Health Record'}
           </button>
         </form>
 
@@ -225,9 +256,14 @@ export function HealthPage() {
                     </div>
                     {h.notes && <p className="text-xs text-stone-500">{h.notes}</p>}
                   </div>
-                  <button onClick={() => handleDelete(h.id)} className="text-stone-300 hover:text-red-500 cursor-pointer">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button onClick={() => startEdit(h)} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit record">
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => handleDelete(h.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete record">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               );
             })

@@ -224,6 +224,15 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.5.1',
+    date: '2026-12-06',
+    title: 'Full Edit Support Across Every Record',
+    items: [
+      'Added Edit buttons & modals for Rabbits, Weight Logs, Litters, Kits, Tasks, and custom Breed Chain Templates',
+      'Added Edit buttons for Health Records, ARBA Show Entries, Finance Transactions, Contacts CRM, Community Posts, Delivery Routes, and Scheduled Pickups',
+    ],
+  },
+  {
     version: '0.5.0',
     date: '2026-12-06',
     title: 'Delivery Routes, Rabbit Trains & Scheduled Pickups',

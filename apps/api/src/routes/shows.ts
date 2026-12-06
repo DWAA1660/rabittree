@@ -88,6 +88,44 @@ export function createShowsRouter(db: DB): Router {
     res.status(201).json(mapShow(row));
   });
 
+  router.put('/shows/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM show_records WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Show record not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE show_records SET
+        rabbit_id = ?, show_name = ?, show_date = ?, location = ?, judge = ?,
+        rabbit_class = ?, placement = ?, rabbits_in_class = ?, exhibitors_in_class = ?,
+        won_leg = ?, leg_number = ?, remarks = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      b.rabbitId ?? existing.rabbit_id,
+      b.showName ?? existing.show_name,
+      b.showDate ?? existing.show_date,
+      b.location ?? existing.location,
+      b.judge ?? existing.judge,
+      b.rabbitClass ?? existing.rabbit_class,
+      b.placement ?? existing.placement,
+      b.rabbitsInClass !== undefined ? Number(b.rabbitsInClass) : existing.rabbits_in_class,
+      b.exhibitorsInClass !== undefined ? Number(b.exhibitorsInClass) : existing.exhibitors_in_class,
+      b.wonLeg === undefined ? existing.won_leg : b.wonLeg ? 1 : 0,
+      b.legNumber ?? existing.leg_number,
+      b.remarks ?? existing.remarks,
+      existing.id,
+      uid
+    );
+    const updated = db.prepare(`
+      SELECT s.*, r.name as rabbit_name
+      FROM show_records s JOIN rabbits r ON r.id = s.rabbit_id
+      WHERE s.id = ?
+    `).get(existing.id);
+    res.json(mapShow(updated));
+  });
+
   router.delete('/shows/:id', (req: AuthRequest, res) => {
     const info = db.prepare('DELETE FROM show_records WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
     if (info.changes === 0) {

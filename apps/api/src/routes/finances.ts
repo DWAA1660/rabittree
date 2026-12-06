@@ -112,6 +112,42 @@ export function createFinancesRouter(db: DB): Router {
     res.status(201).json(mapTransaction(row));
   });
 
+  router.put('/finances/transactions/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM transactions WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Transaction not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE transactions SET
+        type = ?, category = ?, amount_cents = ?, date = ?, description = ?,
+        rabbit_id = ?, litter_id = ?, contact_id = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      b.type ?? existing.type,
+      b.category ?? existing.category,
+      b.amountCents !== undefined ? Number(b.amountCents) : existing.amount_cents,
+      b.date ?? existing.date,
+      b.description ?? existing.description,
+      b.rabbitId !== undefined ? b.rabbitId : existing.rabbit_id,
+      b.litterId !== undefined ? b.litterId : existing.litter_id,
+      b.contactId !== undefined ? b.contactId : existing.contact_id,
+      existing.id,
+      uid
+    );
+    const updated = db.prepare(`
+      SELECT t.*, r.name as rabbit_name, l.code as litter_code, c.name as contact_name
+      FROM transactions t
+      LEFT JOIN rabbits r ON r.id = t.rabbit_id
+      LEFT JOIN litters l ON l.id = t.litter_id
+      LEFT JOIN contacts c ON c.id = t.contact_id
+      WHERE t.id = ?
+    `).get(existing.id);
+    res.json(mapTransaction(updated));
+  });
+
   router.delete('/finances/transactions/:id', (req: AuthRequest, res) => {
     const info = db.prepare('DELETE FROM transactions WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
     if (info.changes === 0) {
@@ -145,6 +181,32 @@ export function createFinancesRouter(db: DB): Router {
 
     const row = db.prepare('SELECT * FROM contacts WHERE id = ?').get(id);
     res.status(201).json(mapContact(row));
+  });
+
+  router.put('/contacts/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM contacts WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE contacts SET name = ?, rabbitry_name = ?, contact_type = ?, email = ?, phone = ?, location = ?, notes = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      b.name ?? existing.name,
+      b.rabbitryName ?? existing.rabbitry_name,
+      b.contactType ?? existing.contact_type,
+      b.email ?? existing.email,
+      b.phone ?? existing.phone,
+      b.location ?? existing.location,
+      b.notes ?? existing.notes,
+      existing.id,
+      uid
+    );
+    const updated = db.prepare('SELECT * FROM contacts WHERE id = ?').get(existing.id);
+    res.json(mapContact(updated));
   });
 
   router.delete('/contacts/:id', (req: AuthRequest, res) => {

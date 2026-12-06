@@ -7,6 +7,7 @@ import {
   Camera,
   Copy,
   Download,
+  Pencil,
   Printer,
   Scale,
   ScanLine,
@@ -23,8 +24,10 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  ARBA_BREEDS,
   formatCurrency,
   formatWeight,
+  gramsToLbsOz,
   lbsOzToGrams,
   type HealthRecord,
   type Litter,
@@ -59,10 +62,17 @@ export function RabbitDetailPage() {
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
 
-  // Weight modal
+  // Weight modal / edit state
   const [weightLbs, setWeightLbs] = useState('');
   const [weightOz, setWeightOz] = useState('');
+  const [weightDate, setWeightDate] = useState(new Date().toISOString().slice(0, 10));
   const [weightNote, setWeightNote] = useState('');
+  const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
+
+  // Full Edit Rabbit modal state
+  const [allRabbits, setAllRabbits] = useState<Rabbit[]>([]);
+  const [showEditRabbit, setShowEditRabbit] = useState(false);
+  const [editForm, setEditForm] = useState<any>(null);
 
   // Inline ancestor modal
   const [ancestorTarget, setAncestorTarget] = useState<{ childId: string; role: 'sire' | 'dam' } | null>(null);
@@ -78,14 +88,16 @@ export function RabbitDetailPage() {
 
   async function load() {
     if (!id) return;
-    const [detail, ped] = await Promise.all([
+    const [detail, ped, allList] = await Promise.all([
       apiFetch<RabbitDetailPayload>(`/rabbits/${id}`),
       apiFetch<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string }>(
         `/rabbits/${id}/pedigree?generations=${generations}`
       ),
+      apiFetch<Rabbit[]>('/rabbits?includeExternal=true'),
     ]);
     setData(detail);
     setPedigree(ped);
+    setAllRabbits(allList);
     const qrUrl = `${window.location.origin}/rabbits/${detail.rabbit.id}`;
     QRCode.toDataURL(qrUrl, { width: 160, margin: 1 }).then(setQrDataUrl);
   }
@@ -103,18 +115,107 @@ export function RabbitDetailPage() {
     load();
   }
 
+  function openEditRabbitModal() {
+    if (!data) return;
+    const r = data.rabbit;
+    const wt = r.weightGrams ? gramsToLbsOz(r.weightGrams) : { lbs: 0, oz: 0 };
+    setEditForm({
+      prefix: r.prefix,
+      name: r.name,
+      tattoo: r.tattoo,
+      registrationNumber: r.registrationNumber,
+      gcNumber: r.gcNumber,
+      sex: r.sex,
+      breed: r.breed,
+      variety: r.variety,
+      genotype: r.genotype,
+      dob: r.dob || '',
+      acquiredDate: r.acquiredDate || '',
+      weightLbs: r.weightGrams ? String(wt.lbs) : '',
+      weightOz: r.weightGrams ? String(wt.oz) : '',
+      cage: r.cage,
+      status: r.status,
+      sireId: r.sireId || '',
+      damId: r.damId || '',
+      priceDollars: r.priceCents ? String(r.priceCents / 100) : '',
+      isPublicForSale: r.isPublicForSale,
+      notes: r.notes,
+    });
+    setShowEditRabbit(true);
+  }
+
+  async function handleSaveEditRabbit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data || !editForm) return;
+    const lbs = Number(editForm.weightLbs || 0);
+    const oz = Number(editForm.weightOz || 0);
+    const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
+    const priceCents = editForm.priceDollars ? Math.round(Number(editForm.priceDollars) * 100) : null;
+
+    await apiFetch(`/rabbits/${data.rabbit.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        prefix: editForm.prefix,
+        name: editForm.name,
+        tattoo: editForm.tattoo,
+        registrationNumber: editForm.registrationNumber,
+        gcNumber: editForm.gcNumber,
+        sex: editForm.sex,
+        breed: editForm.breed,
+        variety: editForm.variety,
+        genotype: editForm.genotype,
+        dob: editForm.dob || null,
+        acquiredDate: editForm.acquiredDate || null,
+        weightGrams,
+        cage: editForm.cage,
+        status: editForm.status,
+        sireId: editForm.sireId || null,
+        damId: editForm.damId || null,
+        priceCents,
+        isPublicForSale: editForm.isPublicForSale,
+        notes: editForm.notes,
+      }),
+    });
+    setShowEditRabbit(false);
+    load();
+  }
+
   async function handleLogWeight(e: React.FormEvent) {
     e.preventDefault();
     if (!id) return;
     const grams = lbsOzToGrams(Number(weightLbs || 0), Number(weightOz || 0));
     if (grams <= 0) return;
-    await apiFetch(`/rabbits/${id}/weights`, {
-      method: 'POST',
-      body: JSON.stringify({ weightGrams: grams, notes: weightNote }),
-    });
+    if (editingWeightId) {
+      await apiFetch(`/rabbits/${id}/weights/${editingWeightId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ weightGrams: grams, recordedAt: weightDate, notes: weightNote }),
+      });
+    } else {
+      await apiFetch(`/rabbits/${id}/weights`, {
+        method: 'POST',
+        body: JSON.stringify({ weightGrams: grams, recordedAt: weightDate, notes: weightNote }),
+      });
+    }
+    setEditingWeightId(null);
     setWeightLbs('');
     setWeightOz('');
+    setWeightDate(new Date().toISOString().slice(0, 10));
     setWeightNote('');
+    load();
+  }
+
+  function startEditWeight(w: WeightLog) {
+    const { lbs, oz } = gramsToLbsOz(w.weightGrams);
+    setEditingWeightId(w.id);
+    setWeightLbs(String(lbs));
+    setWeightOz(String(oz));
+    setWeightDate(w.recordedAt);
+    setWeightNote(w.notes);
+  }
+
+  async function deleteWeight(weightId: string) {
+    if (!id) return;
+    await apiFetch(`/rabbits/${id}/weights/${weightId}`, { method: 'DELETE' });
     load();
   }
 
@@ -190,6 +291,12 @@ export function RabbitDetailPage() {
           <ArrowLeft className="w-4 h-4" /> Back to Herd
         </Link>
         <div className="flex items-center gap-2">
+          <button
+            onClick={openEditRabbitModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5" /> Edit Rabbit
+          </button>
           <button
             onClick={handleToggleForSale}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
@@ -492,28 +599,52 @@ export function RabbitDetailPage() {
       {/* Weights Tab */}
       {tab === 'weights' && (
         <div className="grid lg:grid-cols-3 gap-5">
-          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] p-5">
-            <h2 className="font-bold text-base mb-4">Weight Growth History</h2>
-            {weightChartData.length === 0 ? (
-              <p className="text-sm text-stone-500 py-8 text-center">No weights logged yet.</p>
-            ) : (
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={weightChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} unit=" lb" />
-                    <Tooltip />
-                    <Line type="monotone" dataKey="lbs" stroke="#1B4332" strokeWidth={2.5} dot={{ r: 4 }} />
-                  </LineChart>
-                </ResponsiveContainer>
+          <div className="lg:col-span-2 space-y-4">
+            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+              <h2 className="font-bold text-base mb-4">Weight Growth History</h2>
+              {weightChartData.length === 0 ? (
+                <p className="text-sm text-stone-500 py-8 text-center">No weights logged yet.</p>
+              ) : (
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={weightChartData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} unit=" lb" />
+                      <Tooltip />
+                      <Line type="monotone" dataKey="lbs" stroke="#1B4332" strokeWidth={2.5} dot={{ r: 4 }} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            {weights.length > 0 && (
+              <div className="bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+                {weights.map((w) => (
+                  <div key={w.id} className="px-4 py-3 flex items-center justify-between text-xs">
+                    <div>
+                      <span className="font-bold text-[#1C241E]">{formatWeight(w.weightGrams, settings?.weightUnit)}</span>
+                      <span className="text-stone-500 ml-2">{w.recordedAt}</span>
+                      {w.notes && <span className="text-stone-500 ml-2">• {w.notes}</span>}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button onClick={() => startEditWeight(w)} className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer" title="Edit weight">
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button onClick={() => deleteWeight(w.id)} className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer" title="Delete weight">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 h-fit">
             <h2 className="font-bold text-base mb-3 flex items-center gap-2">
-              <Scale className="w-4 h-4 text-[#1B4332]" /> Log Weight
+              <Scale className="w-4 h-4 text-[#1B4332]" /> {editingWeightId ? 'Edit Weight Log' : 'Log Weight'}
             </h2>
             <form onSubmit={handleLogWeight} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
@@ -543,6 +674,15 @@ export function RabbitDetailPage() {
                 </div>
               </div>
               <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Date</label>
+                <input
+                  type="date"
+                  value={weightDate}
+                  onChange={(e) => setWeightDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
                 <input
                   value={weightNote}
@@ -551,12 +691,23 @@ export function RabbitDetailPage() {
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
-              <button
-                type="submit"
-                className="w-full py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
-              >
-                Save Weight
-              </button>
+              <div className="flex gap-2">
+                {editingWeightId && (
+                  <button
+                    type="button"
+                    onClick={() => { setEditingWeightId(null); setWeightLbs(''); setWeightOz(''); setWeightNote(''); }}
+                    className="px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="flex-1 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+                >
+                  {editingWeightId ? 'Update Weight' : 'Save Weight'}
+                </button>
+              </div>
             </form>
           </div>
         </div>
@@ -669,6 +820,123 @@ export function RabbitDetailPage() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Rabbit Modal */}
+      {showEditRabbit && editForm && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-xl">
+            <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between">
+              <h2 className="font-bold text-lg text-[#1C241E]">Edit {rabbit.name}</h2>
+              <button onClick={() => setShowEditRabbit(false)} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditRabbit} className="p-6 space-y-3.5">
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Prefix</label>
+                  <input value={editForm.prefix} onChange={(e) => setEditForm({ ...editForm, prefix: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Name *</label>
+                  <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Ear Tattoo</label>
+                  <input value={editForm.tattoo} onChange={(e) => setEditForm({ ...editForm, tattoo: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Sex</label>
+                  <select value={editForm.sex} onChange={(e) => setEditForm({ ...editForm, sex: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                    <option value="doe">Doe</option>
+                    <option value="buck">Buck</option>
+                    <option value="unknown">Unknown</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Breed</label>
+                  <input list="edit-arba-breeds" value={editForm.breed} onChange={(e) => setEditForm({ ...editForm, breed: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                  <datalist id="edit-arba-breeds">{ARBA_BREEDS.map((b) => <option key={b} value={b} />)}</datalist>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Variety / Color</label>
+                  <input value={editForm.variety} onChange={(e) => setEditForm({ ...editForm, variety: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Genotype</label>
+                  <input value={editForm.genotype} onChange={(e) => setEditForm({ ...editForm, genotype: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">ARBA Reg #</label>
+                  <input value={editForm.registrationNumber} onChange={(e) => setEditForm({ ...editForm, registrationNumber: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">GC #</label>
+                  <input value={editForm.gcNumber} onChange={(e) => setEditForm({ ...editForm, gcNumber: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">DOB</label>
+                  <input type="date" value={editForm.dob} onChange={(e) => setEditForm({ ...editForm, dob: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Cage #</label>
+                  <input value={editForm.cage} onChange={(e) => setEditForm({ ...editForm, cage: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Status</label>
+                  <select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
+                    <option value="active">Active</option>
+                    <option value="junior">Junior</option>
+                    <option value="for_sale">For Sale</option>
+                    <option value="sold">Sold</option>
+                    <option value="butchered">Butchered</option>
+                    <option value="deceased">Deceased</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Price ($)</label>
+                  <input type="number" step="0.01" value={editForm.priceDollars} onChange={(e) => setEditForm({ ...editForm, priceDollars: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Sire (Father)</label>
+                  <select value={editForm.sireId} onChange={(e) => setEditForm({ ...editForm, sireId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                    <option value="">— None / Unknown —</option>
+                    {allRabbits.filter((r) => r.sex === 'buck' && r.id !== rabbit.id).map((b) => (
+                      <option key={b.id} value={b.id}>{b.prefix ? `${b.prefix} ` : ''}{b.name} {b.tattoo ? `(${b.tattoo})` : ''}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-600 mb-1">Dam (Mother)</label>
+                  <select value={editForm.damId} onChange={(e) => setEditForm({ ...editForm, damId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                    <option value="">— None / Unknown —</option>
+                    {allRabbits.filter((r) => r.sex === 'doe' && r.id !== rabbit.id).map((d) => (
+                      <option key={d.id} value={d.id}>{d.prefix ? `${d.prefix} ` : ''}{d.name} {d.tattoo ? `(${d.tattoo})` : ''}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-600 mb-1">Notes</label>
+                <textarea rows={2} value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowEditRabbit(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-sm cursor-pointer">Cancel</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-bold cursor-pointer">Save Changes</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -7,6 +7,7 @@ import {
   DollarSign,
   MapPin,
   MessageSquare,
+  Pencil,
   Phone,
   Plus,
   Printer,
@@ -52,7 +53,9 @@ export function DeliveriesPage() {
 
   // Modals
   const [showNewPickup, setShowNewPickup] = useState(false);
+  const [editingPickupId, setEditingPickupId] = useState<string | null>(null);
   const [showNewRoute, setShowNewRoute] = useState(false);
+  const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
 
   // New Pickup form
   const [pickupForm, setPickupForm] = useState({
@@ -112,25 +115,65 @@ export function DeliveriesPage() {
     setCommunityRoutes(list);
   }
 
+  function openEditPickup(p: PickupHandoff) {
+    setEditingPickupId(p.id);
+    setPickupForm({
+      pickupType: p.pickupType,
+      routeId: p.routeId || '',
+      rabbitId: p.rabbitId || '',
+      contactId: p.contactId || '',
+      contactName: p.contactName,
+      contactPhone: p.contactPhone,
+      scheduledDate: p.scheduledDate,
+      timeWindow: p.timeWindow,
+      location: p.location,
+      priceDollars: p.priceCents ? String(p.priceCents / 100) : '',
+      depositDollars: p.depositCents ? String(p.depositCents / 100) : '',
+      notes: p.notes,
+    });
+    setShowNewPickup(true);
+  }
+
+  function openEditRoute(rt: DeliveryRoute) {
+    setEditingRouteId(rt.id);
+    setRouteForm({
+      title: rt.title,
+      routeType: rt.routeType,
+      departureDate: rt.departureDate,
+      returnDate: rt.returnDate || '',
+      origin: rt.origin,
+      destination: rt.destination,
+      totalSpots: rt.totalSpots,
+      feeDollars: rt.feePerHoleCents ? String(rt.feePerHoleCents / 100) : '',
+      isPublic: rt.isPublic,
+      notes: rt.notes,
+      stops: rt.stops.length > 0 ? rt.stops.map((s) => ({ ...s })) : [{ city: '', meetingSpot: '', eta: '' }],
+    });
+    setShowNewRoute(true);
+  }
+
   async function handleCreatePickup(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/deliveries/pickups', {
-      method: 'POST',
-      body: JSON.stringify({
-        pickupType: pickupForm.pickupType,
-        routeId: pickupForm.routeId || null,
-        rabbitId: pickupForm.rabbitId || null,
-        contactId: pickupForm.contactId || null,
-        contactName: pickupForm.contactName,
-        contactPhone: pickupForm.contactPhone,
-        scheduledDate: pickupForm.scheduledDate,
-        timeWindow: pickupForm.timeWindow,
-        location: pickupForm.location,
-        priceCents: pickupForm.priceDollars ? Math.round(Number(pickupForm.priceDollars) * 100) : 0,
-        depositCents: pickupForm.depositDollars ? Math.round(Number(pickupForm.depositDollars) * 100) : 0,
-        notes: pickupForm.notes,
-      }),
-    });
+    const payload = {
+      pickupType: pickupForm.pickupType,
+      routeId: pickupForm.routeId || null,
+      rabbitId: pickupForm.rabbitId || null,
+      contactId: pickupForm.contactId || null,
+      contactName: pickupForm.contactName,
+      contactPhone: pickupForm.contactPhone,
+      scheduledDate: pickupForm.scheduledDate,
+      timeWindow: pickupForm.timeWindow,
+      location: pickupForm.location,
+      priceCents: pickupForm.priceDollars ? Math.round(Number(pickupForm.priceDollars) * 100) : 0,
+      depositCents: pickupForm.depositDollars ? Math.round(Number(pickupForm.depositDollars) * 100) : 0,
+      notes: pickupForm.notes,
+    };
+    if (editingPickupId) {
+      await apiFetch(`/deliveries/pickups/${editingPickupId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/deliveries/pickups', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    setEditingPickupId(null);
     setShowNewPickup(false);
     setPickupForm((f) => ({ ...f, rabbitId: '', contactId: '', contactName: '', contactPhone: '', location: '', priceDollars: '', depositDollars: '', notes: '' }));
     loadAll();
@@ -138,22 +181,25 @@ export function DeliveriesPage() {
 
   async function handleCreateRoute(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/deliveries/routes', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: routeForm.title,
-        routeType: routeForm.routeType,
-        departureDate: routeForm.departureDate,
-        returnDate: routeForm.returnDate || null,
-        origin: routeForm.origin,
-        destination: routeForm.destination,
-        totalSpots: Number(routeForm.totalSpots),
-        feePerHoleCents: routeForm.feeDollars ? Math.round(Number(routeForm.feeDollars) * 100) : null,
-        isPublic: routeForm.isPublic,
-        notes: routeForm.notes,
-        stops: routeForm.stops.filter((s) => s.city.trim()),
-      }),
-    });
+    const payload = {
+      title: routeForm.title,
+      routeType: routeForm.routeType,
+      departureDate: routeForm.departureDate,
+      returnDate: routeForm.returnDate || null,
+      origin: routeForm.origin,
+      destination: routeForm.destination,
+      totalSpots: Number(routeForm.totalSpots),
+      feePerHoleCents: routeForm.feeDollars ? Math.round(Number(routeForm.feeDollars) * 100) : null,
+      isPublic: routeForm.isPublic,
+      notes: routeForm.notes,
+      stops: routeForm.stops.filter((s) => s.city.trim()),
+    };
+    if (editingRouteId) {
+      await apiFetch(`/deliveries/routes/${editingRouteId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/deliveries/routes', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    setEditingRouteId(null);
     setShowNewRoute(false);
     setRouteForm({
       title: '',
@@ -434,6 +480,13 @@ export function DeliveriesPage() {
                         </button>
                       )}
                       <button
+                        onClick={() => openEditPickup(p)}
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer"
+                        title="Edit pickup"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
                         onClick={() => deletePickup(p.id)}
                         className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 cursor-pointer"
                         title="Delete"
@@ -510,6 +563,13 @@ export function DeliveriesPage() {
                         <option value="completed">Completed</option>
                         <option value="cancelled">Cancelled</option>
                       </select>
+                      <button
+                        onClick={() => openEditRoute(rt)}
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer"
+                        title="Edit route"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                       <button
                         onClick={() => deleteRoute(rt.id)}
                         className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 cursor-pointer"
@@ -647,8 +707,10 @@ export function DeliveriesPage() {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-lg text-[#1C241E]">Schedule Pickup or Delivery</h2>
-              <button onClick={() => setShowNewPickup(false)} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <h2 className="font-bold text-lg text-[#1C241E]">
+                {editingPickupId ? 'Edit Pickup or Delivery' : 'Schedule Pickup or Delivery'}
+              </h2>
+              <button onClick={() => { setShowNewPickup(false); setEditingPickupId(null); }} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -820,8 +882,10 @@ export function DeliveriesPage() {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-lg text-[#1C241E]">Plan Delivery Route / Rabbit Train</h2>
-              <button onClick={() => setShowNewRoute(false)} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <h2 className="font-bold text-lg text-[#1C241E]">
+                {editingRouteId ? 'Edit Delivery Route' : 'Plan Delivery Route / Rabbit Train'}
+              </h2>
+              <button onClick={() => { setShowNewRoute(false); setEditingRouteId(null); }} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>

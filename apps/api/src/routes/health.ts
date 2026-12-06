@@ -83,6 +83,41 @@ export function createHealthRouter(db: DB): Router {
     res.status(201).json(mapHealth(row));
   });
 
+  router.put('/health/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM health_records WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Health record not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE health_records SET
+        rabbit_id = ?, record_type = ?, title = ?, date = ?, medication = ?,
+        dosage = ?, withdrawal_days = ?, follow_up_date = ?, cost_cents = ?, notes = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      b.rabbitId ?? existing.rabbit_id,
+      b.recordType ?? existing.record_type,
+      b.title ?? existing.title,
+      b.date ?? existing.date,
+      b.medication ?? existing.medication,
+      b.dosage ?? existing.dosage,
+      b.withdrawalDays !== undefined ? b.withdrawalDays : existing.withdrawal_days,
+      b.followUpDate !== undefined ? b.followUpDate : existing.follow_up_date,
+      b.costCents !== undefined ? b.costCents : existing.cost_cents,
+      b.notes ?? existing.notes,
+      existing.id,
+      uid
+    );
+    const updated = db.prepare(`
+      SELECT h.*, r.name as rabbit_name
+      FROM health_records h JOIN rabbits r ON r.id = h.rabbit_id
+      WHERE h.id = ?
+    `).get(existing.id);
+    res.json(mapHealth(updated));
+  });
+
   router.delete('/health/:id', (req: AuthRequest, res) => {
     const info = db.prepare('DELETE FROM health_records WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
     if (info.changes === 0) {

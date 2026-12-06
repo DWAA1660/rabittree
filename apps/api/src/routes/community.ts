@@ -262,6 +262,44 @@ export function createCommunityRouter(db: DB): Router {
     res.status(201).json(hydratePosts(db, [row], uid)[0]);
   });
 
+  // Update own post
+  router.put('/community/posts/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM community_posts WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Post not found' });
+      return;
+    }
+    const b = req.body || {};
+    const postType = VALID_POST_TYPES.includes(b.postType) ? b.postType : existing.post_type;
+    db.prepare(`
+      UPDATE community_posts SET
+        post_type = ?, title = ?, body = ?, breed_tag = ?, location_tag = ?, rabbit_id = ?, updated_at = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      postType,
+      b.title !== undefined ? String(b.title).trim().slice(0, 140) : existing.title,
+      b.body !== undefined ? String(b.body).trim() : existing.body,
+      b.breedTag !== undefined ? String(b.breedTag).trim().slice(0, 80) : existing.breed_tag,
+      b.locationTag !== undefined ? String(b.locationTag).trim().slice(0, 100) : existing.location_tag,
+      b.rabbitId !== undefined ? (b.rabbitId || null) : existing.rabbit_id,
+      new Date().toISOString(),
+      existing.id,
+      uid
+    );
+    const row = db.prepare(`
+      SELECT p.*,
+        s.name as rabbitry_name, s.slug as rabbitry_slug, s.owner_name, s.location as author_location,
+        (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) as likes_count,
+        EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) as liked_by_me,
+        0 as is_following_author
+      FROM community_posts p
+      JOIN rabbitry_settings s ON s.user_id = p.user_id
+      WHERE p.id = ?
+    `).get(uid, existing.id);
+    res.json(hydratePosts(db, [row], uid)[0]);
+  });
+
   // Delete own post
   router.delete('/community/posts/:id', (req: AuthRequest, res) => {
     const info = db

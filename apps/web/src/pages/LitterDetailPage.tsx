@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, Plus, Scale, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Pencil, Plus, Scale, Trash2, X } from 'lucide-react';
 import {
   CartesianGrid,
   Legend,
@@ -34,6 +34,9 @@ export function LitterDetailPage() {
   const [bornDead, setBornDead] = useState('0');
   const [weightKitId, setWeightKitId] = useState<string | null>(null);
   const [weightGrams, setWeightGrams] = useState('');
+  const [showEditLitter, setShowEditLitter] = useState(false);
+  const [litterForm, setLitterForm] = useState<any>(null);
+  const [editingKit, setEditingKit] = useState<Kit | null>(null);
 
   async function load() {
     if (!id) return;
@@ -127,6 +130,68 @@ export function LitterDetailPage() {
     navigate('/litters');
   }
 
+  function openEditLitter() {
+    if (!data) return;
+    const l = data.litter;
+    setLitterForm({
+      code: l.code,
+      breed: l.breed,
+      bredDate: l.bredDate,
+      fallOffs: l.fallOffs,
+      palpationResult: l.palpationResult,
+      expectedDueDate: l.expectedDueDate || '',
+      kindleDate: l.kindleDate || '',
+      weanDate: l.weanDate || '',
+      cage: l.cage,
+      bornAlive: l.bornAlive,
+      bornDead: l.bornDead,
+      fosteredIn: l.fosteredIn,
+      fosteredOut: l.fosteredOut,
+      status: l.status,
+      notes: l.notes,
+    });
+    setShowEditLitter(true);
+  }
+
+  async function saveEditLitter(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id || !litterForm) return;
+    await apiFetch(`/litters/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        ...litterForm,
+        fallOffs: Number(litterForm.fallOffs),
+        bornAlive: Number(litterForm.bornAlive),
+        bornDead: Number(litterForm.bornDead),
+        fosteredIn: Number(litterForm.fosteredIn),
+        fosteredOut: Number(litterForm.fosteredOut),
+        expectedDueDate: litterForm.expectedDueDate || null,
+        kindleDate: litterForm.kindleDate || null,
+        weanDate: litterForm.weanDate || null,
+      }),
+    });
+    setShowEditLitter(false);
+    load();
+  }
+
+  async function saveEditKit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingKit) return;
+    await updateKit(editingKit.id, {
+      name: editingKit.name,
+      tattoo: editingKit.tattoo,
+      sex: editingKit.sex,
+      variety: editingKit.variety,
+      genotype: editingKit.genotype,
+      status: editingKit.status,
+      liveWeightGrams: editingKit.liveWeightGrams,
+      dressedWeightGrams: editingKit.dressedWeightGrams,
+      salePriceCents: editingKit.salePriceCents,
+      notes: editingKit.notes,
+    });
+    setEditingKit(null);
+  }
+
   if (!data) {
     return <div className="py-12 text-center text-stone-500 text-sm">Loading litter...</div>;
   }
@@ -151,9 +216,17 @@ export function LitterDetailPage() {
         <Link to="/litters" className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-[#1B4332]">
           <ArrowLeft className="w-4 h-4" /> Back to Litters
         </Link>
-        <button onClick={deleteLitter} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
-          <Trash2 className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={openEditLitter}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5" /> Edit Litter
+          </button>
+          <button onClick={deleteLitter} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Litter Summary Card */}
@@ -409,6 +482,13 @@ export function LitterDetailPage() {
                       </td>
                       <td className="py-3 text-right space-x-1.5 whitespace-nowrap">
                         <button
+                          onClick={() => setEditingKit({ ...k })}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-xs font-semibold cursor-pointer"
+                          title="Edit kit details"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                        <button
                           onClick={() => setWeightKitId(k.id)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-xs font-semibold cursor-pointer"
                         >
@@ -438,6 +518,135 @@ export function LitterDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Edit Litter Modal */}
+      {showEditLitter && litterForm && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Edit Litter {litter.code}</h3>
+              <button onClick={() => setShowEditLitter(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveEditLitter} className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Code</label>
+                  <input value={litterForm.code} onChange={(e) => setLitterForm({ ...litterForm, code: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Breed</label>
+                  <input value={litterForm.breed} onChange={(e) => setLitterForm({ ...litterForm, breed: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Cage</label>
+                  <input value={litterForm.cage} onChange={(e) => setLitterForm({ ...litterForm, cage: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Status</label>
+                  <select value={litterForm.status} onChange={(e) => setLitterForm({ ...litterForm, status: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm bg-white">
+                    <option value="bred">Bred</option>
+                    <option value="palpated">Palpated</option>
+                    <option value="kindled">Kindled</option>
+                    <option value="weaned">Weaned</option>
+                    <option value="missed">Missed</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Palpation</label>
+                  <select value={litterForm.palpationResult} onChange={(e) => setLitterForm({ ...litterForm, palpationResult: e.target.value })} className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-sm bg-white">
+                    <option value="pending">Pending</option>
+                    <option value="positive">Positive</option>
+                    <option value="negative">Negative</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Bred Date</label>
+                  <input type="date" value={litterForm.bredDate} onChange={(e) => setLitterForm({ ...litterForm, bredDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Kindle Date</label>
+                  <input type="date" value={litterForm.kindleDate} onChange={(e) => setLitterForm({ ...litterForm, kindleDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Wean Date</label>
+                  <input type="date" value={litterForm.weanDate} onChange={(e) => setLitterForm({ ...litterForm, weanDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Alive</label>
+                  <input type="number" min="0" value={litterForm.bornAlive} onChange={(e) => setLitterForm({ ...litterForm, bornAlive: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Dead</label>
+                  <input type="number" min="0" value={litterForm.bornDead} onChange={(e) => setLitterForm({ ...litterForm, bornDead: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Foster In</label>
+                  <input type="number" min="0" value={litterForm.fosteredIn} onChange={(e) => setLitterForm({ ...litterForm, fosteredIn: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Foster Out</label>
+                  <input type="number" min="0" value={litterForm.fosteredOut} onChange={(e) => setLitterForm({ ...litterForm, fosteredOut: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                </div>
+              </div>
+              <textarea rows={2} value={litterForm.notes} onChange={(e) => setLitterForm({ ...litterForm, notes: e.target.value })} placeholder="Litter notes..." className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setShowEditLitter(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Litter</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Kit Modal */}
+      {editingKit && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base">Edit Kit</h3>
+              <button onClick={() => setEditingKit(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveEditKit} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <input placeholder="Kit Name" value={editingKit.name} onChange={(e) => setEditingKit({ ...editingKit, name: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <input placeholder="Tattoo" value={editingKit.tattoo} onChange={(e) => setEditingKit({ ...editingKit, tattoo: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={editingKit.sex} onChange={(e) => setEditingKit({ ...editingKit, sex: e.target.value as any })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                  <option value="unknown">Unknown</option>
+                  <option value="buck">Buck</option>
+                  <option value="doe">Doe</option>
+                </select>
+                <select value={editingKit.status} onChange={(e) => setEditingKit({ ...editingKit, status: e.target.value as any })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                  <option value="growing">Growing</option>
+                  <option value="kept">Kept</option>
+                  <option value="for_sale">For Sale</option>
+                  <option value="sold">Sold</option>
+                  <option value="butchered">Butchered</option>
+                  <option value="fostered">Fostered</option>
+                  <option value="died">Died</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input placeholder="Variety / Color" value={editingKit.variety} onChange={(e) => setEditingKit({ ...editingKit, variety: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <input placeholder="Genotype" value={editingKit.genotype} onChange={(e) => setEditingKit({ ...editingKit, genotype: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+              </div>
+              <textarea rows={2} placeholder="Notes" value={editingKit.notes} onChange={(e) => setEditingKit({ ...editingKit, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setEditingKit(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Kit</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Log Kit Weight Modal */}
       {weightKitId && (
