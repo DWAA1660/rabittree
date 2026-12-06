@@ -399,8 +399,37 @@ export type RouteStatus = 'planned' | 'open' | 'in_transit' | 'completed' | 'can
 
 export interface RouteStop {
   city: string;
+  cityVerified?: boolean;
   meetingSpot: string;
-  eta: string;
+  addressVerified?: boolean;
+  lat?: number | null;
+  lon?: number | null;
+  eta: string; // ISO datetime-local e.g. '2026-12-20T09:30'
+}
+
+export interface RouteReservation {
+  id: string;
+  routeId: string;
+  requesterUserId: string;
+  requesterRabbitryName: string;
+  requesterSlug: string;
+  requesterOwnerName: string;
+  requesterPhone: string;
+  stopCity: string;
+  spotsRequested: number;
+  rabbitSummary: string;
+  status: 'pending' | 'approved' | 'declined' | 'cancelled';
+  notes: string;
+  createdAt: string;
+}
+
+export interface RouteAnnouncement {
+  id: string;
+  routeId: string;
+  senderUserId: string;
+  senderRabbitryName: string;
+  body: string;
+  createdAt: string;
 }
 
 export interface DeliveryRoute {
@@ -414,7 +443,13 @@ export interface DeliveryRoute {
   departureDate: string;
   returnDate: string | null;
   origin: string;
+  originVerified?: boolean;
+  originLat?: number | null;
+  originLon?: number | null;
   destination: string;
+  destinationVerified?: boolean;
+  destinationLat?: number | null;
+  destinationLon?: number | null;
   stops: RouteStop[];
   totalSpots: number;
   bookedSpots: number;
@@ -424,6 +459,8 @@ export interface DeliveryRoute {
   notes: string;
   createdAt: string;
   pickupsCount?: number;
+  reservationsCount?: number;
+  myReservationStatus?: RouteReservation['status'] | null;
 }
 
 export type PickupType = 'barn_pickup' | 'show_pickup' | 'route_delivery' | 'incoming_pickup';

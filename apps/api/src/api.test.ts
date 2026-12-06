@@ -390,4 +390,81 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(mktRes.body.listings.length).toBeGreaterThanOrEqual(1);
     expect(mktRes.body.listings[0].breed).toBe('Holland Lop');
   });
+
+  it('supports route spot reservations, driver approval, and broadcast announcements to reserved riders', async () => {
+    const driverRouteRes = await request(app)
+      .post('/api/v1/deliveries/routes')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        title: 'Front Range Verified Train',
+        routeType: 'rabbit_train',
+        departureDate: '2026-12-22',
+        origin: 'Boulder, Colorado',
+        destination: 'Cheyenne, Wyoming',
+        stops: [
+          {
+            city: 'Fort Collins, Colorado',
+            cityVerified: true,
+            meetingSpot: '4800 E Harmony Rd, Fort Collins, CO 80528',
+            addressVerified: true,
+            lat: 40.5234,
+            lon: -104.9918,
+            eta: '2026-12-22T09:30',
+          },
+        ],
+        totalSpots: 5,
+        isPublic: true,
+      });
+    expect(driverRouteRes.status).toBe(201);
+    const routeId = driverRouteRes.body.id;
+
+    // Register a rider rabbitry who reserves 2 spots
+    const riderReg = await request(app)
+      .post('/api/v1/auth/register')
+      .send({
+        email: 'rider@rockymountain.test',
+        password: 'password123',
+        ownerName: 'Jamie Rider',
+        rabbitryName: 'Rocky Mountain Rex',
+      });
+    expect(riderReg.status).toBe(201);
+    const riderToken = riderReg.body.token;
+
+    const reserveRes = await request(app)
+      .post(`/api/v1/deliveries/routes/${routeId}/reservations`)
+      .set('Authorization', `Bearer ${riderToken}`)
+      .send({
+        stopCity: 'Fort Collins, Colorado',
+        spotsRequested: 2,
+        rabbitSummary: '2 Mini Rex Juniors',
+        notes: 'Will be in a green Subaru at the south lot',
+      });
+    expect(reserveRes.status).toBe(201);
+    const reservationId = reserveRes.body.id;
+
+    // Driver approves reservation -> bookedSpots increments by 2
+    const approveRes = await request(app)
+      .put(`/api/v1/deliveries/reservations/${reservationId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'approved' });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.status).toBe('approved');
+
+    // Driver broadcasts a route announcement -> notifies reserved rider
+    const annRes = await request(app)
+      .post(`/api/v1/deliveries/routes/${routeId}/announcements`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ body: 'Departing Boulder on schedule! See everyone at Harmony Rd at 9:30 AM.' });
+    expect(annRes.status).toBe(201);
+    expect(annRes.body.notifiedRidersCount).toBe(1);
+
+    // Rider opens Route Hub and sees the announcement & approved reservation
+    const hubRes = await request(app)
+      .get(`/api/v1/deliveries/routes/${routeId}/hub`)
+      .set('Authorization', `Bearer ${riderToken}`);
+    expect(hubRes.status).toBe(200);
+    expect(hubRes.body.route.bookedSpots).toBe(2);
+    expect(hubRes.body.announcements).toHaveLength(1);
+    expect(hubRes.body.myReservation.status).toBe('approved');
+  });
 });

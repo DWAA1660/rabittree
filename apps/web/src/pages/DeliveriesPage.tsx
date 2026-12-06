@@ -1,32 +1,41 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertCircle,
   Calendar,
   CheckCircle2,
   Clock,
   DollarSign,
+  ExternalLink,
   MapPin,
+  Megaphone,
   MessageSquare,
   Pencil,
   Phone,
   Plus,
   Printer,
   Search,
+  Send,
   Trash2,
   Truck,
+  Users,
   X,
 } from 'lucide-react';
 import {
   formatCurrency,
   type Contact,
   type DeliveryRoute,
+  type DirectMessage,
   type PickupHandoff,
   type PickupType,
   type Rabbit,
+  type RouteAnnouncement,
+  type RouteReservation,
   type RouteStop,
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 
 const PICKUP_TYPE_META: Record<PickupType, { label: string; color: string }> = {
   barn_pickup: { label: 'Barn Pickup', color: 'bg-emerald-100 text-emerald-800' },
@@ -41,6 +50,27 @@ const ROUTE_TYPE_LABELS: Record<DeliveryRoute['routeType'], string> = {
   rabbit_train: 'Rabbit Train',
 };
 
+function formatDateTimeEta(eta: string): string {
+  if (!eta) return '';
+  const dt = new Date(eta);
+  if (Number.isNaN(dt.getTime())) return eta;
+  return dt.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+interface RouteHubPayload {
+  route: DeliveryRoute;
+  isDriver: boolean;
+  myReservation: RouteReservation | null;
+  reservations: RouteReservation[];
+  announcements: RouteAnnouncement[];
+}
+
 export function DeliveriesPage() {
   const { user, settings } = useAuth();
   const [tab, setTab] = useState<'pickups' | 'routes' | 'trains'>('pickups');
@@ -51,13 +81,10 @@ export function DeliveriesPage() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [trainSearch, setTrainSearch] = useState('');
 
-  // Modals
+  // Pickup Modal
   const [showNewPickup, setShowNewPickup] = useState(false);
   const [editingPickupId, setEditingPickupId] = useState<string | null>(null);
-  const [showNewRoute, setShowNewRoute] = useState(false);
-  const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
-
-  // New Pickup form
+  const [pickupLocationVerified, setPickupLocationVerified] = useState(false);
   const [pickupForm, setPickupForm] = useState({
     pickupType: 'barn_pickup' as PickupType,
     routeId: '',
@@ -73,26 +100,54 @@ export function DeliveriesPage() {
     notes: '',
   });
 
-  // New Route form
+  // Route Modal (with Town & Address Verification + Date/Time ETAs)
+  const [showNewRoute, setShowNewRoute] = useState(false);
+  const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
+  const [routeError, setRouteError] = useState('');
   const [routeForm, setRouteForm] = useState({
     title: '',
     routeType: 'show_run' as DeliveryRoute['routeType'],
     departureDate: new Date().toISOString().slice(0, 10),
     returnDate: '',
-    origin: settings?.location || '',
+    origin: '',
+    originVerified: false,
     destination: '',
+    destinationVerified: false,
     totalSpots: 6,
     feeDollars: '25',
     isPublic: true,
     notes: '',
-    stops: [{ city: '', meetingSpot: '', eta: '' }] as RouteStop[],
+    stops: [
+      { city: '', cityVerified: false, meetingSpot: '', addressVerified: false, lat: null, lon: null, eta: `${new Date().toISOString().slice(0, 10)}T09:00` },
+    ] as RouteStop[],
   });
+
+  // Spot Reservation Modal (for Community Rabbit Trains)
+  const [reservingRoute, setReservingRoute] = useState<DeliveryRoute | null>(null);
+  const [reserveForm, setReserveForm] = useState({
+    stopCity: '',
+    spotsRequested: 1,
+    rabbitSummary: '',
+    notes: '',
+  });
+
+  // Route Hub Modal (Announcements + Rider Reservations + Individual Messages)
+  const [hubData, setHubData] = useState<RouteHubPayload | null>(null);
+  const [hubTab, setHubTab] = useState<'announcements' | 'riders'>('announcements');
+  const [announcementText, setAnnouncementText] = useState('');
+  const [announcementStatus, setAnnouncementStatus] = useState('');
+  const [activeChatUserId, setActiveChatUserId] = useState<string | null>(null);
+  const [activeChatName, setActiveChatName] = useState('');
+  const [chatMessages, setChatMessages] = useState<DirectMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState('');
 
   async function loadAll() {
     const [pk, mr, cr, rabs, cnts] = await Promise.all([
       apiFetch<PickupHandoff[]>('/deliveries/pickups'),
       apiFetch<DeliveryRoute[]>('/deliveries/routes?scope=mine'),
-      apiFetch<DeliveryRoute[]>(`/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`),
+      apiFetch<DeliveryRoute[]>(
+        `/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`
+      ),
       apiFetch<Rabbit[]>('/rabbits'),
       apiFetch<Contact[]>('/contacts'),
     ]);
@@ -117,6 +172,7 @@ export function DeliveriesPage() {
 
   function openEditPickup(p: PickupHandoff) {
     setEditingPickupId(p.id);
+    setPickupLocationVerified(Boolean(p.location));
     setPickupForm({
       pickupType: p.pickupType,
       routeId: p.routeId || '',
@@ -134,20 +190,72 @@ export function DeliveriesPage() {
     setShowNewPickup(true);
   }
 
+  function openNewRouteModal() {
+    const defaultDate = new Date().toISOString().slice(0, 10);
+    setEditingRouteId(null);
+    setRouteError('');
+    setRouteForm({
+      title: '',
+      routeType: 'show_run',
+      departureDate: defaultDate,
+      returnDate: '',
+      origin: '',
+      originVerified: false,
+      destination: '',
+      destinationVerified: false,
+      totalSpots: 6,
+      feeDollars: '25',
+      isPublic: true,
+      notes: '',
+      stops: [
+        {
+          city: '',
+          cityVerified: false,
+          meetingSpot: '',
+          addressVerified: false,
+          lat: null,
+          lon: null,
+          eta: `${defaultDate}T09:00`,
+        },
+      ],
+    });
+    setShowNewRoute(true);
+  }
+
   function openEditRoute(rt: DeliveryRoute) {
     setEditingRouteId(rt.id);
+    setRouteError('');
     setRouteForm({
       title: rt.title,
       routeType: rt.routeType,
       departureDate: rt.departureDate,
       returnDate: rt.returnDate || '',
       origin: rt.origin,
+      originVerified: true,
       destination: rt.destination,
+      destinationVerified: true,
       totalSpots: rt.totalSpots,
       feeDollars: rt.feePerHoleCents ? String(rt.feePerHoleCents / 100) : '',
       isPublic: rt.isPublic,
       notes: rt.notes,
-      stops: rt.stops.length > 0 ? rt.stops.map((s) => ({ ...s })) : [{ city: '', meetingSpot: '', eta: '' }],
+      stops:
+        rt.stops.length > 0
+          ? rt.stops.map((s) => ({
+              ...s,
+              cityVerified: s.cityVerified ?? true,
+              addressVerified: s.addressVerified ?? Boolean(s.meetingSpot),
+            }))
+          : [
+              {
+                city: '',
+                cityVerified: false,
+                meetingSpot: '',
+                addressVerified: false,
+                lat: null,
+                lon: null,
+                eta: `${rt.departureDate}T09:00`,
+              },
+            ],
     });
     setShowNewRoute(true);
   }
@@ -175,12 +283,51 @@ export function DeliveriesPage() {
     }
     setEditingPickupId(null);
     setShowNewPickup(false);
-    setPickupForm((f) => ({ ...f, rabbitId: '', contactId: '', contactName: '', contactPhone: '', location: '', priceDollars: '', depositDollars: '', notes: '' }));
+    setPickupLocationVerified(false);
+    setPickupForm((f) => ({
+      ...f,
+      rabbitId: '',
+      contactId: '',
+      contactName: '',
+      contactPhone: '',
+      location: '',
+      priceDollars: '',
+      depositDollars: '',
+      notes: '',
+    }));
     loadAll();
   }
 
   async function handleCreateRoute(e: React.FormEvent) {
     e.preventDefault();
+    setRouteError('');
+
+    if (!routeForm.originVerified) {
+      setRouteError('Please search and click a verified match for the Origin Town.');
+      return;
+    }
+    if (!routeForm.destinationVerified) {
+      setRouteError('Please search and click a verified match for the Destination Town.');
+      return;
+    }
+
+    const activeStops = routeForm.stops.filter((s) => s.city.trim() || s.meetingSpot.trim());
+    for (let i = 0; i < activeStops.length; i++) {
+      const s = activeStops[i];
+      if (!s.cityVerified) {
+        setRouteError(`Stop #${i + 1}: Please search and click a verified Town.`);
+        return;
+      }
+      if (!s.addressVerified) {
+        setRouteError(`Stop #${i + 1}: Please search and click a verified Street Address / Meeting Spot.`);
+        return;
+      }
+      if (!s.eta || !s.eta.includes('T')) {
+        setRouteError(`Stop #${i + 1}: Please select both Date and Time for the ETA.`);
+        return;
+      }
+    }
+
     const payload = {
       title: routeForm.title,
       routeType: routeForm.routeType,
@@ -192,8 +339,9 @@ export function DeliveriesPage() {
       feePerHoleCents: routeForm.feeDollars ? Math.round(Number(routeForm.feeDollars) * 100) : null,
       isPublic: routeForm.isPublic,
       notes: routeForm.notes,
-      stops: routeForm.stops.filter((s) => s.city.trim()),
+      stops: activeStops,
     };
+
     if (editingRouteId) {
       await apiFetch(`/deliveries/routes/${editingRouteId}`, { method: 'PUT', body: JSON.stringify(payload) });
     } else {
@@ -201,27 +349,79 @@ export function DeliveriesPage() {
     }
     setEditingRouteId(null);
     setShowNewRoute(false);
-    setRouteForm({
-      title: '',
-      routeType: 'show_run',
-      departureDate: new Date().toISOString().slice(0, 10),
-      returnDate: '',
-      origin: settings?.location || '',
-      destination: '',
-      totalSpots: 6,
-      feeDollars: '25',
-      isPublic: true,
-      notes: '',
-      stops: [{ city: '', meetingSpot: '', eta: '' }],
-    });
     loadAll();
   }
 
-  async function updatePickup(id: string, patch: Record<string, any>) {
-    await apiFetch(`/deliveries/pickups/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(patch),
+  async function openRouteHub(routeId: string) {
+    setAnnouncementStatus('');
+    setActiveChatUserId(null);
+    const data = await apiFetch<RouteHubPayload>(`/deliveries/routes/${routeId}/hub`);
+    setHubData(data);
+    setHubTab('announcements');
+    // For riders, auto-load their 1-on-1 chat with the driver
+    if (!data.isDriver) {
+      loadInlineChat(data.route.userId, data.route.driverRabbitryName || 'Route Driver');
+    }
+  }
+
+  async function loadInlineChat(otherUserId: string, partnerLabel: string) {
+    setActiveChatUserId(otherUserId);
+    setActiveChatName(partnerLabel);
+    const res = await apiFetch<{ messages: DirectMessage[] }>(`/community/messages/${otherUserId}`);
+    setChatMessages(res.messages);
+  }
+
+  async function handleSendInlineChat(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeChatUserId || !chatDraft.trim()) return;
+    const sent = await apiFetch<DirectMessage>('/community/messages', {
+      method: 'POST',
+      body: JSON.stringify({ recipientUserId: activeChatUserId, body: chatDraft.trim() }),
     });
+    setChatMessages((prev) => [...prev, sent]);
+    setChatDraft('');
+  }
+
+  async function handleReserveSpot(e: React.FormEvent) {
+    e.preventDefault();
+    if (!reservingRoute) return;
+    await apiFetch(`/deliveries/routes/${reservingRoute.id}/reservations`, {
+      method: 'POST',
+      body: JSON.stringify(reserveForm),
+    });
+    const rId = reservingRoute.id;
+    setReservingRoute(null);
+    await loadAll();
+    openRouteHub(rId);
+  }
+
+  async function handleReservationStatus(resId: string, status: RouteReservation['status']) {
+    await apiFetch(`/deliveries/reservations/${resId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ status }),
+    });
+    if (hubData) {
+      await openRouteHub(hubData.route.id);
+    }
+    loadAll();
+  }
+
+  async function handlePostAnnouncement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!hubData || !announcementText.trim()) return;
+    const res = await apiFetch<{ announcement: RouteAnnouncement; notifiedRidersCount: number }>(
+      `/deliveries/routes/${hubData.route.id}/announcements`,
+      { method: 'POST', body: JSON.stringify({ body: announcementText.trim() }) }
+    );
+    setAnnouncementText('');
+    setAnnouncementStatus(
+      `Broadcast sent to ${res.notifiedRidersCount} reserved rider${res.notifiedRidersCount === 1 ? '' : 's'}!`
+    );
+    openRouteHub(hubData.route.id);
+  }
+
+  async function updatePickup(id: string, patch: Record<string, any>) {
+    await apiFetch(`/deliveries/pickups/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
     loadAll();
   }
 
@@ -232,10 +432,7 @@ export function DeliveriesPage() {
   }
 
   async function updateRouteStatus(id: string, status: DeliveryRoute['status']) {
-    await apiFetch(`/deliveries/routes/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ status }),
-    });
+    await apiFetch(`/deliveries/routes/${id}`, { method: 'PUT', body: JSON.stringify({ status }) });
     loadAll();
   }
 
@@ -258,7 +455,7 @@ export function DeliveriesPage() {
         <div>
           <h1 className="text-2xl font-bold text-[#1C241E]">Delivery Routes &amp; Pickups</h1>
           <p className="text-sm text-stone-600">
-            Schedule barn pickups, ARBA show hand-offs, multi-stop delivery runs, and community Rabbit Trains.
+            Verified-address delivery routes with Date &amp; Time ETAs, spot reservations, broadcast announcements, and individual rider messaging.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -269,13 +466,17 @@ export function DeliveriesPage() {
             <Printer className="w-4 h-4 text-[#1B4332]" /> Print Trip Sheet
           </button>
           <button
-            onClick={() => setShowNewRoute(true)}
+            onClick={openNewRouteModal}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-xs font-bold text-[#1B4332] cursor-pointer"
           >
             <Truck className="w-4 h-4" /> Plan Route
           </button>
           <button
-            onClick={() => setShowNewPickup(true)}
+            onClick={() => {
+              setEditingPickupId(null);
+              setPickupLocationVerified(false);
+              setShowNewPickup(true);
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
           >
             <Plus className="w-4 h-4" /> Schedule Pickup
@@ -333,7 +534,7 @@ export function DeliveriesPage() {
         </button>
       </div>
 
-      {/* Printable Header (visible on Trip Sheet print) */}
+      {/* Printable Header */}
       <div className="hidden print:block border-b-2 border-[#1B4332] pb-2 mb-4">
         <div className="text-lg font-bold">{settings?.name} — Delivery &amp; Pickup Trip Sheet</div>
         <div className="text-xs text-stone-600">Printed {new Date().toISOString().slice(0, 10)}</div>
@@ -418,7 +619,6 @@ export function DeliveriesPage() {
                       )}
                     </div>
 
-                    {/* Payment Summary */}
                     <div className="bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-2 text-right min-w-[165px]">
                       <div className="text-[11px] text-stone-500">
                         Price: {formatCurrency(p.priceCents, settings?.currency)} • Dep:{' '}
@@ -438,7 +638,6 @@ export function DeliveriesPage() {
 
                   {p.notes && <p className="text-xs text-stone-600 bg-stone-50 px-3 py-2 rounded-xl">{p.notes}</p>}
 
-                  {/* Pre-Handoff Checklist + Actions */}
                   <div className="pt-2 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-stone-700">
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -510,7 +709,7 @@ export function DeliveriesPage() {
               <Truck className="w-10 h-10 text-stone-300 mx-auto" />
               <p className="font-semibold text-stone-700">No delivery routes or show runs planned yet.</p>
               <button
-                onClick={() => setShowNewRoute(true)}
+                onClick={openNewRouteModal}
                 className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Plan First Route
@@ -551,7 +750,13 @@ export function DeliveriesPage() {
                       </div>
                     </div>
 
-                    <div className="no-print flex items-center gap-2">
+                    <div className="no-print flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => openRouteHub(rt.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
+                      >
+                        <Megaphone className="w-3.5 h-3.5" /> Riders &amp; Announcements ({rt.reservationsCount || 0})
+                      </button>
                       <select
                         value={rt.status}
                         onChange={(e) => updateRouteStatus(rt.id, e.target.value as any)}
@@ -579,16 +784,33 @@ export function DeliveriesPage() {
                     </div>
                   </div>
 
-                  {/* Stops Timeline */}
+                  {/* Verified Stops Timeline */}
                   {rt.stops.length > 0 && (
                     <div className="grid sm:grid-cols-3 gap-2.5">
                       {rt.stops.map((st, idx) => (
-                        <div key={idx} className="p-3 rounded-xl bg-[#F6F5F0] border border-[#E5E2D8] text-xs">
-                          <div className="flex items-center justify-between font-bold text-[#1C241E]">
-                            <span>Stop {idx + 1}: {st.city}</span>
-                            {st.eta && <span className="text-[#1B4332]">{st.eta}</span>}
+                        <div key={idx} className="p-3 rounded-xl bg-[#F6F5F0] border border-[#E5E2D8] text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-1 font-bold text-[#1C241E]">
+                            <span className="truncate">Stop {idx + 1}: {st.city}</span>
+                            {st.addressVerified && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            )}
                           </div>
-                          {st.meetingSpot && <div className="text-stone-600 mt-0.5">{st.meetingSpot}</div>}
+                          {st.eta && (
+                            <div className="text-[11px] font-semibold text-[#1B4332] inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" /> {formatDateTimeEta(st.eta)}
+                            </div>
+                          )}
+                          {st.meetingSpot && <div className="text-stone-600 leading-snug">{st.meetingSpot}</div>}
+                          {st.lat && st.lon && (
+                            <a
+                              href={`https://www.openstreetmap.org/?mlat=${st.lat}&mlon=${st.lon}#map=15/${st.lat}/${st.lon}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="no-print inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 hover:underline pt-0.5"
+                            >
+                              Open in Maps <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -597,7 +819,7 @@ export function DeliveriesPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600 pt-1 border-t border-stone-100">
                     <div>
                       Carrier Holes: <strong>{rt.bookedSpots}/{rt.totalSpots}</strong> booked ({openSpots} open) •{' '}
-                      <strong>{rt.pickupsCount || 0}</strong> scheduled handoffs on this route
+                      <strong>{rt.reservationsCount || 0}</strong> rider reservations
                     </div>
                     {rt.notes && <div className="italic text-stone-500">{rt.notes}</div>}
                   </div>
@@ -617,7 +839,7 @@ export function DeliveriesPage() {
               <input
                 value={trainSearch}
                 onChange={(e) => setTrainSearch(e.target.value)}
-                placeholder="Search public rabbit trains by city, state, interstate, or ARBA show..."
+                placeholder="Search public rabbit trains by verified town, state, or ARBA show..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-sm"
               />
             </div>
@@ -635,6 +857,8 @@ export function DeliveriesPage() {
               {communityRoutes.map((rt) => {
                 const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
                 const isMine = rt.userId === user?.id;
+                const hasReserved = Boolean(rt.myReservationStatus && rt.myReservationStatus !== 'cancelled');
+
                 return (
                   <div key={rt.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col justify-between space-y-4">
                     <div className="space-y-2.5">
@@ -662,15 +886,15 @@ export function DeliveriesPage() {
                       </div>
 
                       {rt.stops.length > 0 && (
-                        <div className="space-y-1 text-xs text-stone-600">
+                        <div className="space-y-1.5 text-xs text-stone-600">
                           {rt.stops.map((s, i) => (
-                            <div key={i} className="flex items-center gap-1.5">
-                              <MapPin className="w-3 h-3 text-[#1B4332] shrink-0" />
-                              <span>
+                            <div key={i} className="flex items-start gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-[#1B4332] shrink-0 mt-0.5" />
+                              <div>
                                 <strong>{s.city}</strong>
-                                {s.meetingSpot ? ` — ${s.meetingSpot}` : ''}
-                                {s.eta ? ` (${s.eta})` : ''}
-                              </span>
+                                {s.eta ? ` • ${formatDateTimeEta(s.eta)}` : ''}
+                                {s.meetingSpot ? <div className="text-[11px] text-stone-500">{s.meetingSpot}</div> : null}
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -679,19 +903,40 @@ export function DeliveriesPage() {
                       {rt.notes && <p className="text-xs text-stone-500">{rt.notes}</p>}
                     </div>
 
-                    <div className="pt-3 border-t border-stone-100 flex items-center justify-between">
+                    <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-stone-700">
                         {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / hole` : 'Free / Show Meetup'}
                       </span>
-                      {!isMine ? (
-                        <Link
-                          to={`/community?tab=messages&message=${rt.userId}`}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F]"
+
+                      {isMine ? (
+                        <button
+                          onClick={() => openRouteHub(rt.id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold cursor-pointer"
                         >
-                          <MessageSquare className="w-3.5 h-3.5" /> Request Spot
-                        </Link>
+                          <Megaphone className="w-3.5 h-3.5" /> Manage Route ({rt.reservationsCount || 0})
+                        </button>
+                      ) : hasReserved ? (
+                        <button
+                          onClick={() => openRouteHub(rt.id)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" /> Route Hub &amp; Messages ({rt.myReservationStatus})
+                        </button>
                       ) : (
-                        <span className="text-xs font-semibold text-stone-400">Your Route</span>
+                        <button
+                          onClick={() => {
+                            setReservingRoute(rt);
+                            setReserveForm({
+                              stopCity: rt.stops[0]?.city || rt.destination,
+                              spotsRequested: 1,
+                              rabbitSummary: '',
+                              notes: '',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Reserve Spot
+                        </button>
                       )}
                     </div>
                   </div>
@@ -702,7 +947,310 @@ export function DeliveriesPage() {
         </div>
       )}
 
-      {/* MODAL: SCHEDULE PICKUP / HANDOFF */}
+      {/* MODAL: RESERVE SPOT ON RABBIT TRAIN */}
+      {reservingRoute && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-bold text-base text-[#1C241E]">Reserve Spot on Rabbit Train</h2>
+                <p className="text-xs text-stone-500">{reservingRoute.title}</p>
+              </div>
+              <button onClick={() => setReservingRoute(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleReserveSpot} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Pickup / Drop-off Stop</label>
+                <select
+                  value={reserveForm.stopCity}
+                  onChange={(e) => setReserveForm({ ...reserveForm, stopCity: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                >
+                  {reservingRoute.stops.map((s, i) => (
+                    <option key={i} value={s.city}>
+                      {s.city} ({formatDateTimeEta(s.eta)})
+                    </option>
+                  ))}
+                  <option value={reservingRoute.destination}>{reservingRoute.destination} (Final Destination)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Carrier Holes Needed</label>
+                <input
+                  type="number"
+                  min="1"
+                  max={Math.max(1, reservingRoute.totalSpots - reservingRoute.bookedSpots)}
+                  value={reserveForm.spotsRequested}
+                  onChange={(e) => setReserveForm({ ...reserveForm, spotsRequested: Number(e.target.value) })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbit(s) Traveling</label>
+                <input
+                  required
+                  placeholder="e.g. 1 Holland Lop Sr Buck + 1 Mini Rex Jr Doe"
+                  value={reserveForm.rabbitSummary}
+                  onChange={(e) => setReserveForm({ ...reserveForm, rabbitSummary: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Vehicle description, phone contact, or pickup notes..."
+                value={reserveForm.notes}
+                onChange={(e) => setReserveForm({ ...reserveForm, notes: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" onClick={() => setReservingRoute(null)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">
+                  Confirm Spot Request
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ROUTE HUB (BROADCAST ANNOUNCEMENTS + RESERVATIONS + INDIVIDUAL MESSAGING) */}
+      {hubData && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-xl flex flex-col">
+            <div className="px-6 py-4 bg-[#1B4332] text-white rounded-t-2xl flex items-center justify-between">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-[#B7E4C7] font-bold">
+                  Route Communication Hub • {hubData.isDriver ? 'Driver View' : 'Reserved Rider View'}
+                </div>
+                <h2 className="font-bold text-lg">{hubData.route.title}</h2>
+                <div className="text-xs text-[#D8F3DC]">
+                  {hubData.route.origin} → {hubData.route.destination} • {hubData.route.bookedSpots}/{hubData.route.totalSpots} holes booked
+                </div>
+              </div>
+              <button onClick={() => setHubData(null)} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Hub Tabs */}
+            <div className="px-6 pt-3 pb-2 border-b border-stone-200 flex gap-2 bg-stone-50">
+              <button
+                onClick={() => setHubTab('announcements')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                  hubTab === 'announcements' ? 'bg-[#1B4332] text-white' : 'bg-white border border-stone-200 text-stone-700'
+                }`}
+              >
+                <Megaphone className="w-3.5 h-3.5" /> Broadcast Announcements ({hubData.announcements.length})
+              </button>
+              <button
+                onClick={() => setHubTab('riders')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                  hubTab === 'riders' ? 'bg-[#1B4332] text-white' : 'bg-white border border-stone-200 text-stone-700'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />{' '}
+                {hubData.isDriver
+                  ? `Reserved Riders & 1-on-1 Chat (${hubData.reservations.length})`
+                  : 'My Spot & Direct Message Driver'}
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {/* Broadcast Announcements Tab */}
+              {hubTab === 'announcements' && (
+                <div className="space-y-4">
+                  {hubData.isDriver && (
+                    <form onSubmit={handlePostAnnouncement} className="p-4 rounded-2xl bg-[#EDF6F0] border border-[#B7E4C7] space-y-2.5">
+                      <div className="font-bold text-xs text-[#1B4332]">
+                        Post Broadcast Announcement (notifies all reserved riders on this route)
+                      </div>
+                      <textarea
+                        rows={2}
+                        required
+                        value={announcementText}
+                        onChange={(e) => setAnnouncementText(e.target.value)}
+                        placeholder="e.g. Leaving on schedule! Running 10 mins ahead for Fort Collins stop — parked by north gas pumps..."
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+                      />
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-emerald-800">{announcementStatus}</span>
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Megaphone className="w-3.5 h-3.5" /> Send to All Riders
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {hubData.announcements.length === 0 ? (
+                    <div className="text-center py-8 text-sm text-stone-500">
+                      No road announcements posted yet. Updates on ETAs, traffic, or parking spots will appear here.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {hubData.announcements.map((a) => (
+                        <div key={a.id} className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-bold text-[#1B4332]">{a.senderRabbitryName} (Driver)</span>
+                            <span className="text-stone-400">{formatDateTimeEta(a.createdAt)}</span>
+                          </div>
+                          <p className="text-sm text-stone-800 whitespace-pre-wrap">{a.body}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Riders & Individual Direct Messaging Tab */}
+              {hubTab === 'riders' && (
+                <div className="grid md:grid-cols-12 gap-4">
+                  <div className="md:col-span-6 space-y-3">
+                    {hubData.reservations.length === 0 ? (
+                      <div className="p-6 rounded-2xl bg-stone-50 text-center text-xs text-stone-500">
+                        No riders have reserved spots on this route yet.
+                      </div>
+                    ) : (
+                      hubData.reservations.map((r) => (
+                        <div key={r.id} className="p-3.5 rounded-2xl border border-stone-200 bg-stone-50/70 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-bold text-sm text-[#1C241E]">{r.requesterRabbitryName}</div>
+                              <div className="text-xs text-stone-500">
+                                {r.requesterOwnerName} {r.requesterPhone ? `• ${r.requesterPhone}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                r.status === 'approved'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : r.status === 'pending'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-stone-200 text-stone-600'
+                              }`}
+                            >
+                              {r.status}
+                            </span>
+                          </div>
+                          <div className="text-xs text-stone-700">
+                            <strong>Stop:</strong> {r.stopCity} • <strong>{r.spotsRequested}</strong> hole(s)
+                            {r.rabbitSummary ? ` • ${r.rabbitSummary}` : ''}
+                          </div>
+                          {r.notes && <div className="text-xs text-stone-500 italic">&ldquo;{r.notes}&rdquo;</div>}
+
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {hubData.isDriver ? (
+                              <>
+                                {r.status !== 'approved' && (
+                                  <button
+                                    onClick={() => handleReservationStatus(r.id, 'approved')}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    Approve
+                                  </button>
+                                )}
+                                {r.status !== 'declined' && (
+                                  <button
+                                    onClick={() => handleReservationStatus(r.id, 'declined')}
+                                    className="px-2.5 py-1 rounded-lg bg-stone-200 text-stone-700 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Decline
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => loadInlineChat(r.requesterUserId, r.requesterRabbitryName)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3 h-3" /> Message Rider
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  onClick={() =>
+                                    loadInlineChat(hubData.route.userId, hubData.route.driverRabbitryName || 'Driver')
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3 h-3" /> Message Driver
+                                </button>
+                                {r.status !== 'cancelled' && (
+                                  <button
+                                    onClick={() => handleReservationStatus(r.id, 'cancelled')}
+                                    className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Cancel Spot
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Inline 1-on-1 Direct Messaging Pane */}
+                  <div className="md:col-span-6 rounded-2xl border border-stone-200 flex flex-col min-h-[300px] overflow-hidden">
+                    <div className="px-4 py-2.5 bg-stone-50 border-b border-stone-200 font-bold text-xs text-[#1C241E]">
+                      {activeChatUserId ? `Direct Message: ${activeChatName}` : 'Individual Messaging'}
+                    </div>
+                    {activeChatUserId ? (
+                      <>
+                        <div className="flex-1 p-3 space-y-2 overflow-y-auto max-h-60">
+                          {chatMessages.length === 0 ? (
+                            <div className="text-center text-xs text-stone-400 py-8">
+                              Send a private message to coordinate exact hand-off details!
+                            </div>
+                          ) : (
+                            chatMessages.map((m) => {
+                              const isMe = m.senderUserId === user?.id;
+                              return (
+                                <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                                  <div
+                                    className={`max-w-[85%] px-3 py-1.5 rounded-2xl text-xs ${
+                                      isMe ? 'bg-[#1B4332] text-white' : 'bg-stone-100 text-[#1C241E]'
+                                    }`}
+                                  >
+                                    {m.body}
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                        <form onSubmit={handleSendInlineChat} className="p-2 border-t border-stone-200 flex gap-1.5">
+                          <input
+                            value={chatDraft}
+                            onChange={(e) => setChatDraft(e.target.value)}
+                            placeholder="Write private message..."
+                            className="flex-1 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
+                          />
+                          <button type="submit" className="px-3 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">
+                            <Send className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
+                      </>
+                    ) : (
+                      <div className="flex-1 flex items-center justify-center p-6 text-center text-xs text-stone-400">
+                        Click &ldquo;Message Rider&rdquo; on any reservation to open a private 1-on-1 chat.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: SCHEDULE / EDIT PICKUP */}
       {showNewPickup && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
@@ -828,12 +1376,19 @@ export function DeliveriesPage() {
                 />
               </div>
 
-              <input
-                placeholder="Meeting Spot / Exit / Show Hall / Address"
-                value={pickupForm.location}
-                onChange={(e) => setPickupForm({ ...pickupForm, location: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-              />
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Verified Pickup Address / Meeting Spot</label>
+                <VerifiedPlaceInput
+                  kind="address"
+                  value={pickupForm.location}
+                  verified={pickupLocationVerified}
+                  placeholder="Search & click address, fairgrounds, or truck stop..."
+                  onChange={(res) => {
+                    setPickupForm((f) => ({ ...f, location: res.value }));
+                    setPickupLocationVerified(res.verified);
+                  }}
+                />
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <input
@@ -877,18 +1432,30 @@ export function DeliveriesPage() {
         </div>
       )}
 
-      {/* MODAL: PLAN DELIVERY ROUTE / RABBIT TRAIN */}
+      {/* MODAL: PLAN / EDIT DELIVERY ROUTE WITH VERIFIED TOWNS, VERIFIED ADDRESSES & DATE/TIME ETAS */}
       {showNewRoute && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto p-6 shadow-xl space-y-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-lg text-[#1C241E]">
-                {editingRouteId ? 'Edit Delivery Route' : 'Plan Delivery Route / Rabbit Train'}
-              </h2>
+              <div>
+                <h2 className="font-bold text-lg text-[#1C241E]">
+                  {editingRouteId ? 'Edit Delivery Route' : 'Plan Delivery Route / Rabbit Train'}
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Type to auto-search and click a suggestion to verify every town &amp; street address, and pick exact Date &amp; Time ETAs.
+                </p>
+              </div>
               <button onClick={() => { setShowNewRoute(false); setEditingRouteId(null); }} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {routeError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" /> {routeError}
+              </div>
+            )}
+
             <form onSubmit={handleCreateRoute} className="space-y-3.5">
               <div className="grid sm:grid-cols-3 gap-3">
                 <input
@@ -909,26 +1476,38 @@ export function DeliveriesPage() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  required
-                  placeholder="Origin City/State *"
-                  value={routeForm.origin}
-                  onChange={(e) => setRouteForm({ ...routeForm, origin: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-                <input
-                  required
-                  placeholder="Destination City/Show *"
-                  value={routeForm.destination}
-                  onChange={(e) => setRouteForm({ ...routeForm, destination: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-stone-700 mb-1">Origin Town / City (Verify) *</label>
+                  <VerifiedPlaceInput
+                    kind="city"
+                    required
+                    value={routeForm.origin}
+                    verified={routeForm.originVerified}
+                    placeholder="Type town & click to verify (e.g. Boulder, CO)"
+                    onChange={(res) =>
+                      setRouteForm((f) => ({ ...f, origin: res.value, originVerified: res.verified }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-stone-700 mb-1">Destination Town / City (Verify) *</label>
+                  <VerifiedPlaceInput
+                    kind="city"
+                    required
+                    value={routeForm.destination}
+                    verified={routeForm.destinationVerified}
+                    placeholder="Type town & click to verify (e.g. Cheyenne, WY)"
+                    onChange={(res) =>
+                      setRouteForm((f) => ({ ...f, destination: res.value, destinationVerified: res.verified }))
+                    }
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Departure *</label>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Departure Date *</label>
                   <input
                     type="date"
                     required
@@ -938,7 +1517,7 @@ export function DeliveriesPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Return</label>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Return Date</label>
                   <input
                     type="date"
                     value={routeForm.returnDate}
@@ -970,52 +1549,103 @@ export function DeliveriesPage() {
                 </div>
               </div>
 
-              {/* Multi-stop builder */}
-              <div className="space-y-2">
+              {/* Verified Multi-Stop Builder */}
+              <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-stone-700">Planned Stops Along Route</label>
+                  <label className="text-xs font-bold text-stone-700">
+                    Verified Stops (Town + Street Address + Date &amp; Time ETA)
+                  </label>
                   <button
                     type="button"
                     onClick={() =>
-                      setRouteForm((f) => ({ ...f, stops: [...f.stops, { city: '', meetingSpot: '', eta: '' }] }))
+                      setRouteForm((f) => ({
+                        ...f,
+                        stops: [
+                          ...f.stops,
+                          {
+                            city: '',
+                            cityVerified: false,
+                            meetingSpot: '',
+                            addressVerified: false,
+                            lat: null,
+                            lon: null,
+                            eta: `${f.departureDate}T12:00`,
+                          },
+                        ],
+                      }))
                     }
                     className="text-xs font-bold text-[#1B4332] hover:underline cursor-pointer"
                   >
                     + Add Stop
                   </button>
                 </div>
+
                 {routeForm.stops.map((st, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2">
-                    <input
-                      placeholder="City / State"
-                      value={st.city}
-                      onChange={(e) => {
-                        const stops = [...routeForm.stops];
-                        stops[idx] = { ...stops[idx], city: e.target.value };
-                        setRouteForm({ ...routeForm, stops });
-                      }}
-                      className="col-span-4 px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
-                    />
-                    <input
-                      placeholder="Exit / Truck Stop / Fairgrounds"
-                      value={st.meetingSpot}
-                      onChange={(e) => {
-                        const stops = [...routeForm.stops];
-                        stops[idx] = { ...stops[idx], meetingSpot: e.target.value };
-                        setRouteForm({ ...routeForm, stops });
-                      }}
-                      className="col-span-5 px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
-                    />
-                    <input
-                      placeholder="ETA"
-                      value={st.eta}
-                      onChange={(e) => {
-                        const stops = [...routeForm.stops];
-                        stops[idx] = { ...stops[idx], eta: e.target.value };
-                        setRouteForm({ ...routeForm, stops });
-                      }}
-                      className="col-span-3 px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
-                    />
+                  <div key={idx} className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase text-[#1B4332]">Stop #{idx + 1}</span>
+                      {routeForm.stops.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRouteForm((f) => ({ ...f, stops: f.stops.filter((_, i) => i !== idx) }))
+                          }
+                          className="text-stone-400 hover:text-red-500 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-stone-500 mb-1">Verified Town / City</label>
+                        <VerifiedPlaceInput
+                          kind="city"
+                          value={st.city}
+                          verified={Boolean(st.cityVerified)}
+                          placeholder="Search & click town..."
+                          onChange={(res) => {
+                            const stops = [...routeForm.stops];
+                            stops[idx] = { ...stops[idx], city: res.value, cityVerified: res.verified };
+                            setRouteForm({ ...routeForm, stops });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-stone-500 mb-1">ETA (Date &amp; Time)</label>
+                        <input
+                          type="datetime-local"
+                          value={st.eta}
+                          onChange={(e) => {
+                            const stops = [...routeForm.stops];
+                            stops[idx] = { ...stops[idx], eta: e.target.value };
+                            setRouteForm({ ...routeForm, stops });
+                          }}
+                          className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-xs font-medium"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-stone-500 mb-1">Verified Street Address / Meeting Location</label>
+                      <VerifiedPlaceInput
+                        kind="address"
+                        near={st.city}
+                        value={st.meetingSpot}
+                        verified={Boolean(st.addressVerified)}
+                        placeholder="Search & click exact street address, truck stop, or fairgrounds..."
+                        onChange={(res) => {
+                          const stops = [...routeForm.stops];
+                          stops[idx] = {
+                            ...stops[idx],
+                            meetingSpot: res.value,
+                            addressVerified: res.verified,
+                            lat: res.lat ?? null,
+                            lon: res.lon ?? null,
+                          };
+                          setRouteForm({ ...routeForm, stops });
+                        }}
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1027,7 +1657,7 @@ export function DeliveriesPage() {
                   onChange={(e) => setRouteForm({ ...routeForm, isPublic: e.target.checked })}
                   className="accent-[#1B4332]"
                 />
-                Publish on Community Rabbit Trains board so nearby breeders can request open carrier holes
+                Publish on Community Rabbit Trains board so breeders can reserve spots &amp; receive route announcements
               </label>
 
               <textarea
@@ -1043,7 +1673,7 @@ export function DeliveriesPage() {
                   Cancel
                 </button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-bold cursor-pointer">
-                  Save Route
+                  Save Verified Route
                 </button>
               </div>
             </form>

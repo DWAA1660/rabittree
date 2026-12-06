@@ -1,7 +1,45 @@
 import { Router } from 'express';
-import type { DeliveryRoute, PickupHandoff, RouteStop } from '@rabbittree/shared';
+import type {
+  DeliveryRoute,
+  PickupHandoff,
+  RouteAnnouncement,
+  RouteReservation,
+  RouteStop,
+} from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
+
+interface GeoSuggestion {
+  label: string;
+  secondary: string;
+  lat: number;
+  lon: number;
+}
+
+const geoCache = new Map<string, { ts: number; results: GeoSuggestion[] }>();
+const GEO_CACHE_TTL_MS = 1000 * 60 * 30;
+
+function formatCityLabel(item: any): { label: string; secondary: string } {
+  const addr = item.address || {};
+  const town = addr.city || addr.town || addr.village || addr.hamlet || addr.municipality || addr.county || item.name || '';
+  const state = addr.state || addr.region || '';
+  const country = addr.country_code ? String(addr.country_code).toUpperCase() : '';
+  const label = [town, state].filter(Boolean).join(', ') || String(item.display_name || '').split(',').slice(0, 2).join(',').trim();
+  const secondary = [addr.county, country].filter(Boolean).join(' • ');
+  return { label, secondary };
+}
+
+function formatAddressLabel(item: any): { label: string; secondary: string } {
+  const addr = item.address || {};
+  const street = [addr.house_number, addr.road].filter(Boolean).join(' ');
+  const place = item.name && item.name !== street && item.name !== addr.road ? item.name : '';
+  const town = addr.city || addr.town || addr.village || addr.hamlet || '';
+  const stateZip = [addr.state, addr.postcode].filter(Boolean).join(' ');
+  const parts = [place, street, town, stateZip].filter(Boolean);
+  const label = parts.length >= 2 ? parts.join(', ') : String(item.display_name || '');
+  const secondary = item.type ? String(item.type).replace(/_/g, ' ') : '';
+  return { label, secondary };
+}
 
 function mapRoute(row: any): DeliveryRoute {
   let stops: RouteStop[] = [];
@@ -31,6 +69,37 @@ function mapRoute(row: any): DeliveryRoute {
     notes: row.notes || '',
     createdAt: row.created_at,
     pickupsCount: row.pickups_count !== undefined ? Number(row.pickups_count) : undefined,
+    reservationsCount: row.reservations_count !== undefined ? Number(row.reservations_count) : undefined,
+    myReservationStatus: row.my_reservation_status || null,
+  };
+}
+
+function mapReservation(row: any): RouteReservation {
+  return {
+    id: row.id,
+    routeId: row.route_id,
+    requesterUserId: row.requester_user_id,
+    requesterRabbitryName: row.requester_rabbitry_name || '',
+    requesterSlug: row.requester_slug || '',
+    requesterOwnerName: row.requester_owner_name || '',
+    requesterPhone: row.requester_phone || '',
+    stopCity: row.stop_city || '',
+    spotsRequested: Number(row.spots_requested || 1),
+    rabbitSummary: row.rabbit_summary || '',
+    status: row.status,
+    notes: row.notes || '',
+    createdAt: row.created_at,
+  };
+}
+
+function mapAnnouncement(row: any): RouteAnnouncement {
+  return {
+    id: row.id,
+    routeId: row.route_id,
+    senderUserId: row.sender_user_id,
+    senderRabbitryName: row.sender_rabbitry_name || '',
+    body: row.body,
+    createdAt: row.created_at,
   };
 }
 
@@ -70,6 +139,74 @@ export function createDeliveriesRouter(db: DB): Router {
   const router = Router();
   router.use(requireAuth);
 
+  // Geocoding autocomplete & verification proxy (OpenStreetMap Nominatim — free, cached)
+  router.get('/geo/search', async (req: AuthRequest, res) => {
+    const q = String(req.query.q || '').trim();
+    const kind = String(req.query.kind || 'city') === 'address' ? 'address' : 'city';
+    const near = String(req.query.near || '').trim();
+
+    if (q.length < 2) {
+      res.json([]);
+      return;
+    }
+
+    const effectiveQuery = kind === 'address' && near && !q.toLowerCase().includes(near.split(',')[0].toLowerCase())
+      ? `${q}, ${near}`
+      : q;
+    const cacheKey = `${kind}:${effectiveQuery.toLowerCase()}`;
+    const cached = geoCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < GEO_CACHE_TTL_MS) {
+      res.json(cached.results);
+      return;
+    }
+
+    try {
+      const url = new URL('https://nominatim.openstreetmap.org/search');
+      url.searchParams.set('format', 'jsonv2');
+      url.searchParams.set('addressdetails', '1');
+      url.searchParams.set('limit', '6');
+      url.searchParams.set('q', effectiveQuery);
+      if (kind === 'city') {
+        url.searchParams.set('featuretype', 'settlement');
+      }
+
+      const resp = await fetch(url.toString(), {
+        headers: {
+          'User-Agent': 'RabbitTree/0.8 (Rabbitry Transport Route Planner)',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+
+      if (!resp.ok) {
+        res.json([]);
+        return;
+      }
+
+      const raw = (await resp.json()) as any[];
+      const seen = new Set<string>();
+      const results: GeoSuggestion[] = [];
+
+      for (const item of raw) {
+        const formatted = kind === 'city' ? formatCityLabel(item) : formatAddressLabel(item);
+        const dedupeKey = formatted.label.toLowerCase();
+        if (!formatted.label || seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        results.push({
+          label: formatted.label,
+          secondary: formatted.secondary,
+          lat: Number(item.lat),
+          lon: Number(item.lon),
+        });
+      }
+
+      geoCache.set(cacheKey, { ts: Date.now(), results });
+      res.json(results);
+    } catch {
+      res.json([]);
+    }
+  });
+
   // List routes (mine or public community Rabbit Trains)
   router.get('/deliveries/routes', (req: AuthRequest, res) => {
     const uid = req.userId!;
@@ -83,20 +220,23 @@ export function createDeliveriesRouter(db: DB): Router {
           s.name as driver_rabbitry_name,
           s.slug as driver_slug,
           s.owner_name as driver_owner_name,
-          (SELECT COUNT(*) FROM pickup_handoffs p WHERE p.route_id = r.id) as pickups_count
+          (SELECT COUNT(*) FROM pickup_handoffs p WHERE p.route_id = r.id) as pickups_count,
+          (SELECT COUNT(*) FROM route_reservations rr WHERE rr.route_id = r.id AND rr.status IN ('pending', 'approved')) as reservations_count,
+          (SELECT rr.status FROM route_reservations rr WHERE rr.route_id = r.id AND rr.requester_user_id = ? ORDER BY rr.created_at DESC LIMIT 1) as my_reservation_status
         FROM delivery_routes r
         JOIN rabbitry_settings s ON s.user_id = r.user_id
         WHERE r.is_public = 1 AND r.status IN ('planned', 'open', 'in_transit')
         ORDER BY r.departure_date ASC
         LIMIT 80
-      `).all();
+      `).all(uid);
     } else {
       rows = db.prepare(`
         SELECT r.*,
           s.name as driver_rabbitry_name,
           s.slug as driver_slug,
           s.owner_name as driver_owner_name,
-          (SELECT COUNT(*) FROM pickup_handoffs p WHERE p.route_id = r.id) as pickups_count
+          (SELECT COUNT(*) FROM pickup_handoffs p WHERE p.route_id = r.id) as pickups_count,
+          (SELECT COUNT(*) FROM route_reservations rr WHERE rr.route_id = r.id AND rr.status IN ('pending', 'approved')) as reservations_count
         FROM delivery_routes r
         JOIN rabbitry_settings s ON s.user_id = r.user_id
         WHERE r.user_id = ?
@@ -134,7 +274,11 @@ export function createDeliveriesRouter(db: DB): Router {
           .filter((s: any) => s && String(s.city || '').trim())
           .map((s: any) => ({
             city: String(s.city).trim(),
+            cityVerified: Boolean(s.cityVerified),
             meetingSpot: String(s.meetingSpot || '').trim(),
+            addressVerified: Boolean(s.addressVerified),
+            lat: s.lat !== undefined && s.lat !== null ? Number(s.lat) : null,
+            lon: s.lon !== undefined && s.lon !== null ? Number(s.lon) : null,
             eta: String(s.eta || '').trim(),
           }))
       : [];
@@ -231,6 +375,215 @@ export function createDeliveriesRouter(db: DB): Router {
       return;
     }
     res.json({ ok: true });
+  });
+
+  // --- ROUTE RESERVATIONS, ANNOUNCEMENTS & RIDER HUB ---
+
+  // Get Route Hub (reservations + broadcast announcements) — accessible to driver and reserved riders
+  router.get('/deliveries/routes/:id/hub', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const routeRow = db.prepare(`
+      SELECT r.*, s.name as driver_rabbitry_name, s.slug as driver_slug, s.owner_name as driver_owner_name
+      FROM delivery_routes r JOIN rabbitry_settings s ON s.user_id = r.user_id
+      WHERE r.id = ?
+    `).get(req.params.id) as any;
+
+    if (!routeRow) {
+      res.status(404).json({ error: 'Route not found' });
+      return;
+    }
+
+    const isDriver = routeRow.user_id === uid;
+    const myResRow = db.prepare(`
+      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
+      FROM route_reservations rr
+      JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      WHERE rr.route_id = ? AND rr.requester_user_id = ?
+      ORDER BY rr.created_at DESC
+      LIMIT 1
+    `).get(routeRow.id, uid);
+
+    if (!isDriver && !myResRow) {
+      res.status(403).json({ error: 'Reserve a spot on this route first to access route announcements and messaging' });
+      return;
+    }
+
+    const reservations = isDriver
+      ? db.prepare(`
+          SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
+          FROM route_reservations rr
+          JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+          WHERE rr.route_id = ?
+          ORDER BY CASE rr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, rr.created_at DESC
+        `).all(routeRow.id).map(mapReservation)
+      : myResRow
+        ? [mapReservation(myResRow)]
+        : [];
+
+    const announcements = db.prepare(`
+      SELECT a.*, s.name as sender_rabbitry_name
+      FROM route_announcements a
+      JOIN rabbitry_settings s ON s.user_id = a.sender_user_id
+      WHERE a.route_id = ?
+      ORDER BY a.created_at DESC
+      LIMIT 50
+    `).all(routeRow.id).map(mapAnnouncement);
+
+    res.json({
+      route: mapRoute(routeRow),
+      isDriver,
+      myReservation: myResRow ? mapReservation(myResRow) : null,
+      reservations,
+      announcements,
+    });
+  });
+
+  // Rider requests / reserves spot(s) on a public route
+  router.post('/deliveries/routes/:id/reservations', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const route = db.prepare('SELECT * FROM delivery_routes WHERE id = ? AND is_public = 1').get(req.params.id) as any;
+    if (!route) {
+      res.status(404).json({ error: 'Public route not found' });
+      return;
+    }
+    if (route.user_id === uid) {
+      res.status(400).json({ error: 'You are the driver of this route' });
+      return;
+    }
+
+    const b = req.body || {};
+    const spotsRequested = Math.max(1, Math.min(20, Number(b.spotsRequested || 1)));
+    const stopCity = String(b.stopCity || route.destination).trim();
+    const rabbitSummary = String(b.rabbitSummary || '').trim();
+    const notes = String(b.notes || '').trim();
+    const id = newId('res');
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO route_reservations (
+        id, route_id, requester_user_id, stop_city, spots_requested, rabbit_summary, status, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+    `).run(id, route.id, uid, stopCity, spotsRequested, rabbitSummary, notes, now, now);
+
+    // Automatically notify the driver in Direct Messages
+    const dmBody = `[Spot Request — ${route.title}] Requested ${spotsRequested} carrier hole(s) at ${stopCity}${rabbitSummary ? ` (${rabbitSummary})` : ''}.${notes ? ` Note: ${notes}` : ''}`;
+    db.prepare(`
+      INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(newId('msg'), uid, route.user_id, dmBody, now);
+
+    const row = db.prepare(`
+      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
+      FROM route_reservations rr JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      WHERE rr.id = ?
+    `).get(id);
+    res.status(201).json(mapReservation(row));
+  });
+
+  // Update reservation status (Driver approves/declines; Rider can cancel)
+  router.put('/deliveries/reservations/:resId', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM route_reservations WHERE id = ?').get(req.params.resId) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Reservation not found' });
+      return;
+    }
+    const route = db.prepare('SELECT * FROM delivery_routes WHERE id = ?').get(existing.route_id) as any;
+    if (!route) {
+      res.status(404).json({ error: 'Route not found' });
+      return;
+    }
+
+    const isDriver = route.user_id === uid;
+    const isRequester = existing.requester_user_id === uid;
+    if (!isDriver && !isRequester) {
+      res.status(403).json({ error: 'Not authorized to update this reservation' });
+      return;
+    }
+
+    const nextStatus = String(req.body?.status || existing.status);
+    if (!['pending', 'approved', 'declined', 'cancelled'].includes(nextStatus)) {
+      res.status(400).json({ error: 'Invalid reservation status' });
+      return;
+    }
+    if (!isDriver && nextStatus !== 'cancelled') {
+      res.status(403).json({ error: 'Only the route driver can approve or decline reservations' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare('UPDATE route_reservations SET status = ?, updated_at = ? WHERE id = ?')
+      .run(nextStatus, now, existing.id);
+
+    // Sync booked_spots delta on route
+    if (existing.status !== 'approved' && nextStatus === 'approved') {
+      db.prepare('UPDATE delivery_routes SET booked_spots = booked_spots + ? WHERE id = ?')
+        .run(existing.spots_requested, route.id);
+    } else if (existing.status === 'approved' && nextStatus !== 'approved') {
+      db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - ?) WHERE id = ?')
+        .run(existing.spots_requested, route.id);
+    }
+
+    // Notify the other party via Direct Message
+    if (existing.status !== nextStatus) {
+      const recipientId = isDriver ? existing.requester_user_id : route.user_id;
+      const statusText =
+        nextStatus === 'approved'
+          ? `Your reservation for ${existing.spots_requested} hole(s) at ${existing.stop_city} was APPROVED!`
+          : nextStatus === 'declined'
+            ? `Your reservation request at ${existing.stop_city} was declined.`
+            : `Reservation for ${existing.spots_requested} hole(s) at ${existing.stop_city} was cancelled.`;
+      db.prepare('INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(newId('msg'), uid, recipientId, `[Route Update — ${route.title}] ${statusText}`, now);
+    }
+
+    const updated = db.prepare(`
+      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
+      FROM route_reservations rr JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      WHERE rr.id = ?
+    `).get(existing.id);
+    res.json(mapReservation(updated));
+  });
+
+  // Driver posts a Route Broadcast Announcement to ALL reserved riders (also pushes a DM to each rider!)
+  router.post('/deliveries/routes/:id/announcements', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const route = db.prepare('SELECT * FROM delivery_routes WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!route) {
+      res.status(404).json({ error: 'Only the route driver can post announcements' });
+      return;
+    }
+
+    const bodyText = String(req.body?.body || '').trim();
+    if (!bodyText) {
+      res.status(400).json({ error: 'Announcement text is required' });
+      return;
+    }
+
+    const id = newId('ann');
+    const now = new Date().toISOString();
+    db.prepare('INSERT INTO route_announcements (id, route_id, sender_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, route.id, uid, bodyText.slice(0, 2000), now);
+
+    // Broadcast to every pending or approved rider on this route via Direct Message
+    const riders = db.prepare(`
+      SELECT DISTINCT requester_user_id FROM route_reservations
+      WHERE route_id = ? AND status IN ('pending', 'approved')
+    `).all(route.id) as Array<{ requester_user_id: string }>;
+
+    const insertDm = db.prepare(
+      'INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const rider of riders) {
+      insertDm.run(newId('msg'), uid, rider.requester_user_id, `[Route Announcement — ${route.title}] ${bodyText}`, now);
+    }
+
+    const row = db.prepare(`
+      SELECT a.*, s.name as sender_rabbitry_name
+      FROM route_announcements a JOIN rabbitry_settings s ON s.user_id = a.sender_user_id
+      WHERE a.id = ?
+    `).get(id);
+    res.status(201).json({ announcement: mapAnnouncement(row), notifiedRidersCount: riders.length });
   });
 
   // List scheduled pickups & handoffs

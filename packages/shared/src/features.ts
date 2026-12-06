@@ -83,14 +83,14 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   {
     id: 'delivery-routes-pickups',
     title: 'Delivery Routes, Show Runs & Barn Pickups',
-    badge: 'Transport',
+    badge: 'Updated',
     category: 'Breeding & Barn',
     summary:
-      'Plan multi-stop delivery routes ("rabbit trains"), schedule barn or ARBA show pickups, track deposits & balance due at hand-off, and share open carrier spots.',
+      'Plan multi-stop delivery routes ("rabbit trains") with verified towns & street addresses, date-and-time ETAs, spot reservations, broadcast announcements, and individual rider messaging.',
     highlights: [
-      'Multi-stop Route Planner with cities, exit meeting spots, ETAs, and open carrier hole counts',
-      'Pickup & Handoff cards with Deposit / Balance Due calculator and Pedigree + Tattoo + Carrier checklists',
-      'Public Rabbit Train Board so breeders can find show runs & request transport spots via Direct Message',
+      'Auto-search & click-to-verify Towns and Street Addresses with exact Date & Time ETAs and map links',
+      'Spot Reservation system for Rabbit Trains with driver Approve/Decline and live carrier hole counts',
+      'Broadcast Route Announcements to all reserved riders + 1-click Individual Direct Messaging',
     ],
     route: '/deliveries',
     isNew: true,
@@ -269,6 +269,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.8.0',
+    date: '2026-12-06',
+    title: 'Verified Route Locations, Date/Time ETAs, Spot Reservations & Route Messaging',
+    items: [
+      'Upgraded Route Planning form with auto-search click-to-verify Towns, verified Street Addresses (with Open in Maps links), and Date & Time ETA pickers',
+      'Added Rabbit Train Spot Reservations so breeders can reserve carrier holes at specific stops and drivers can Approve/Decline',
+      'Added Route Hub with Broadcast Announcements to all reserved riders plus Individual Rider Messaging right from each route',
+    ],
+  },
+  {
     version: '0.7.0',
     date: '2026-12-06',
     title: 'Dedicated For-Sale Marketplace Separated From Community Posts',
@@ -416,11 +426,10 @@ export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
     shortDescription:
       'Coordinate barn pickups, ARBA show hand-offs, multi-stop delivery runs, and public community transport routes ("rabbit trains") in one place.',
     steps: [
-      'Use the "Pickups & Handoffs" tab to schedule buyer barn pickups, show meetups, route deliveries, or incoming stock you are buying.',
-      'Check off Pedigree Ready, Tattoo Verified, and Carrier Ready right on each card, and see exact Balance Due at the car window.',
-      'Click "Complete & Record Sale" when a rabbit is handed off to mark it delivered, update the rabbit status to Sold, and log the sale in Finances.',
-      'Use "My Routes" to map multi-stop delivery runs or show trips with cities, meeting spots, ETAs, and open carrier holes — toggle "Public Rabbit Train" to let other breeders request spots.',
-      'Browse "Community Rabbit Trains" to search public transport runs by city, state, or show name and message the driver directly.',
+      'Use "Plan Route" to map multi-stop delivery runs or show trips: type a town or street address, click a matching suggestion to mark it Verified, and choose exact Date & Time ETAs for each stop.',
+      'On "Community Rabbit Trains", click "Reserve Spot" on any public route to pick your stop and carrier holes — once reserved, open the Route Hub to see driver announcements and message the driver directly.',
+      'Drivers can click "Riders & Announcements" on any of their routes to Approve/Decline spot requests, send Broadcast Announcements to every reserved rider, or chat 1-on-1 with individual riders.',
+      'Use "Pickups & Handoffs" to schedule barn pickups or show meetups with Deposit / Balance Due, Pedigree/Tattoo/Carrier checklists, and one-click Complete & Record Sale.',
     ],
     tips: [
       'Every scheduled pickup automatically creates a reminder on your Tasks list and syncs to your Apple/Google Calendar (.ics feed).',
