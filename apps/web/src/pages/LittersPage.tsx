@@ -1,0 +1,285 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Baby, Plus, X } from 'lucide-react';
+import type { BreedChainTemplate, Litter, Rabbit } from '@rabbittree/shared';
+import { apiFetch } from '../lib/api';
+
+export function LittersPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [litters, setLitters] = useState<Litter[]>([]);
+  const [rabbits, setRabbits] = useState<Rabbit[]>([]);
+  const [chains, setChains] = useState<BreedChainTemplate[]>([]);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
+  const [banner, setBanner] = useState('');
+
+  const [form, setForm] = useState({
+    sireId: '',
+    damId: '',
+    bredDate: new Date().toISOString().slice(0, 10),
+    fallOffs: 2,
+    cage: '',
+    chainTemplateId: '',
+    notes: '',
+  });
+
+  async function load() {
+    const [lit, rab, ch] = await Promise.all([
+      apiFetch<Litter[]>(`/litters?status=${statusFilter}`),
+      apiFetch<Rabbit[]>('/rabbits'),
+      apiFetch<BreedChainTemplate[]>('/breed-chains'),
+    ]);
+    setLitters(lit);
+    setRabbits(rab);
+    setChains(ch);
+    const def = ch.find((c) => c.isDefault) || ch[0];
+    if (def && !form.chainTemplateId) {
+      setForm((f) => ({ ...f, chainTemplateId: def.id }));
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, [statusFilter]);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await apiFetch<{ litter: Litter; generatedTasksCount: number }>('/litters', {
+      method: 'POST',
+      body: JSON.stringify({
+        sireId: form.sireId || null,
+        damId: form.damId || null,
+        bredDate: form.bredDate,
+        fallOffs: Number(form.fallOffs),
+        cage: form.cage,
+        chainTemplateId: form.chainTemplateId || null,
+        notes: form.notes,
+      }),
+    });
+    setShowNew(false);
+    setSearchParams({});
+    setBanner(`Litter ${res.litter.code} created with ${res.generatedTasksCount} automated Breed Chain tasks!`);
+    load();
+  }
+
+  const bucks = rabbits.filter((r) => r.sex === 'buck');
+  const does = rabbits.filter((r) => r.sex === 'doe');
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Litters & Breedings</h1>
+          <p className="text-sm text-stone-600">
+            Track conception, palpation, kindling, kit growth curves, harvest dress-out, and promotions.
+          </p>
+        </div>
+        <button
+          onClick={() => setShowNew(true)}
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer"
+        >
+          <Plus className="w-4 h-4" /> Record Breeding
+        </button>
+      </div>
+
+      {banner && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-medium flex justify-between items-center">
+          <span>{banner}</span>
+          <button onClick={() => setBanner('')} className="text-emerald-700 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex gap-1.5 overflow-x-auto pb-1">
+        {['all', 'bred', 'palpated', 'kindled', 'weaned', 'missed', 'archived'].map((st) => (
+          <button
+            key={st}
+            onClick={() => setStatusFilter(st)}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold capitalize cursor-pointer ${
+              statusFilter === st ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+            }`}
+          >
+            {st}
+          </button>
+        ))}
+      </div>
+
+      {litters.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center">
+          <Baby className="w-10 h-10 text-stone-300 mx-auto mb-2" />
+          <p className="text-stone-600 font-medium">No litters in this view yet.</p>
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {litters.map((l) => (
+            <Link
+              key={l.id}
+              to={`/litters/${l.id}`}
+              className="bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:shadow-md transition p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-base text-[#1C241E]">{l.code}</span>
+                <span className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
+                  {l.status}
+                </span>
+              </div>
+              <div className="text-sm font-medium text-stone-700">
+                <span className="text-blue-700">{l.sireNameSnapshot || 'Unknown Buck'}</span> ×{' '}
+                <span className="text-rose-700">{l.damNameSnapshot || 'Unknown Doe'}</span>
+              </div>
+              <div className="text-xs text-stone-500">
+                {l.breed || 'Mixed'} {l.cage ? `• Cage ${l.cage}` : ''}
+              </div>
+              <div className="pt-2 border-t border-stone-100 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <div className="text-stone-400">Bred</div>
+                  <div className="font-semibold text-stone-800">{l.bredDate}</div>
+                </div>
+                <div>
+                  <div className="text-stone-400">{l.kindleDate ? 'Kindled' : 'Due Date'}</div>
+                  <div className="font-semibold text-stone-800">{l.kindleDate || l.expectedDueDate || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-stone-400">Kits</div>
+                  <div className="font-semibold text-stone-800">
+                    {l.kindleDate ? `${l.aliveCount ?? l.bornAlive} alive` : `${l.fallOffs} fall-offs`}
+                  </div>
+                </div>
+              </div>
+            </Link>
+          ))}
+        </div>
+      )}
+
+      {/* New Breeding Modal */}
+      {showNew && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-bold text-lg text-[#1C241E]">Record Breeding & Start Breed Chain</h2>
+              <button
+                onClick={() => { setShowNew(false); setSearchParams({}); }}
+                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCreate} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-blue-700 mb-1">Sire (Buck)</label>
+                  <select
+                    required
+                    value={form.sireId}
+                    onChange={(e) => setForm({ ...form, sireId: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                  >
+                    <option value="">Select buck...</option>
+                    {bucks.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} {b.tattoo ? `(${b.tattoo})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-rose-700 mb-1">Dam (Doe)</label>
+                  <select
+                    required
+                    value={form.damId}
+                    onChange={(e) => setForm({ ...form, damId: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                  >
+                    <option value="">Select doe...</option>
+                    {does.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} {d.tattoo ? `(${d.tattoo})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Bred Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={form.bredDate}
+                    onChange={(e) => setForm({ ...form, bredDate: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Fall-offs</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="10"
+                    value={form.fallOffs}
+                    onChange={(e) => setForm({ ...form, fallOffs: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Cage #</label>
+                  <input
+                    value={form.cage}
+                    onChange={(e) => setForm({ ...form, cage: e.target.value })}
+                    placeholder="Auto from doe"
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Automated Breed Chain</label>
+                <select
+                  value={form.chainTemplateId}
+                  onChange={(e) => setForm({ ...form, chainTemplateId: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                >
+                  {chains.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.steps.length} scheduled milestones)
+                    </option>
+                  ))}
+                  <option value="none">No automated tasks</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={form.notes}
+                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                  placeholder="Receptivity, breeding notes..."
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => { setShowNew(false); setSearchParams({}); }}
+                  className="px-4 py-2 rounded-xl border border-stone-300 text-sm cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+                >
+                  Record Breeding
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

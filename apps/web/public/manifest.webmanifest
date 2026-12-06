@@ -1,0 +1,17 @@
+{
+  "name": "RabbitTree",
+  "short_name": "RabbitTree",
+  "description": "Complete Rabbitry Management — Pedigrees, Litters, Schedules, Health, Shows, Finances & QR Cage Cards",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6F5F0",
+  "theme_color": "#1B4332",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

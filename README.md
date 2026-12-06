@@ -1,0 +1,109 @@
+# 🐇 RabbitTree
+
+**RabbitTree** is a modern, self-hosted rabbitry management platform built for **Web, iOS, and Android** (PWA + Capacitor) with full **Everbreed** parity — designed to deploy effortlessly on a **Pterodactyl Node.js VPS** in a single process.
+
+---
+
+## Feature Parity Highlights
+
+- **Breeders & Herd Directory** — Full profiles (Prefix, Tattoo, ARBA Reg #, GC #, Sex, 50+ ARBA Breeds, Variety, Genotype decoder, DOB, Cage #, Weight history charts, Photo uploads, For-Sale listings).
+- **Pedigrees (4–8 Gen) & Genetics Lab**
+  - Interactive multi-generation pedigree tree (up to **8 generations** digitally, **4-generation** branded printable ARBA PDF certificate).
+  - Inline ancestor creation directly on empty pedigree slots.
+  - **Wright's Coefficient of Inbreeding (COI %)** + common ancestor breakdown.
+  - **Test-Mating Simulator** with **Punnett Square Coat Color Predictor** (`A`, `B`, `C`, `D`, `E`, `En`, `V` loci).
+  - Shareable public 8-gen pedigree URLs (`/p/:shareToken`) and JSON pedigree transfer export/import.
+- **Litters, Kits & Growth Tracking**
+  - Log breedings → automatically generates **Breed Chain** tasks (palpation, nest box, expected kindling, weaning, sexing).
+  - Individual kit tracking (tattoo, sex, color, status: growing / kept / for sale / sold / butchered / fostered / died).
+  - Multi-kit **Growth Curve Charts** (grams vs. age in days), **Harvest Dress-Out %** tracking, and one-click **Promote Kit to Breeder** (preserves Sire, Dam, DOB, and weight logs).
+- **Tasks, Schedules & External Calendar Sync**
+  - Automated Breed Chain templates (Standard ARBA & Meat Production built-in) + recurring barn chores.
+  - **RFC 5545 iCalendar (`.ics`) feed** for direct subscription in Apple Calendar, Google Calendar, or Outlook.
+- **Cage Cards & QR Code Scanner**
+  - Customizable printable 2-up cage cards with scannable QR codes linking straight to each rabbit's profile.
+  - Built-in live camera QR scanner & instant ear-tattoo barn lookup.
+- **Health & Medical Tracker**
+  - Treatments, medications, vaccines, illnesses, vet visits, automatic **Meat Withdrawal Alerts**, auto-created follow-up tasks, and automatic medical expense logging.
+- **ARBA Shows & Grand Champion Leg Tracker**
+  - Track placements, judges, class sizes, remarks, and automatic ARBA GC eligibility (3+ legs, ≥1 senior leg, ≥2 unique judges).
+- **Finances Ledger, Breeder ROI & Contacts CRM**
+  - Income & expense ledger, monthly cashflow chart, **Per-Breeder Profitability (ROI)** breakdown, and Buyer/Waitlist/Supplier/Vet directory.
+- **Public Rabbitry Showcase & Data Portability**
+  - Public rabbitry profile & available-for-sale showcase (`/r/:slug`).
+  - Full JSON backup export + CSV exports (Rabbits, Litters, Finances).
+  - Offline barn mode (client-side GET caching so records stay readable without Wi-Fi).
+
+---
+
+## Architecture
+
+```
+rabbittree/
+├── packages/shared/   # Shared TypeScript types, Zod schemas, Genetics engine, Wright COI calculator
+├── apps/api/          # Express 5 + SQLite (WAL) REST API + serves built web app in production
+└── apps/web/          # React 19 + Vite + Tailwind v4 + Recharts + Capacitor (Web, iOS, Android)
+```
+
+---
+
+## Local Development
+
+```bash
+npm install
+npm run dev
+```
+- Web UI: `http://localhost:5173`
+- API Server: `http://localhost:3000/api/v1/healthcheck`
+
+Run all unit & API integration tests:
+```bash
+npm test
+```
+
+---
+
+## Deploying on Pterodactyl VPS (Node.js Egg)
+
+RabbitTree runs the **REST API + SQLite database + built Web UI** from a **single Node.js process** and automatically respects Pterodactyl's `SERVER_PORT` (or `PORT`) environment variable.
+
+1. Use a **Node.js 20 / 22** Pterodactyl egg and point the Git repo to `https://github.com/DWAA1660/rabittree`.
+2. Set Environment Variables in Pterodactyl:
+   - `NODE_ENV=production`
+   - `JWT_SECRET=<long-random-secret>`
+   - `PUBLIC_URL=https://your-domain.com`
+   - `DATABASE_PATH=./data/rabbittree.db`
+3. **Install / Build Command**:
+   ```bash
+   npm install && npm run build
+   ```
+4. **Startup Command**:
+   ```bash
+   npm start
+   ```
+
+Your SQLite database and uploaded photos persist safely inside `./data/`.
+
+---
+
+## Building Native iOS & Android Apps (Capacitor)
+
+The `apps/web` frontend is pre-configured with Capacitor (`com.rabbittree.app`).
+
+1. Point the native build to your public Pterodactyl VPS URL:
+   ```bash
+   cd apps/web
+   VITE_API_BASE_URL=https://your-rabbittree-domain.com npm run build
+   ```
+2. Add native platforms (one-time):
+   ```bash
+   npm install @capacitor/ios @capacitor/android
+   npx cap add ios
+   npx cap add android
+   ```
+3. Sync and open in Xcode / Android Studio:
+   ```bash
+   npx cap sync
+   npx cap open ios      # macOS + Xcode
+   npx cap open android  # Android Studio
+   ```

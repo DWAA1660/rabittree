@@ -1,0 +1,25 @@
+{
+  "name": "rabbittree",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RabbitTree — Open, cross-platform rabbitry management platform (Web, iOS, Android) with full Everbreed parity",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,green \"npm run dev -w @rabbittree/api\" \"npm run dev -w @rabbittree/web\"",
+    "build": "npm run build -w @rabbittree/shared && npm run build -w @rabbittree/web && npm run build -w @rabbittree/api",
+    "start": "node apps/api/dist/index.js",
+    "test": "npm run test -w @rabbittree/shared && npm run test -w @rabbittree/api",
+    "typecheck": "npm run typecheck -w @rabbittree/shared && npm run typecheck -w @rabbittree/api && npm run typecheck -w @rabbittree/web",
+    "cap:sync": "npm run build -w @rabbittree/web && npm run cap:sync -w @rabbittree/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

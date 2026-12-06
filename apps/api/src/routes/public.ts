@@ -1,0 +1,146 @@
+import { Router } from 'express';
+import { analyzePedigree, buildPedigreeTree, type Rabbit } from '@rabbittree/shared';
+import type { DB } from '../db.js';
+import { mapRabbit, mapSettings } from '../mappers.js';
+
+function icsEscape(str: string): string {
+  return str.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+}
+
+export function createPublicRouter(db: DB): Router {
+  const router = Router();
+
+  // Shareable 8-generation digital web pedigree (public link)
+  router.get('/public/pedigree/:shareToken', (req, res) => {
+    const rootRow = db.prepare('SELECT * FROM rabbits WHERE share_token = ?').get(req.params.shareToken) as any;
+    if (!rootRow) {
+      res.status(404).json({ error: 'Shared pedigree not found' });
+      return;
+    }
+
+    const generations = Math.min(8, Math.max(2, Number(req.query.generations || 8)));
+    const allRows = db.prepare(`
+      SELECT r.*,
+        (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
+      FROM rabbits r
+      WHERE r.user_id = ?
+    `).all(rootRow.user_id);
+
+    const map = new Map<string, Rabbit>(allRows.map((r: any) => [r.id, mapRabbit(r)]));
+    const root = map.get(rootRow.id)!;
+    const tree = buildPedigreeTree(root.id, map, generations);
+    const analysis = analyzePedigree(root.sireId, root.damId, map, 6);
+
+    const settingsRow = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(rootRow.user_id);
+    const settings = settingsRow ? mapSettings(settingsRow) : null;
+
+    res.json({
+      rabbit: root,
+      tree,
+      analysis,
+      rabbitry: settings
+        ? {
+            name: settings.name,
+            prefix: settings.prefix,
+            arbaNumber: settings.arbaNumber,
+            ownerName: settings.ownerName,
+            location: settings.location,
+            website: settings.website,
+            email: settings.email,
+            phone: settings.phone,
+            weightUnit: settings.weightUnit,
+            slug: settings.slug,
+          }
+        : null,
+    });
+  });
+
+  // Public Rabbitry Profile & For-Sale Showcase
+  router.get('/public/rabbitry/:slug', (req, res) => {
+    const settingsRow = db
+      .prepare('SELECT * FROM rabbitry_settings WHERE slug = ? AND public_profile_enabled = 1')
+      .get(req.params.slug) as any;
+    if (!settingsRow) {
+      res.status(404).json({ error: 'Rabbitry profile not found or private' });
+      return;
+    }
+
+    const settings = mapSettings(settingsRow);
+    const availableRabbits = db.prepare(`
+      SELECT r.*, s.name as sire_name, d.name as dam_name,
+        (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
+      FROM rabbits r
+      LEFT JOIN rabbits s ON s.id = r.sire_id
+      LEFT JOIN rabbits d ON d.id = r.dam_id
+      WHERE r.user_id = ? AND (r.is_public_for_sale = 1 OR r.status = 'for_sale')
+      ORDER BY r.updated_at DESC
+    `).all(settings.userId).map(mapRabbit);
+
+    res.json({
+      rabbitry: {
+        name: settings.name,
+        slug: settings.slug,
+        prefix: settings.prefix,
+        arbaNumber: settings.arbaNumber,
+        ownerName: settings.ownerName,
+        location: settings.location,
+        website: settings.website,
+        email: settings.email,
+        phone: settings.phone,
+        bio: settings.bio,
+        weightUnit: settings.weightUnit,
+        currency: settings.currency,
+      },
+      availableRabbits,
+    });
+  });
+
+  // RFC 5545 iCalendar (.ics) subscription feed for Apple / Google / Outlook Calendar sync
+  router.get('/calendar/:token.ics', (req, res) => {
+    const settings = db
+      .prepare('SELECT * FROM rabbitry_settings WHERE calendar_token = ?')
+      .get(req.params.token) as any;
+
+    if (!settings) {
+      res.status(404).send('Calendar feed not found');
+      return;
+    }
+
+    const tasks = db.prepare(`
+      SELECT * FROM tasks
+      WHERE user_id = ? AND status = 'pending'
+      ORDER BY due_date ASC
+      LIMIT 250
+    `).all(settings.user_id) as any[];
+
+    const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    const lines: string[] = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//RabbitTree//Rabbitry Schedule//EN',
+      `X-WR-CALNAME:${icsEscape(settings.name)} — RabbitTree`,
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+    ];
+
+    for (const t of tasks) {
+      const dateCompact = String(t.due_date).replace(/-/g, '').slice(0, 8);
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:${t.id}@rabbittree`,
+        `DTSTAMP:${dtStamp}`,
+        `DTSTART;VALUE=DATE:${dateCompact}`,
+        `SUMMARY:${icsEscape(t.title)}`,
+        `DESCRIPTION:${icsEscape(t.notes || `Category: ${t.category}`)}`,
+        'END:VEVENT'
+      );
+    }
+
+    lines.push('END:VCALENDAR');
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `inline; filename="${settings.slug}-schedule.ics"`);
+    res.send(lines.join('\r\n'));
+  });
+
+  return router;
+}

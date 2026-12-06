@@ -1,0 +1,174 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import request from 'supertest';
+import { createDatabase } from './db.js';
+import { createApp } from './app.js';
+
+describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
+  const db = createDatabase(':memory:');
+  const app = createApp(db);
+
+  let token = '';
+  let calendarToken = '';
+  let slug = '';
+  let buckId = '';
+  let doeId = '';
+  let litterId = '';
+  let kitId = '';
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/v1/auth/register')
+      .send({
+        email: 'breeder@meadowbrook.test',
+        password: 'password123',
+        ownerName: 'Alex Miller',
+        rabbitryName: 'Meadowbrook Rabbitry',
+        prefix: 'Meadowbrook',
+        seedDemo: true,
+      });
+
+    expect(res.status).toBe(201);
+    token = res.body.token;
+    calendarToken = res.body.settings.calendarToken;
+    slug = res.body.settings.slug;
+  });
+
+  it('returns seeded dashboard KPIs, tasks, litters, and withdrawal alerts', async () => {
+    const res = await request(app)
+      .get('/api/v1/dashboard')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.kpis.activeRabbits).toBeGreaterThanOrEqual(5);
+    expect(res.body.kpis.totalLegs).toBe(4);
+    expect(res.body.activeLitters.length).toBeGreaterThanOrEqual(2);
+    expect(res.body.withdrawalAlerts.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('creates rabbits, computes 4-gen pedigree + COI + test-mating coat genetics', async () => {
+    const buckRes = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        prefix: 'Meadowbrook',
+        name: 'Copper',
+        tattoo: 'CP01',
+        sex: 'buck',
+        breed: 'Holland Lop',
+        variety: 'Black Tortoiseshell',
+        genotype: 'aa BB CC Dd ee',
+        cage: 'C-01',
+        weightGrams: 1700,
+      });
+    expect(buckRes.status).toBe(201);
+    buckId = buckRes.body.id;
+
+    const doeRes = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        prefix: 'Meadowbrook',
+        name: 'Daisy',
+        tattoo: 'DY01',
+        sex: 'doe',
+        breed: 'Holland Lop',
+        variety: 'Blue Tortoiseshell',
+        genotype: 'aa BB CC dd ee',
+        cage: 'C-02',
+        weightGrams: 1800,
+      });
+    expect(doeRes.status).toBe(201);
+    doeId = doeRes.body.id;
+
+    const tmRes = await request(app)
+      .get(`/api/v1/pedigrees/test-mate?sireId=${buckId}&damId=${doeId}`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(tmRes.status).toBe(200);
+    expect(tmRes.body.analysis.coiPercent).toBe(0);
+    expect(tmRes.body.predictedColors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ phenotype: 'Black Tortoiseshell', probability: 50 }),
+        expect.objectContaining({ phenotype: 'Blue Tortoiseshell', probability: 50 }),
+      ])
+    );
+
+    // QR / Tattoo lookup
+    const lookupRes = await request(app)
+      .get('/api/v1/rabbits/lookup?code=CP01')
+      .set('Authorization', `Bearer ${token}`);
+    expect(lookupRes.status).toBe(200);
+    expect(lookupRes.body.id).toBe(buckId);
+  });
+
+  it('creates a litter with automated Breed Chain tasks, auto-generates kits, logs weights, and promotes a kit to breeder', async () => {
+    const createRes = await request(app)
+      .post('/api/v1/litters')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        sireId: buckId,
+        damId: doeId,
+        bredDate: '2026-10-01',
+        fallOffs: 3,
+      });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.generatedTasksCount).toBeGreaterThanOrEqual(7);
+    litterId = createRes.body.litter.id;
+
+    const kindleRes = await request(app)
+      .put(`/api/v1/litters/${litterId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        kindleDate: '2026-11-01',
+        bornAlive: 4,
+        bornDead: 0,
+        autoGenerateKits: true,
+      });
+    expect(kindleRes.status).toBe(200);
+    expect(kindleRes.body.status).toBe('kindled');
+
+    const detailRes = await request(app)
+      .get(`/api/v1/litters/${litterId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.kits).toHaveLength(4);
+    kitId = detailRes.body.kits[0].id;
+
+    const weightRes = await request(app)
+      .post(`/api/v1/kits/${kitId}/weights`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ weightGrams: 540, recordedAt: '2026-11-29', notes: '4-week weight' });
+    expect(weightRes.status).toBe(201);
+    expect(weightRes.body.ageDays).toBe(28);
+
+    const promoteRes = await request(app)
+      .post(`/api/v1/kits/${kitId}/promote`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Copper Jr', status: 'junior' });
+    expect(promoteRes.status).toBe(201);
+    expect(promoteRes.body.rabbit.sireId).toBe(buckId);
+    expect(promoteRes.body.rabbit.damId).toBe(doeId);
+  });
+
+  it('serves public shareable pedigree, public rabbitry profile, and RFC 5545 iCal feed', async () => {
+    const rabbitsRes = await request(app)
+      .get('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${token}`);
+    const firstRabbit = rabbitsRes.body[0];
+
+    const pubPed = await request(app).get(`/api/v1/public/pedigree/${firstRabbit.shareToken}`);
+    expect(pubPed.status).toBe(200);
+    expect(pubPed.body.tree.id).toBe(firstRabbit.id);
+
+    const pubProfile = await request(app).get(`/api/v1/public/rabbitry/${slug}`);
+    expect(pubProfile.status).toBe(200);
+    expect(pubProfile.body.rabbitry.name).toBe('Meadowbrook Rabbitry');
+    expect(pubProfile.body.availableRabbits.length).toBeGreaterThanOrEqual(1);
+
+    const icsRes = await request(app).get(`/api/v1/calendar/${calendarToken}.ics`);
+    expect(icsRes.status).toBe(200);
+    expect(icsRes.text).toContain('BEGIN:VCALENDAR');
+    expect(icsRes.text).toContain('BEGIN:VEVENT');
+  });
+});

@@ -1,0 +1,195 @@
+import React, { useState } from 'react';
+import { NavLink, Outlet } from 'react-router-dom';
+import {
+  Award,
+  Baby,
+  CalendarCheck,
+  DollarSign,
+  ExternalLink,
+  GitFork,
+  HeartPulse,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  QrCode,
+  Rabbit as RabbitIcon,
+  Settings,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+
+const NAV_ITEMS = [
+  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/rabbits', label: 'Breeders', icon: RabbitIcon },
+  { to: '/litters', label: 'Litters & Kits', icon: Baby },
+  { to: '/pedigrees', label: 'Pedigrees & Lab', icon: GitFork },
+  { to: '/tasks', label: 'Tasks & Chains', icon: CalendarCheck },
+  { to: '/cage-cards', label: 'Cage Cards & QR', icon: QrCode },
+  { to: '/health', label: 'Health', icon: HeartPulse },
+  { to: '/shows', label: 'Shows & Legs', icon: Award },
+  { to: '/finances', label: 'Finances & CRM', icon: DollarSign },
+  { to: '/settings', label: 'Settings', icon: Settings },
+];
+
+const MOBILE_TABS = NAV_ITEMS.slice(0, 5);
+
+export function Layout() {
+  const { settings, user, isOffline, logout } = useAuth();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  return (
+    <div className="min-h-screen flex flex-col md:flex-row bg-[#F6F5F0]">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[#1B4332] text-[#EDF6F0] border-r border-[#143326]">
+        <div className="px-5 py-5 flex items-center gap-3 border-b border-white/10">
+          <div className="w-9 h-9 rounded-xl bg-[#D8F3DC] text-[#1B4332] flex items-center justify-center font-bold text-lg shadow-sm">
+            🐇
+          </div>
+          <div className="min-w-0">
+            <div className="font-bold tracking-tight text-white text-base leading-tight">RabbitTree</div>
+            <div className="text-xs text-[#B7E4C7] truncate">{settings?.name || 'My Rabbitry'}</div>
+          </div>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+          {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              className={({ isActive }) =>
+                `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'bg-[#D8F3DC] text-[#1B4332] shadow-sm'
+                    : 'text-[#D8F3DC]/80 hover:bg-white/10 hover:text-white'
+                }`
+              }
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate">{label}</span>
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="p-3 border-t border-white/10 space-y-2">
+          {settings?.slug && settings.publicProfileEnabled && (
+            <a
+              href={`/r/${settings.slug}`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-[#D8F3DC] transition-colors"
+            >
+              <span>Public Showcase</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+          <div className="flex items-center justify-between px-3 py-2 text-xs text-[#B7E4C7]">
+            <span className="truncate">{user?.ownerName}</span>
+            <button
+              onClick={logout}
+              title="Sign out"
+              className="p-1.5 rounded-lg hover:bg-white/10 text-[#D8F3DC] cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Top Header */}
+      <header className="no-print md:hidden sticky top-0 z-30 bg-[#1B4332] text-white px-4 py-3 flex items-center justify-between shadow-sm">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-8 h-8 rounded-lg bg-[#D8F3DC] text-[#1B4332] flex items-center justify-center text-sm">
+            🐇
+          </span>
+          <div className="min-w-0">
+            <div className="font-bold text-sm leading-tight">RabbitTree</div>
+            <div className="text-[11px] text-[#B7E4C7] truncate">{settings?.name}</div>
+          </div>
+        </div>
+        <button
+          onClick={() => setDrawerOpen(true)}
+          className="p-2 rounded-lg bg-white/10 hover:bg-white/15"
+          aria-label="Open menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+      </header>
+
+      {/* Mobile Drawer */}
+      {drawerOpen && (
+        <div className="no-print fixed inset-0 z-50 md:hidden flex">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setDrawerOpen(false)} />
+          <div className="relative ml-auto w-72 max-w-[85vw] bg-[#1B4332] text-white h-full flex flex-col p-4 shadow-xl">
+            <div className="flex items-center justify-between pb-4 border-b border-white/10">
+              <span className="font-bold text-base">All Modules</span>
+              <button onClick={() => setDrawerOpen(false)} className="p-1.5 rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 py-3 space-y-1 overflow-y-auto">
+              {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={end}
+                  onClick={() => setDrawerOpen(false)}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${
+                      isActive ? 'bg-[#D8F3DC] text-[#1B4332]' : 'text-[#D8F3DC]/85 hover:bg-white/10'
+                    }`
+                  }
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{label}</span>
+                </NavLink>
+              ))}
+            </nav>
+            <button
+              onClick={() => {
+                setDrawerOpen(false);
+                logout();
+              }}
+              className="mt-2 flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-white/10 text-sm font-medium"
+            >
+              <LogOut className="w-4 h-4" /> Sign Out
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="flex-1 md:pl-64 pb-20 md:pb-8 min-w-0">
+        {isOffline && (
+          <div className="no-print bg-amber-100 border-b border-amber-300 text-amber-900 px-4 py-2 text-xs font-medium flex items-center gap-2">
+            <WifiOff className="w-4 h-4 shrink-0" />
+            <span>Offline Barn Mode — viewing cached rabbitry records. Reconnect to save changes.</span>
+          </div>
+        )}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <Outlet />
+        </div>
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E2D8] safe-bottom flex justify-around px-1 pt-1.5">
+        {MOBILE_TABS.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              `flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-medium ${
+                isActive ? 'text-[#1B4332]' : 'text-stone-500'
+              }`
+            }
+          >
+            <Icon className="w-5 h-5" />
+            <span className="truncate max-w-[60px]">{label.split(' ')[0]}</span>
+          </NavLink>
+        ))}
+      </nav>
+    </div>
+  );
+}

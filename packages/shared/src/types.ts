@@ -1,0 +1,306 @@
+export type Sex = 'buck' | 'doe' | 'unknown';
+
+export type RabbitStatus =
+  | 'active'
+  | 'junior'
+  | 'for_sale'
+  | 'sold'
+  | 'butchered'
+  | 'deceased'
+  | 'culled'
+  | 'fostered'
+  | 'archived';
+
+export type RabbitOrigin = 'born_here' | 'purchased' | 'external';
+
+export type WeightUnit = 'lbs_oz' | 'lbs' | 'kg' | 'g';
+
+export type PalpationResult = 'pending' | 'positive' | 'negative';
+
+export type LitterStatus = 'bred' | 'palpated' | 'kindled' | 'weaned' | 'archived' | 'missed';
+
+export type KitStatus =
+  | 'growing'
+  | 'kept'
+  | 'for_sale'
+  | 'sold'
+  | 'butchered'
+  | 'died'
+  | 'fostered';
+
+export type TaskStatus = 'pending' | 'completed' | 'skipped';
+
+export type TaskPriority = 'low' | 'normal' | 'high';
+
+export type TaskRecurrence = 'none' | 'daily' | 'weekly' | 'biweekly' | 'monthly';
+
+export type HealthRecordType =
+  | 'treatment'
+  | 'medication'
+  | 'vaccination'
+  | 'illness'
+  | 'injury'
+  | 'vet_visit'
+  | 'grooming'
+  | 'quarantine'
+  | 'note';
+
+export type TransactionType = 'income' | 'expense';
+
+export type ContactType = 'buyer' | 'breeder' | 'supplier' | 'vet' | 'waitlist' | 'other';
+
+export interface RabbitrySettings {
+  id: string;
+  userId: string;
+  name: string;
+  slug: string;
+  prefix: string;
+  arbaNumber: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  location: string;
+  website: string;
+  bio: string;
+  weightUnit: WeightUnit;
+  currency: string;
+  publicProfileEnabled: boolean;
+  calendarToken: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Rabbit {
+  id: string;
+  userId: string;
+  prefix: string;
+  name: string;
+  tattoo: string;
+  registrationNumber: string;
+  gcNumber: string;
+  sex: Sex;
+  breed: string;
+  variety: string;
+  genotype: string;
+  dob: string | null;
+  acquiredDate: string | null;
+  weightGrams: number | null;
+  cage: string;
+  status: RabbitStatus;
+  origin: RabbitOrigin;
+  sireId: string | null;
+  damId: string | null;
+  litterId: string | null;
+  priceCents: number | null;
+  isPublicForSale: boolean;
+  photoUrl: string | null;
+  notes: string;
+  shareToken: string;
+  createdAt: string;
+  updatedAt: string;
+  // Computed / joined helpers
+  sireName?: string | null;
+  damName?: string | null;
+  legsCount?: number;
+}
+
+export interface WeightLog {
+  id: string;
+  rabbitId: string;
+  weightGrams: number;
+  recordedAt: string;
+  notes: string;
+}
+
+export interface Litter {
+  id: string;
+  userId: string;
+  code: string;
+  sireId: string | null;
+  damId: string | null;
+  sireNameSnapshot: string;
+  damNameSnapshot: string;
+  breed: string;
+  bredDate: string;
+  fallOffs: number;
+  palpationDate: string | null;
+  palpationResult: PalpationResult;
+  expectedDueDate: string | null;
+  kindleDate: string | null;
+  weanDate: string | null;
+  cage: string;
+  bornAlive: number;
+  bornDead: number;
+  fosteredIn: number;
+  fosteredOut: number;
+  status: LitterStatus;
+  chainTemplateId: string | null;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  kitsCount?: number;
+  aliveCount?: number;
+}
+
+export interface Kit {
+  id: string;
+  litterId: string;
+  userId: string;
+  name: string;
+  tattoo: string;
+  sex: Sex;
+  variety: string;
+  genotype: string;
+  status: KitStatus;
+  currentWeightGrams: number | null;
+  liveWeightGrams: number | null;
+  dressedWeightGrams: number | null;
+  salePriceCents: number | null;
+  promotedRabbitId: string | null;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  weights?: KitWeightLog[];
+}
+
+export interface KitWeightLog {
+  id: string;
+  kitId: string;
+  weightGrams: number;
+  ageDays: number | null;
+  recordedAt: string;
+  notes: string;
+}
+
+export interface BreedChainStep {
+  dayOffset: number;
+  title: string;
+  category: string;
+  notes: string;
+}
+
+export interface BreedChainTemplate {
+  id: string;
+  userId: string;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  steps: BreedChainStep[];
+  createdAt: string;
+}
+
+export interface Task {
+  id: string;
+  userId: string;
+  title: string;
+  category: string;
+  dueDate: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  recurrence: TaskRecurrence;
+  rabbitId: string | null;
+  litterId: string | null;
+  notes: string;
+  completedAt: string | null;
+  createdAt: string;
+  rabbitName?: string | null;
+  litterCode?: string | null;
+}
+
+export interface HealthRecord {
+  id: string;
+  userId: string;
+  rabbitId: string;
+  recordType: HealthRecordType;
+  title: string;
+  date: string;
+  medication: string;
+  dosage: string;
+  withdrawalDays: number | null;
+  followUpDate: string | null;
+  costCents: number | null;
+  notes: string;
+  createdAt: string;
+  rabbitName?: string | null;
+}
+
+export interface ShowRecord {
+  id: string;
+  userId: string;
+  rabbitId: string;
+  showName: string;
+  showDate: string;
+  location: string;
+  judge: string;
+  rabbitClass: string;
+  placement: string;
+  rabbitsInClass: number;
+  exhibitorsInClass: number;
+  wonLeg: boolean;
+  legNumber: string;
+  remarks: string;
+  createdAt: string;
+  rabbitName?: string | null;
+}
+
+export interface Contact {
+  id: string;
+  userId: string;
+  name: string;
+  rabbitryName: string;
+  contactType: ContactType;
+  email: string;
+  phone: string;
+  location: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface Transaction {
+  id: string;
+  userId: string;
+  type: TransactionType;
+  category: string;
+  amountCents: number;
+  date: string;
+  description: string;
+  rabbitId: string | null;
+  litterId: string | null;
+  contactId: string | null;
+  createdAt: string;
+  rabbitName?: string | null;
+  litterCode?: string | null;
+  contactName?: string | null;
+}
+
+export interface PedigreeNode {
+  id: string | null;
+  generation: number;
+  position: string; // e.g. 'root', 'S', 'D', 'SS', 'SD', ...
+  prefix: string;
+  name: string;
+  tattoo: string;
+  registrationNumber: string;
+  gcNumber: string;
+  sex: Sex;
+  breed: string;
+  variety: string;
+  genotype: string;
+  dob: string | null;
+  weightGrams: number | null;
+  legsCount?: number;
+  sire: PedigreeNode | null;
+  dam: PedigreeNode | null;
+}
+
+export interface PedigreeAnalysis {
+  coiPercent: number;
+  completenessPercent: number;
+  generationsPresent: number;
+  commonAncestors: Array<{
+    id: string;
+    name: string;
+    tattoo: string;
+    contributionPercent: number;
+  }>;
+}

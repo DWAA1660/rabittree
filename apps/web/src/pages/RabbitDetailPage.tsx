@@ -1,0 +1,752 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
+import {
+  ArrowLeft,
+  Award,
+  Camera,
+  Copy,
+  Download,
+  Printer,
+  Scale,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  formatCurrency,
+  formatWeight,
+  lbsOzToGrams,
+  type HealthRecord,
+  type Litter,
+  type PedigreeAnalysis,
+  type PedigreeNode,
+  type Rabbit,
+  type ShowRecord,
+  type WeightLog,
+} from '@rabbittree/shared';
+import { apiFetch, apiUrl } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+import { PedigreeTree } from '../components/PedigreeTree';
+
+interface RabbitDetailPayload {
+  rabbit: Rabbit;
+  weights: WeightLog[];
+  litters: Litter[];
+  health: HealthRecord[];
+  shows: ShowRecord[];
+  offspring: Rabbit[];
+  financials: { incomeCents: number; expenseCents: number; netCents: number };
+}
+
+export function RabbitDetailPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { settings } = useAuth();
+  const [data, setData] = useState<RabbitDetailPayload | null>(null);
+  const [pedigree, setPedigree] = useState<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string } | null>(null);
+  const [generations, setGenerations] = useState(4);
+  const [tab, setTab] = useState<'overview' | 'pedigree' | 'weights' | 'litters' | 'records'>('overview');
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  // Weight modal
+  const [weightLbs, setWeightLbs] = useState('');
+  const [weightOz, setWeightOz] = useState('');
+  const [weightNote, setWeightNote] = useState('');
+
+  // Inline ancestor modal
+  const [ancestorTarget, setAncestorTarget] = useState<{ childId: string; role: 'sire' | 'dam' } | null>(null);
+  const [ancestorForm, setAncestorForm] = useState({
+    prefix: '',
+    name: '',
+    tattoo: '',
+    variety: '',
+    genotype: '',
+    registrationNumber: '',
+    gcNumber: '',
+  });
+
+  async function load() {
+    if (!id) return;
+    const [detail, ped] = await Promise.all([
+      apiFetch<RabbitDetailPayload>(`/rabbits/${id}`),
+      apiFetch<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string }>(
+        `/rabbits/${id}/pedigree?generations=${generations}`
+      ),
+    ]);
+    setData(detail);
+    setPedigree(ped);
+    const qrUrl = `${window.location.origin}/rabbits/${detail.rabbit.id}`;
+    QRCode.toDataURL(qrUrl, { width: 160, margin: 1 }).then(setQrDataUrl);
+  }
+
+  useEffect(() => {
+    load();
+  }, [id, generations]);
+
+  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !id) return;
+    const fd = new FormData();
+    fd.append('photo', file);
+    await apiFetch(`/rabbits/${id}/photo`, { method: 'POST', body: fd });
+    load();
+  }
+
+  async function handleLogWeight(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id) return;
+    const grams = lbsOzToGrams(Number(weightLbs || 0), Number(weightOz || 0));
+    if (grams <= 0) return;
+    await apiFetch(`/rabbits/${id}/weights`, {
+      method: 'POST',
+      body: JSON.stringify({ weightGrams: grams, notes: weightNote }),
+    });
+    setWeightLbs('');
+    setWeightOz('');
+    setWeightNote('');
+    load();
+  }
+
+  async function handleAddAncestor(e: React.FormEvent) {
+    e.preventDefault();
+    if (!ancestorTarget) return;
+    await apiFetch(`/rabbits/${ancestorTarget.childId}/parent`, {
+      method: 'POST',
+      body: JSON.stringify({
+        role: ancestorTarget.role,
+        ...ancestorForm,
+      }),
+    });
+    setAncestorTarget(null);
+    setAncestorForm({ prefix: '', name: '', tattoo: '', variety: '', genotype: '', registrationNumber: '', gcNumber: '' });
+    load();
+  }
+
+  async function handleToggleForSale() {
+    if (!data) return;
+    const nextForSale = !data.rabbit.isPublicForSale;
+    await apiFetch(`/rabbits/${data.rabbit.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        isPublicForSale: nextForSale,
+        status: nextForSale ? 'for_sale' : 'active',
+      }),
+    });
+    load();
+  }
+
+  async function handleDelete() {
+    if (!data || !confirm(`Delete ${data.rabbit.name}? This cannot be undone.`)) return;
+    await apiFetch(`/rabbits/${data.rabbit.id}`, { method: 'DELETE' });
+    navigate('/rabbits');
+  }
+
+  function exportPedigreeJson() {
+    if (!pedigree || !data) return;
+    const blob = new Blob([JSON.stringify({ pedigree: pedigree.tree }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${data.rabbit.name.toLowerCase().replace(/\s+/g, '-')}-pedigree.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function copyShareLink() {
+    if (!pedigree) return;
+    navigator.clipboard.writeText(`${window.location.origin}/p/${pedigree.shareToken}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  if (!data) {
+    return <div className="py-12 text-center text-stone-500 text-sm">Loading rabbit profile...</div>;
+  }
+
+  const { rabbit, weights, litters, health, shows, offspring, financials } = data;
+  const fullName = `${rabbit.prefix ? `${rabbit.prefix} ` : ''}${rabbit.name}`;
+
+  const weightChartData = weights.map((w) => ({
+    date: w.recordedAt,
+    lbs: Number((w.weightGrams / 453.59237).toFixed(2)),
+    grams: Math.round(w.weightGrams),
+  }));
+
+  return (
+    <div className="space-y-6">
+      <div className="no-print flex items-center justify-between gap-3">
+        <Link to="/rabbits" className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-[#1B4332]">
+          <ArrowLeft className="w-4 h-4" /> Back to Herd
+        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleToggleForSale}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+              rabbit.isPublicForSale
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                : 'bg-white border-stone-300 text-stone-700'
+            }`}
+          >
+            {rabbit.isPublicForSale ? 'Listed For Sale' : 'List For Sale'}
+          </button>
+          <button
+            onClick={handleDelete}
+            className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+            title="Delete rabbit"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Hero Profile Header */}
+      <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col sm:flex-row items-start gap-5">
+        <div className="relative group w-24 h-24 rounded-2xl bg-stone-100 border border-stone-200 overflow-hidden shrink-0 flex items-center justify-center">
+          {rabbit.photoUrl ? (
+            <img src={apiUrl(rabbit.photoUrl)} alt={fullName} className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-4xl">{rabbit.sex === 'buck' ? '♂️' : rabbit.sex === 'doe' ? '♀️' : '🐇'}</span>
+          )}
+          <label className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white cursor-pointer">
+            <Camera className="w-5 h-5" />
+            <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
+          </label>
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold text-[#1C241E]">{fullName}</h1>
+            <span
+              className={`text-xs font-bold uppercase px-2.5 py-0.5 rounded-full ${
+                rabbit.sex === 'buck'
+                  ? 'bg-blue-100 text-blue-800'
+                  : rabbit.sex === 'doe'
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-stone-100 text-stone-700'
+              }`}
+            >
+              {rabbit.sex}
+            </span>
+            <span className="text-xs font-semibold uppercase px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700">
+              {rabbit.status.replace('_', ' ')}
+            </span>
+            {rabbit.legsCount ? (
+              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                <Award className="w-3.5 h-3.5" /> {rabbit.legsCount} ARBA Leg{rabbit.legsCount > 1 ? 's' : ''}
+              </span>
+            ) : null}
+          </div>
+
+          <p className="text-sm text-stone-600 mt-1">
+            {rabbit.breed || 'Unspecified Breed'} • {rabbit.variety || 'Unspecified Variety'}
+          </p>
+
+          <div className="mt-3 flex flex-wrap gap-3 text-xs text-stone-600">
+            {rabbit.tattoo && <span>Tattoo: <strong className="font-mono text-stone-900">{rabbit.tattoo}</strong></span>}
+            {rabbit.cage && <span>Cage: <strong className="text-stone-900">{rabbit.cage}</strong></span>}
+            {rabbit.dob && <span>DOB: <strong className="text-stone-900">{rabbit.dob}</strong></span>}
+            <span>Weight: <strong className="text-stone-900">{formatWeight(rabbit.weightGrams, settings?.weightUnit)}</strong></span>
+            {rabbit.genotype && (
+              <span className="font-mono bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded">
+                {rabbit.genotype}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {qrDataUrl && (
+          <div className="hidden sm:flex flex-col items-center p-2 rounded-xl border border-stone-200 bg-stone-50">
+            <img src={qrDataUrl} alt="Cage QR" className="w-20 h-20" />
+            <span className="text-[10px] text-stone-500 mt-1">Cage QR</span>
+          </div>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <div className="no-print flex gap-1 overflow-x-auto bg-white rounded-2xl border border-[#E5E2D8] p-1.5">
+        {[
+          { id: 'overview', label: 'Overview' },
+          { id: 'pedigree', label: 'Pedigree (4–8 Gen)' },
+          { id: 'weights', label: `Weights (${weights.length})` },
+          { id: 'litters', label: `Litters & Offspring (${litters.length})` },
+          { id: 'records', label: `Health & Shows (${health.length + shows.length})` },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id as any)}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap cursor-pointer transition ${
+              tab === t.id ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Overview Tab */}
+      {tab === 'overview' && (
+        <div className="grid md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
+            <h2 className="font-bold text-base text-[#1C241E]">Breeder Details</h2>
+            <dl className="grid sm:grid-cols-2 gap-3 text-sm">
+              <div className="p-3 rounded-xl bg-stone-50">
+                <dt className="text-xs text-stone-500">Sire (Father)</dt>
+                <dd className="font-semibold mt-0.5">
+                  {rabbit.sireId ? (
+                    <Link to={`/rabbits/${rabbit.sireId}`} className="text-blue-700 hover:underline">
+                      {rabbit.sireName || 'View Sire'}
+                    </Link>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
+              </div>
+              <div className="p-3 rounded-xl bg-stone-50">
+                <dt className="text-xs text-stone-500">Dam (Mother)</dt>
+                <dd className="font-semibold mt-0.5">
+                  {rabbit.damId ? (
+                    <Link to={`/rabbits/${rabbit.damId}`} className="text-rose-700 hover:underline">
+                      {rabbit.damName || 'View Dam'}
+                    </Link>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
+              </div>
+              <div className="p-3 rounded-xl bg-stone-50">
+                <dt className="text-xs text-stone-500">ARBA Reg # / GC #</dt>
+                <dd className="font-semibold mt-0.5">
+                  {rabbit.registrationNumber || '—'} / {rabbit.gcNumber || '—'}
+                </dd>
+              </div>
+              <div className="p-3 rounded-xl bg-stone-50">
+                <dt className="text-xs text-stone-500">Origin / Acquired</dt>
+                <dd className="font-semibold mt-0.5 capitalize">
+                  {rabbit.origin.replace('_', ' ')} {rabbit.acquiredDate ? `(${rabbit.acquiredDate})` : ''}
+                </dd>
+              </div>
+            </dl>
+            {rabbit.notes && (
+              <div>
+                <div className="text-xs font-semibold text-stone-500 uppercase mb-1">Breeder Notes</div>
+                <p className="text-sm text-stone-700 whitespace-pre-wrap bg-stone-50 p-3 rounded-xl">
+                  {rabbit.notes}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+              <h2 className="font-bold text-base text-[#1C241E] mb-3">Breeder Profitability</h2>
+              <div className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-stone-500">Revenue</span>
+                  <span className="font-semibold text-emerald-700">
+                    {formatCurrency(financials.incomeCents, settings?.currency)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-stone-500">Expenses</span>
+                  <span className="font-semibold text-red-600">
+                    {formatCurrency(financials.expenseCents, settings?.currency)}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-stone-200 flex justify-between font-bold">
+                  <span>Net ROI</span>
+                  <span className={financials.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}>
+                    {formatCurrency(financials.netCents, settings?.currency)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {pedigree && (
+              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-2">
+                <h2 className="font-bold text-base text-[#1C241E]">Pedigree Metrics</h2>
+                <div className="flex justify-between text-sm">
+                  <span className="text-stone-500">Wright COI</span>
+                  <span className="font-bold">{pedigree.analysis.coiPercent}%</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-stone-500">4-Gen Completeness</span>
+                  <span className="font-bold">{pedigree.analysis.completenessPercent}%</span>
+                </div>
+                <button
+                  onClick={() => setTab('pedigree')}
+                  className="w-full mt-2 py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold cursor-pointer"
+                >
+                  Open Interactive Pedigree →
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Pedigree Tab (Printable ARBA 4-Gen + Up to 8-Gen Digital Web) */}
+      {tab === 'pedigree' && pedigree && (
+        <div className="space-y-4">
+          <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-stone-600">Generations:</span>
+                {[3, 4, 5, 6, 8].map((g) => (
+                  <button
+                    key={g}
+                    onClick={() => setGenerations(g)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                      generations === g ? 'bg-[#1B4332] text-white' : 'bg-stone-100 text-stone-700'
+                    }`}
+                  >
+                    {g}-Gen
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-semibold">
+                COI: {pedigree.analysis.coiPercent}%
+              </span>
+              <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 font-semibold">
+                4-Gen Complete: {pedigree.analysis.completenessPercent}%
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={copyShareLink}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" /> {copied ? 'Link Copied!' : 'Share 8-Gen Link'}
+              </button>
+              <button
+                onClick={exportPedigreeJson}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Transfer JSON
+              </button>
+              <button
+                onClick={() => {
+                  setGenerations(4);
+                  setTimeout(() => window.print(), 150);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print 4-Gen PDF
+              </button>
+            </div>
+          </div>
+
+          {/* Printable ARBA Pedigree Header */}
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <div className="border-b-2 border-[#1B4332] pb-3 mb-4 flex flex-wrap justify-between items-end gap-2">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-widest text-[#1B4332]">
+                  Official Rabbit Pedigree Certificate
+                </div>
+                <div className="text-xl font-bold text-[#1C241E]">{settings?.name || 'RabbitTree Rabbitry'}</div>
+                <div className="text-xs text-stone-600">
+                  {[settings?.ownerName, settings?.location, settings?.arbaNumber ? `ARBA #${settings.arbaNumber}` : '']
+                    .filter(Boolean)
+                    .join(' • ')}
+                </div>
+              </div>
+              <div className="text-right text-xs text-stone-600">
+                <div>{settings?.email}</div>
+                <div>{settings?.phone}</div>
+                <div>Generated {new Date().toISOString().slice(0, 10)}</div>
+              </div>
+            </div>
+
+            <PedigreeTree
+              tree={pedigree.tree}
+              generations={generations}
+              weightUnit={settings?.weightUnit}
+              onAddParent={(childId, role) => setAncestorTarget({ childId, role })}
+            />
+
+            <div className="hidden print:flex justify-between items-end mt-6 pt-4 border-t border-stone-300 text-xs">
+              <div>I certify this pedigree is accurate to the best of my knowledge.</div>
+              <div className="w-56 border-b border-stone-600 text-right pt-4">Breeder Signature</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Weights Tab */}
+      {tab === 'weights' && (
+        <div className="grid lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-4">Weight Growth History</h2>
+            {weightChartData.length === 0 ? (
+              <p className="text-sm text-stone-500 py-8 text-center">No weights logged yet.</p>
+            ) : (
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={weightChartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} unit=" lb" />
+                    <Tooltip />
+                    <Line type="monotone" dataKey="lbs" stroke="#1B4332" strokeWidth={2.5} dot={{ r: 4 }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-3 flex items-center gap-2">
+              <Scale className="w-4 h-4 text-[#1B4332]" /> Log Weight
+            </h2>
+            <form onSubmit={handleLogWeight} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Pounds</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={weightLbs}
+                    onChange={(e) => setWeightLbs(e.target.value)}
+                    placeholder="3"
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Ounces</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="15.9"
+                    step="0.1"
+                    value={weightOz}
+                    onChange={(e) => setWeightOz(e.target.value)}
+                    placeholder="12"
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <input
+                  value={weightNote}
+                  onChange={(e) => setWeightNote(e.target.value)}
+                  placeholder="Pre-show check"
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+              >
+                Save Weight
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Litters & Offspring Tab */}
+      {tab === 'litters' && (
+        <div className="grid md:grid-cols-2 gap-5">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-3">Litters ({litters.length})</h2>
+            {litters.length === 0 ? (
+              <p className="text-sm text-stone-500">No litters recorded yet.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {litters.map((l) => (
+                  <Link
+                    key={l.id}
+                    to={`/litters/${l.id}`}
+                    className="block p-3 rounded-xl border border-stone-200 hover:border-[#1B4332]"
+                  >
+                    <div className="flex justify-between text-sm font-semibold">
+                      <span>{l.code}</span>
+                      <span className="text-xs uppercase text-[#1B4332]">{l.status}</span>
+                    </div>
+                    <div className="text-xs text-stone-600 mt-0.5">
+                      {l.sireNameSnapshot} × {l.damNameSnapshot}
+                    </div>
+                    <div className="text-xs text-stone-500 mt-1">
+                      Bred {l.bredDate} • Born alive: {l.bornAlive}
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-3">Registered Offspring ({offspring.length})</h2>
+            {offspring.length === 0 ? (
+              <p className="text-sm text-stone-500">No promoted offspring in herd yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {offspring.map((o) => (
+                  <Link
+                    key={o.id}
+                    to={`/rabbits/${o.id}`}
+                    className="flex items-center justify-between p-3 rounded-xl border border-stone-200 hover:border-[#1B4332]"
+                  >
+                    <div>
+                      <div className="font-semibold text-sm">{o.prefix ? `${o.prefix} ` : ''}{o.name}</div>
+                      <div className="text-xs text-stone-500">{o.variety || o.breed} • {o.dob || '—'}</div>
+                    </div>
+                    <span className="text-xs font-mono bg-stone-100 px-2 py-0.5 rounded">{o.tattoo || '—'}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Health & Shows Tab */}
+      {tab === 'records' && (
+        <div className="grid md:grid-cols-2 gap-5">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-3">Health Records ({health.length})</h2>
+            {health.length === 0 ? (
+              <p className="text-sm text-stone-500">No health logs for this rabbit.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {health.map((h) => (
+                  <div key={h.id} className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-sm">
+                    <div className="flex justify-between font-semibold">
+                      <span>{h.title}</span>
+                      <span className="text-xs text-stone-500">{h.date}</span>
+                    </div>
+                    {h.medication && <div className="text-xs text-stone-600 mt-1">{h.medication} ({h.dosage})</div>}
+                    {h.withdrawalDays ? (
+                      <div className="text-xs text-amber-700 font-semibold mt-1">
+                        Withdrawal: {h.withdrawalDays} days
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-3">Show History ({shows.length})</h2>
+            {shows.length === 0 ? (
+              <p className="text-sm text-stone-500">No shows logged for this rabbit.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {shows.map((s) => (
+                  <div key={s.id} className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-sm">
+                    <div className="flex justify-between items-center font-semibold">
+                      <span>{s.showName}</span>
+                      {s.wonLeg && (
+                        <span className="text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold">
+                          LEG WON
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-stone-600 mt-0.5">
+                      {s.showDate} • {s.placement} ({s.rabbitClass}) • Judge: {s.judge || '—'}
+                    </div>
+                    {s.remarks && <div className="text-xs text-stone-500 italic mt-1">&ldquo;{s.remarks}&rdquo;</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Add Ancestor Modal */}
+      {ancestorTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-bold text-base">
+                Add Pedigree {ancestorTarget.role === 'sire' ? 'Sire (Buck)' : 'Dam (Doe)'}
+              </h3>
+              <button onClick={() => setAncestorTarget(null)} className="p-1 rounded-lg hover:bg-stone-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAddAncestor} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  placeholder="Prefix"
+                  value={ancestorForm.prefix}
+                  onChange={(e) => setAncestorForm({ ...ancestorForm, prefix: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+                <input
+                  required
+                  placeholder="Name *"
+                  value={ancestorForm.name}
+                  onChange={(e) => setAncestorForm({ ...ancestorForm, name: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  placeholder="Tattoo"
+                  value={ancestorForm.tattoo}
+                  onChange={(e) => setAncestorForm({ ...ancestorForm, tattoo: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
+                />
+                <input
+                  placeholder="Variety / Color"
+                  value={ancestorForm.variety}
+                  onChange={(e) => setAncestorForm({ ...ancestorForm, variety: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <input
+                placeholder="Genotype (e.g. aa BB CC Dd ee)"
+                value={ancestorForm.genotype}
+                onChange={(e) => setAncestorForm({ ...ancestorForm, genotype: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  placeholder="ARBA Reg #"
+                  value={ancestorForm.registrationNumber}
+                  onChange={(e) => setAncestorForm({ ...ancestorForm, registrationNumber: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+                <input
+                  placeholder="GC #"
+                  value={ancestorForm.gcNumber}
+                  onChange={(e) => setAncestorForm({ ...ancestorForm, gcNumber: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAncestorTarget(null)}
+                  className="px-4 py-2 rounded-xl border border-stone-300 text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+                >
+                  Save Ancestor
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

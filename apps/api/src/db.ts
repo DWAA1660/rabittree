@@ -1,0 +1,245 @@
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type DB = Database.Database;
+
+export function createDatabase(dbPath: string): DB {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const db = new Database(dbPath);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  runMigrations(db);
+  return db;
+}
+
+export function runMigrations(db: DB): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      owner_name TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS rabbitry_settings (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      prefix TEXT NOT NULL DEFAULT '',
+      arba_number TEXT NOT NULL DEFAULT '',
+      owner_name TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      website TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      weight_unit TEXT NOT NULL DEFAULT 'lbs_oz',
+      currency TEXT NOT NULL DEFAULT 'USD',
+      public_profile_enabled INTEGER NOT NULL DEFAULT 1,
+      calendar_token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS rabbits (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      prefix TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL,
+      tattoo TEXT NOT NULL DEFAULT '',
+      registration_number TEXT NOT NULL DEFAULT '',
+      gc_number TEXT NOT NULL DEFAULT '',
+      sex TEXT NOT NULL DEFAULT 'unknown',
+      breed TEXT NOT NULL DEFAULT '',
+      variety TEXT NOT NULL DEFAULT '',
+      genotype TEXT NOT NULL DEFAULT '',
+      dob TEXT,
+      acquired_date TEXT,
+      weight_grams REAL,
+      cage TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      origin TEXT NOT NULL DEFAULT 'born_here',
+      sire_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      dam_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      litter_id TEXT,
+      price_cents INTEGER,
+      is_public_for_sale INTEGER NOT NULL DEFAULT 0,
+      photo_url TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      share_token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rabbits_user ON rabbits(user_id);
+    CREATE INDEX IF NOT EXISTS idx_rabbits_sire ON rabbits(sire_id);
+    CREATE INDEX IF NOT EXISTS idx_rabbits_dam ON rabbits(dam_id);
+    CREATE INDEX IF NOT EXISTS idx_rabbits_tattoo ON rabbits(user_id, tattoo);
+
+    CREATE TABLE IF NOT EXISTS weight_logs (
+      id TEXT PRIMARY KEY,
+      rabbit_id TEXT NOT NULL REFERENCES rabbits(id) ON DELETE CASCADE,
+      weight_grams REAL NOT NULL,
+      recorded_at TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_weight_logs_rabbit ON weight_logs(rabbit_id, recorded_at);
+
+    CREATE TABLE IF NOT EXISTS breed_chain_templates (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      steps_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chains_user ON breed_chain_templates(user_id);
+
+    CREATE TABLE IF NOT EXISTS litters (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code TEXT NOT NULL,
+      sire_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      dam_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      sire_name_snapshot TEXT NOT NULL DEFAULT '',
+      dam_name_snapshot TEXT NOT NULL DEFAULT '',
+      breed TEXT NOT NULL DEFAULT '',
+      bred_date TEXT NOT NULL,
+      fall_offs INTEGER NOT NULL DEFAULT 2,
+      palpation_date TEXT,
+      palpation_result TEXT NOT NULL DEFAULT 'pending',
+      expected_due_date TEXT,
+      kindle_date TEXT,
+      wean_date TEXT,
+      cage TEXT NOT NULL DEFAULT '',
+      born_alive INTEGER NOT NULL DEFAULT 0,
+      born_dead INTEGER NOT NULL DEFAULT 0,
+      fostered_in INTEGER NOT NULL DEFAULT 0,
+      fostered_out INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'bred',
+      chain_template_id TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_litters_user ON litters(user_id);
+
+    CREATE TABLE IF NOT EXISTS kits (
+      id TEXT PRIMARY KEY,
+      litter_id TEXT NOT NULL REFERENCES litters(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL DEFAULT '',
+      tattoo TEXT NOT NULL DEFAULT '',
+      sex TEXT NOT NULL DEFAULT 'unknown',
+      variety TEXT NOT NULL DEFAULT '',
+      genotype TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'growing',
+      current_weight_grams REAL,
+      live_weight_grams REAL,
+      dressed_weight_grams REAL,
+      sale_price_cents INTEGER,
+      promoted_rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_kits_litter ON kits(litter_id);
+
+    CREATE TABLE IF NOT EXISTS kit_weight_logs (
+      id TEXT PRIMARY KEY,
+      kit_id TEXT NOT NULL REFERENCES kits(id) ON DELETE CASCADE,
+      weight_grams REAL NOT NULL,
+      age_days INTEGER,
+      recorded_at TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_kit_weights_kit ON kit_weight_logs(kit_id, recorded_at);
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'chore',
+      due_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      priority TEXT NOT NULL DEFAULT 'normal',
+      recurrence TEXT NOT NULL DEFAULT 'none',
+      rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      litter_id TEXT REFERENCES litters(id) ON DELETE SET NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      completed_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_tasks_user_due ON tasks(user_id, due_date);
+
+    CREATE TABLE IF NOT EXISTS health_records (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rabbit_id TEXT NOT NULL REFERENCES rabbits(id) ON DELETE CASCADE,
+      record_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      date TEXT NOT NULL,
+      medication TEXT NOT NULL DEFAULT '',
+      dosage TEXT NOT NULL DEFAULT '',
+      withdrawal_days INTEGER,
+      follow_up_date TEXT,
+      cost_cents INTEGER,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_health_user ON health_records(user_id, date);
+
+    CREATE TABLE IF NOT EXISTS show_records (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rabbit_id TEXT NOT NULL REFERENCES rabbits(id) ON DELETE CASCADE,
+      show_name TEXT NOT NULL,
+      show_date TEXT NOT NULL,
+      location TEXT NOT NULL DEFAULT '',
+      judge TEXT NOT NULL DEFAULT '',
+      rabbit_class TEXT NOT NULL DEFAULT 'Senior',
+      placement TEXT NOT NULL DEFAULT '',
+      rabbits_in_class INTEGER NOT NULL DEFAULT 1,
+      exhibitors_in_class INTEGER NOT NULL DEFAULT 1,
+      won_leg INTEGER NOT NULL DEFAULT 0,
+      leg_number TEXT NOT NULL DEFAULT '',
+      remarks TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_shows_user ON show_records(user_id, show_date);
+
+    CREATE TABLE IF NOT EXISTS contacts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      rabbitry_name TEXT NOT NULL DEFAULT '',
+      contact_type TEXT NOT NULL DEFAULT 'buyer',
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      location TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_contacts_user ON contacts(user_id);
+
+    CREATE TABLE IF NOT EXISTS transactions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      category TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      date TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      rabbit_id TEXT REFERENCES rabbits(id) ON DELETE SET NULL,
+      litter_id TEXT REFERENCES litters(id) ON DELETE SET NULL,
+      contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_tx_user_date ON transactions(user_id, date);
+  `);
+}

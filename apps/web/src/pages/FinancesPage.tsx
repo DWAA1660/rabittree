@@ -1,0 +1,437 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { DollarSign, Plus, Trash2, Users } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  formatCurrency,
+  type Contact,
+  type Rabbit,
+  type Transaction,
+} from '@rabbittree/shared';
+import { apiFetch } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+
+interface FinanceSummary {
+  incomeCents: number;
+  expenseCents: number;
+  netCents: number;
+  byMonth: Array<{ month: string; incomeCents: number; expenseCents: number }>;
+  byBreeder: Array<{ rabbitId: string; rabbitName: string; tattoo: string; incomeCents: number; expenseCents: number }>;
+}
+
+export function FinancesPage() {
+  const { settings } = useAuth();
+  const [tab, setTab] = useState<'ledger' | 'roi' | 'contacts'>('ledger');
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [summary, setSummary] = useState<FinanceSummary | null>(null);
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [rabbits, setRabbits] = useState<Rabbit[]>([]);
+
+  const [txForm, setTxForm] = useState({
+    type: 'expense' as 'income' | 'expense',
+    category: EXPENSE_CATEGORIES[0],
+    amountDollars: '',
+    date: new Date().toISOString().slice(0, 10),
+    description: '',
+    rabbitId: '',
+    contactId: '',
+  });
+
+  const [contactForm, setContactForm] = useState({
+    name: '',
+    rabbitryName: '',
+    contactType: 'buyer' as Contact['contactType'],
+    email: '',
+    phone: '',
+    location: '',
+    notes: '',
+  });
+
+  async function load() {
+    const [tx, sum, cnt, rab] = await Promise.all([
+      apiFetch<Transaction[]>('/finances/transactions'),
+      apiFetch<FinanceSummary>('/finances/summary'),
+      apiFetch<Contact[]>('/contacts'),
+      apiFetch<Rabbit[]>('/rabbits'),
+    ]);
+    setTransactions(tx);
+    setSummary(sum);
+    setContacts(cnt);
+    setRabbits(rab);
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleAddTx(e: React.FormEvent) {
+    e.preventDefault();
+    const amountCents = Math.round(Number(txForm.amountDollars) * 100);
+    if (!amountCents || amountCents <= 0) return;
+    await apiFetch('/finances/transactions', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: txForm.type,
+        category: txForm.category,
+        amountCents,
+        date: txForm.date,
+        description: txForm.description,
+        rabbitId: txForm.rabbitId || null,
+        contactId: txForm.contactId || null,
+      }),
+    });
+    setTxForm((f) => ({ ...f, amountDollars: '', description: '' }));
+    load();
+  }
+
+  async function handleAddContact(e: React.FormEvent) {
+    e.preventDefault();
+    await apiFetch('/contacts', {
+      method: 'POST',
+      body: JSON.stringify(contactForm),
+    });
+    setContactForm({ name: '', rabbitryName: '', contactType: 'buyer', email: '', phone: '', location: '', notes: '' });
+    load();
+  }
+
+  const chartData = (summary?.byMonth || []).map((m) => ({
+    month: m.month,
+    Income: Number((m.incomeCents / 100).toFixed(2)),
+    Expenses: Number((m.expenseCents / 100).toFixed(2)),
+  }));
+
+  const categories = txForm.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[#1C241E]">Finances & Contacts CRM</h1>
+        <p className="text-sm text-stone-600">
+          Track rabbitry revenue, feed & show expenses, per-breeder profitability, and buyer/supplier contacts.
+        </p>
+      </div>
+
+      {/* Totals Strip */}
+      {summary && (
+        <div className="grid grid-cols-3 gap-4">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
+            <div className="text-xs font-semibold uppercase text-stone-500">Total Income</div>
+            <div className="text-2xl font-bold text-emerald-700 mt-1">
+              {formatCurrency(summary.incomeCents, settings?.currency)}
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
+            <div className="text-xs font-semibold uppercase text-stone-500">Total Expenses</div>
+            <div className="text-2xl font-bold text-red-600 mt-1">
+              {formatCurrency(summary.expenseCents, settings?.currency)}
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
+            <div className="text-xs font-semibold uppercase text-stone-500">Net Profit</div>
+            <div className={`text-2xl font-bold mt-1 ${summary.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+              {formatCurrency(summary.netCents, settings?.currency)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="flex gap-1.5">
+        <button
+          onClick={() => setTab('ledger')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            tab === 'ledger' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+          }`}
+        >
+          Income & Expense Ledger
+        </button>
+        <button
+          onClick={() => setTab('roi')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            tab === 'roi' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+          }`}
+        >
+          Charts & Breeder ROI
+        </button>
+        <button
+          onClick={() => setTab('contacts')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+            tab === 'contacts' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
+          }`}
+        >
+          Contacts & Waitlist ({contacts.length})
+        </button>
+      </div>
+
+      {/* Ledger Tab */}
+      {tab === 'ledger' && (
+        <div className="grid lg:grid-cols-3 gap-6">
+          <form onSubmit={handleAddTx} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+            <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
+              <DollarSign className="w-4 h-4 text-[#1B4332]" /> Record Transaction
+            </div>
+            <div className="grid grid-cols-2 bg-stone-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setTxForm({ ...txForm, type: 'income', category: INCOME_CATEGORIES[0] })}
+                className={`py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                  txForm.type === 'income' ? 'bg-emerald-600 text-white' : 'text-stone-600'
+                }`}
+              >
+                + Income
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxForm({ ...txForm, type: 'expense', category: EXPENSE_CATEGORIES[0] })}
+                className={`py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                  txForm.type === 'expense' ? 'bg-red-600 text-white' : 'text-stone-600'
+                }`}
+              >
+                - Expense
+              </button>
+            </div>
+            <select
+              value={txForm.category}
+              onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+            >
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                placeholder="Amount ($)"
+                value={txForm.amountDollars}
+                onChange={(e) => setTxForm({ ...txForm, amountDollars: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+              <input
+                type="date"
+                required
+                value={txForm.date}
+                onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+            <input
+              placeholder="Description (e.g. 50lb pellets, kit sale)"
+              value={txForm.description}
+              onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+            />
+            <select
+              value={txForm.rabbitId}
+              onChange={(e) => setTxForm({ ...txForm, rabbitId: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+            >
+              <option value="">Link to Rabbit (optional)</option>
+              {rabbits.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} {r.tattoo ? `(${r.tattoo})` : ''}
+                </option>
+              ))}
+            </select>
+            <select
+              value={txForm.contactId}
+              onChange={(e) => setTxForm({ ...txForm, contactId: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+            >
+              <option value="">Link to Contact (optional)</option>
+              {contacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.contactType})
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Save Entry
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+            {transactions.map((t) => (
+              <div key={t.id} className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-semibold text-sm text-[#1C241E]">{t.description || t.category}</div>
+                  <div className="text-xs text-stone-500 flex flex-wrap gap-2 mt-0.5">
+                    <span>{t.date}</span>
+                    <span>• {t.category}</span>
+                    {t.rabbitName && <span>• 🐇 {t.rabbitName}</span>}
+                    {t.contactName && <span>• 👤 {t.contactName}</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className={`font-bold text-sm ${t.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>
+                    {t.type === 'income' ? '+' : '-'}
+                    {formatCurrency(t.amountCents, settings?.currency)}
+                  </span>
+                  <button
+                    onClick={async () => {
+                      await apiFetch(`/finances/transactions/${t.id}`, { method: 'DELETE' });
+                      load();
+                    }}
+                    className="text-stone-300 hover:text-red-500 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Charts & Per-Breeder ROI Tab */}
+      {tab === 'roi' && summary && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-4">Monthly Cash Flow</h2>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} unit="$" />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey="Income" fill="#2D6A4F" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Expenses" fill="#DC2626" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+            <h2 className="font-bold text-base mb-3">Per-Breeder Profitability Breakdown</h2>
+            {summary.byBreeder.length === 0 ? (
+              <p className="text-sm text-stone-500">Link transactions to rabbits to see breeder ROI here.</p>
+            ) : (
+              <div className="divide-y divide-stone-100">
+                {summary.byBreeder.map((b) => {
+                  const net = b.incomeCents - b.expenseCents;
+                  return (
+                    <div key={b.rabbitId} className="py-3 flex items-center justify-between text-sm">
+                      <Link to={`/rabbits/${b.rabbitId}`} className="font-semibold text-[#1B4332] hover:underline">
+                        {b.rabbitName} {b.tattoo ? `(${b.tattoo})` : ''}
+                      </Link>
+                      <div className="flex gap-4 text-xs">
+                        <span className="text-emerald-700">+{formatCurrency(b.incomeCents, settings?.currency)}</span>
+                        <span className="text-red-600">-{formatCurrency(b.expenseCents, settings?.currency)}</span>
+                        <span className={`font-bold ${net >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                          Net: {formatCurrency(net, settings?.currency)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Contacts CRM Tab */}
+      {tab === 'contacts' && (
+        <div className="grid lg:grid-cols-3 gap-6">
+          <form onSubmit={handleAddContact} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+            <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
+              <Users className="w-4 h-4 text-[#1B4332]" /> Add Contact
+            </div>
+            <input
+              required
+              placeholder="Contact Name *"
+              value={contactForm.name}
+              onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                placeholder="Rabbitry / Business"
+                value={contactForm.rabbitryName}
+                onChange={(e) => setContactForm({ ...contactForm, rabbitryName: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+              <select
+                value={contactForm.contactType}
+                onChange={(e) => setContactForm({ ...contactForm, contactType: e.target.value as any })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+              >
+                <option value="buyer">Buyer</option>
+                <option value="waitlist">Waitlist Lead</option>
+                <option value="breeder">Fellow Breeder</option>
+                <option value="supplier">Feed / Supply</option>
+                <option value="vet">Veterinarian</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <input
+              placeholder="Email"
+              value={contactForm.email}
+              onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                placeholder="Phone"
+                value={contactForm.phone}
+                onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+              <input
+                placeholder="City / State"
+                value={contactForm.location}
+                onChange={(e) => setContactForm({ ...contactForm, location: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Waitlist preferences or notes..."
+              value={contactForm.notes}
+              onChange={(e) => setContactForm({ ...contactForm, notes: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+            >
+              Save Contact
+            </button>
+          </form>
+
+          <div className="lg:col-span-2 grid sm:grid-cols-2 gap-3 h-fit">
+            {contacts.map((c) => (
+              <div key={c.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-1.5">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="font-bold text-sm text-[#1C241E]">{c.name}</div>
+                    {c.rabbitryName && <div className="text-xs text-stone-500">{c.rabbitryName}</div>}
+                  </div>
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
+                    {c.contactType}
+                  </span>
+                </div>
+                <div className="text-xs text-stone-600 space-y-0.5">
+                  {c.email && <div>{c.email}</div>}
+                  {c.phone && <div>{c.phone}</div>}
+                  {c.location && <div>{c.location}</div>}
+                </div>
+                {c.notes && <p className="text-xs text-stone-500 pt-1">{c.notes}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

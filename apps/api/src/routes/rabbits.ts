@@ -1,0 +1,477 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Router } from 'express';
+import multer from 'multer';
+import {
+  analyzePedigree,
+  buildPedigreeTree,
+  buildVirtualOffspringPedigree,
+  predictOffspringColors,
+  rabbitCreateSchema,
+  rabbitUpdateSchema,
+  type Rabbit,
+} from '@rabbittree/shared';
+import type { DB } from '../db.js';
+import { config } from '../config.js';
+import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
+import { mapHealth, mapLitter, mapRabbit, mapShow, mapWeightLog } from '../mappers.js';
+
+function loadUserRabbitMap(db: DB, userId: string): Map<string, Rabbit> {
+  const rows = db.prepare(`
+    SELECT r.*,
+      (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
+    FROM rabbits r
+    WHERE r.user_id = ?
+  `).all(userId);
+  return new Map(rows.map((row: any) => [row.id, mapRabbit(row)]));
+}
+
+export function createRabbitsRouter(db: DB): Router {
+  const router = Router();
+  router.use(requireAuth);
+
+  fs.mkdirSync(config.uploadsDir, { recursive: true });
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => cb(null, config.uploadsDir),
+      filename: (_req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+        cb(null, `${newId('img')}${ext}`);
+      },
+    }),
+    limits: { fileSize: 8 * 1024 * 1024 },
+  });
+
+  // List rabbits with optional filters
+  router.get('/rabbits', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const { status, sex, breed, q, includeExternal } = req.query;
+
+    const conditions = ['r.user_id = ?'];
+    const params: any[] = [uid];
+
+    if (includeExternal !== 'true') {
+      conditions.push("r.origin != 'external'");
+    }
+    if (status && status !== 'all') {
+      conditions.push('r.status = ?');
+      params.push(String(status));
+    }
+    if (sex && sex !== 'all') {
+      conditions.push('r.sex = ?');
+      params.push(String(sex));
+    }
+    if (breed && breed !== 'all') {
+      conditions.push('r.breed = ?');
+      params.push(String(breed));
+    }
+    if (q) {
+      const like = `%${String(q).trim()}%`;
+      conditions.push('(r.name LIKE ? OR r.prefix LIKE ? OR r.tattoo LIKE ? OR r.breed LIKE ? OR r.variety LIKE ? OR r.cage LIKE ?)');
+      params.push(like, like, like, like, like, like);
+    }
+
+    const rows = db.prepare(`
+      SELECT r.*,
+        s.name as sire_name,
+        d.name as dam_name,
+        (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
+      FROM rabbits r
+      LEFT JOIN rabbits s ON s.id = r.sire_id
+      LEFT JOIN rabbits d ON d.id = r.dam_id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY
+        CASE r.status WHEN 'active' THEN 0 WHEN 'junior' THEN 1 WHEN 'for_sale' THEN 2 ELSE 3 END,
+        r.name ASC
+    `).all(...params);
+
+    res.json(rows.map(mapRabbit));
+  });
+
+  // Lookup rabbit by QR code / tattoo / id
+  router.get('/rabbits/lookup', (req: AuthRequest, res) => {
+    const code = String(req.query.code || '').trim();
+    if (!code) {
+      res.status(400).json({ error: 'Code is required' });
+      return;
+    }
+    // Extract id if a full URL was scanned (e.g. https://.../rabbits/rab_xxx)
+    const idMatch = code.match(/rabbits\/(rab_[a-zA-Z0-9]+)/);
+    const lookupKey = idMatch ? idMatch[1] : code;
+
+    const row = db.prepare(`
+      SELECT r.*, s.name as sire_name, d.name as dam_name
+      FROM rabbits r
+      LEFT JOIN rabbits s ON s.id = r.sire_id
+      LEFT JOIN rabbits d ON d.id = r.dam_id
+      WHERE r.user_id = ? AND (r.id = ? OR LOWER(r.tattoo) = LOWER(?) OR r.share_token = ?)
+      LIMIT 1
+    `).get(req.userId, lookupKey, lookupKey, lookupKey);
+
+    if (!row) {
+      res.status(404).json({ error: 'No rabbit matched that QR code or tattoo' });
+      return;
+    }
+    res.json(mapRabbit(row));
+  });
+
+  // Test-Mating simulator (projected pedigree, Wright COI %, Punnett color predictions)
+  router.get('/pedigrees/test-mate', (req: AuthRequest, res) => {
+    const sireId = String(req.query.sireId || '');
+    const damId = String(req.query.damId || '');
+    if (!sireId || !damId) {
+      res.status(400).json({ error: 'sireId and damId are required' });
+      return;
+    }
+
+    const map = loadUserRabbitMap(db, req.userId!);
+    const sire = map.get(sireId);
+    const dam = map.get(damId);
+    if (!sire || !dam) {
+      res.status(404).json({ error: 'Sire or dam not found' });
+      return;
+    }
+
+    const pedigree = buildVirtualOffspringPedigree(sireId, damId, map, 4);
+    const analysis = analyzePedigree(sireId, damId, map, 6);
+    const predictedColors = predictOffspringColors(sire.genotype, dam.genotype);
+
+    res.json({
+      sire,
+      dam,
+      pedigree,
+      analysis,
+      predictedColors,
+    });
+  });
+
+  // Import a pedigree JSON tree (from another RabbitTree user / transfer export)
+  router.post('/pedigrees/import', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const rootNode = req.body?.pedigree;
+    if (!rootNode || !rootNode.name) {
+      res.status(400).json({ error: 'Valid pedigree JSON payload is required' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const insertStmt = db.prepare(`
+      INSERT INTO rabbits (
+        id, user_id, prefix, name, tattoo, registration_number, gc_number,
+        sex, breed, variety, genotype, dob, weight_grams, status, origin,
+        sire_id, dam_id, notes, share_token, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const tx = db.transaction(() => {
+      function importNode(node: any, isRoot: boolean): string | null {
+        if (!node || !node.name) return null;
+        const sireId = node.sire ? importNode(node.sire, false) : null;
+        const damId = node.dam ? importNode(node.dam, false) : null;
+        const id = newId('rab');
+        insertStmt.run(
+          id,
+          uid,
+          node.prefix || '',
+          node.name,
+          node.tattoo || '',
+          node.registrationNumber || '',
+          node.gcNumber || '',
+          node.sex || 'unknown',
+          node.breed || '',
+          node.variety || '',
+          node.genotype || '',
+          node.dob || null,
+          node.weightGrams ?? null,
+          isRoot ? 'active' : 'archived',
+          isRoot ? 'purchased' : 'external',
+          sireId,
+          damId,
+          isRoot ? 'Imported via pedigree transfer' : 'Imported ancestor',
+          newToken(),
+          now,
+          now
+        );
+        return id;
+      }
+      return importNode(rootNode, true);
+    });
+
+    const createdId = tx();
+    const row = db.prepare('SELECT * FROM rabbits WHERE id = ?').get(createdId);
+    res.status(201).json(mapRabbit(row));
+  });
+
+  // Create rabbit
+  router.post('/rabbits', (req: AuthRequest, res) => {
+    const parsed = rabbitCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid rabbit data', details: parsed.error.flatten() });
+      return;
+    }
+
+    const d = parsed.data;
+    const id = newId('rab');
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO rabbits (
+        id, user_id, prefix, name, tattoo, registration_number, gc_number,
+        sex, breed, variety, genotype, dob, acquired_date, weight_grams,
+        cage, status, origin, sire_id, dam_id, litter_id, price_cents,
+        is_public_for_sale, notes, share_token, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, req.userId, d.prefix, d.name, d.tattoo, d.registrationNumber, d.gcNumber,
+      d.sex, d.breed, d.variety, d.genotype, d.dob, d.acquiredDate, d.weightGrams,
+      d.cage, d.status, d.origin, d.sireId, d.damId, d.litterId, d.priceCents,
+      d.isPublicForSale ? 1 : 0, d.notes, newToken(), now, now
+    );
+
+    if (d.weightGrams && d.weightGrams > 0) {
+      db.prepare('INSERT INTO weight_logs (id, rabbit_id, weight_grams, recorded_at, notes) VALUES (?, ?, ?, ?, ?)')
+        .run(newId('wgt'), id, d.weightGrams, now.slice(0, 10), 'Initial recorded weight');
+    }
+
+    const row = db.prepare('SELECT * FROM rabbits WHERE id = ?').get(id);
+    res.status(201).json(mapRabbit(row));
+  });
+
+  // Get single rabbit with full related details (weights, litters, health, shows, financials)
+  router.get('/rabbits/:id', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const row = db.prepare(`
+      SELECT r.*, s.name as sire_name, d.name as dam_name,
+        (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
+      FROM rabbits r
+      LEFT JOIN rabbits s ON s.id = r.sire_id
+      LEFT JOIN rabbits d ON d.id = r.dam_id
+      WHERE r.id = ? AND r.user_id = ?
+    `).get(req.params.id, uid);
+
+    if (!row) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+
+    const rabbit = mapRabbit(row);
+    const weights = db.prepare('SELECT * FROM weight_logs WHERE rabbit_id = ? ORDER BY recorded_at ASC').all(rabbit.id).map(mapWeightLog);
+    const litters = db.prepare(`
+      SELECT l.*,
+        (SELECT COUNT(*) FROM kits k WHERE k.litter_id = l.id) as kits_count
+      FROM litters l
+      WHERE l.user_id = ? AND (l.sire_id = ? OR l.dam_id = ?)
+      ORDER BY l.bred_date DESC
+    `).all(uid, rabbit.id, rabbit.id).map(mapLitter);
+    const health = db.prepare('SELECT * FROM health_records WHERE rabbit_id = ? AND user_id = ? ORDER BY date DESC').all(rabbit.id, uid).map(mapHealth);
+    const shows = db.prepare('SELECT * FROM show_records WHERE rabbit_id = ? AND user_id = ? ORDER BY show_date DESC').all(rabbit.id, uid).map(mapShow);
+    const financials = db.prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END), 0) as incomeCents,
+        COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END), 0) as expenseCents
+      FROM transactions WHERE user_id = ? AND rabbit_id = ?
+    `).get(uid, rabbit.id) as any;
+
+    const offspring = db.prepare(`
+      SELECT * FROM rabbits WHERE user_id = ? AND (sire_id = ? OR dam_id = ?) ORDER BY dob DESC
+    `).all(uid, rabbit.id, rabbit.id).map(mapRabbit);
+
+    res.json({
+      rabbit,
+      weights,
+      litters,
+      health,
+      shows,
+      offspring,
+      financials: {
+        incomeCents: Number(financials.incomeCents || 0),
+        expenseCents: Number(financials.expenseCents || 0),
+        netCents: Number(financials.incomeCents || 0) - Number(financials.expenseCents || 0),
+      },
+    });
+  });
+
+  // Update rabbit
+  router.put('/rabbits/:id', (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+
+    const parsed = rabbitUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid update payload', details: parsed.error.flatten() });
+      return;
+    }
+
+    const d = parsed.data;
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      UPDATE rabbits SET
+        prefix = ?, name = ?, tattoo = ?, registration_number = ?, gc_number = ?,
+        sex = ?, breed = ?, variety = ?, genotype = ?, dob = ?, acquired_date = ?,
+        weight_grams = ?, cage = ?, status = ?, origin = ?, sire_id = ?, dam_id = ?,
+        price_cents = ?, is_public_for_sale = ?, notes = ?, updated_at = ?
+      WHERE id = ? AND user_id = ?
+    `).run(
+      d.prefix ?? existing.prefix,
+      d.name ?? existing.name,
+      d.tattoo ?? existing.tattoo,
+      d.registrationNumber ?? existing.registration_number,
+      d.gcNumber ?? existing.gc_number,
+      d.sex ?? existing.sex,
+      d.breed ?? existing.breed,
+      d.variety ?? existing.variety,
+      d.genotype ?? existing.genotype,
+      d.dob !== undefined ? d.dob : existing.dob,
+      d.acquiredDate !== undefined ? d.acquiredDate : existing.acquired_date,
+      d.weightGrams !== undefined ? d.weightGrams : existing.weight_grams,
+      d.cage ?? existing.cage,
+      d.status ?? existing.status,
+      d.origin ?? existing.origin,
+      d.sireId !== undefined ? d.sireId : existing.sire_id,
+      d.damId !== undefined ? d.damId : existing.dam_id,
+      d.priceCents !== undefined ? d.priceCents : existing.price_cents,
+      d.isPublicForSale === undefined ? existing.is_public_for_sale : d.isPublicForSale ? 1 : 0,
+      d.notes ?? existing.notes,
+      now,
+      req.params.id,
+      req.userId
+    );
+
+    const updated = db.prepare('SELECT * FROM rabbits WHERE id = ?').get(req.params.id);
+    res.json(mapRabbit(updated));
+  });
+
+  // Delete rabbit
+  router.delete('/rabbits/:id', (req: AuthRequest, res) => {
+    const info = db.prepare('DELETE FROM rabbits WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
+    if (info.changes === 0) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // Upload photo
+  router.post('/rabbits/:id/photo', upload.single('photo'), (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    if (!existing) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Photo file is required' });
+      return;
+    }
+    const photoUrl = `/uploads/${req.file.filename}`;
+    db.prepare('UPDATE rabbits SET photo_url = ?, updated_at = ? WHERE id = ?')
+      .run(photoUrl, new Date().toISOString(), req.params.id);
+    res.json({ photoUrl });
+  });
+
+  // Log weight
+  router.post('/rabbits/:id/weights', (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    if (!existing) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    const weightGrams = Number(req.body?.weightGrams);
+    if (!weightGrams || weightGrams <= 0) {
+      res.status(400).json({ error: 'Valid weightGrams is required' });
+      return;
+    }
+    const recordedAt = String(req.body?.recordedAt || new Date().toISOString().slice(0, 10));
+    const notes = String(req.body?.notes || '');
+    const id = newId('wgt');
+
+    db.prepare('INSERT INTO weight_logs (id, rabbit_id, weight_grams, recorded_at, notes) VALUES (?, ?, ?, ?, ?)')
+      .run(id, req.params.id, weightGrams, recordedAt, notes);
+
+    // Keep rabbit's current weight synced to latest log
+    db.prepare('UPDATE rabbits SET weight_grams = ?, updated_at = ? WHERE id = ?')
+      .run(weightGrams, new Date().toISOString(), req.params.id);
+
+    const row = db.prepare('SELECT * FROM weight_logs WHERE id = ?').get(id);
+    res.status(201).json(mapWeightLog(row));
+  });
+
+  // Get multi-generation pedigree + COI analysis (up to 8 generations)
+  router.get('/rabbits/:id/pedigree', (req: AuthRequest, res) => {
+    const generations = Math.min(8, Math.max(2, Number(req.query.generations || 4)));
+    const map = loadUserRabbitMap(db, req.userId!);
+    const root = map.get(String(req.params.id));
+    if (!root) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    const tree = buildPedigreeTree(root.id, map, generations);
+    const analysis = analyzePedigree(root.sireId, root.damId, map, 6);
+    res.json({ tree, analysis, shareToken: root.shareToken });
+  });
+
+  // Quick-add or link an ancestor directly from an empty pedigree slot
+  router.post('/rabbits/:id/parent', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const child = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
+    if (!child) {
+      res.status(404).json({ error: 'Target rabbit not found' });
+      return;
+    }
+
+    const role = req.body?.role;
+    if (role !== 'sire' && role !== 'dam') {
+      res.status(400).json({ error: 'role must be "sire" or "dam"' });
+      return;
+    }
+
+    let parentId = req.body?.existingParentId as string | undefined;
+    if (!parentId) {
+      const name = String(req.body?.name || '').trim();
+      if (!name) {
+        res.status(400).json({ error: 'Ancestor name is required' });
+        return;
+      }
+      parentId = newId('rab');
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO rabbits (
+          id, user_id, prefix, name, tattoo, registration_number, gc_number,
+          sex, breed, variety, genotype, dob, weight_grams, status, origin,
+          notes, share_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        parentId, uid,
+        String(req.body?.prefix || ''),
+        name,
+        String(req.body?.tattoo || ''),
+        String(req.body?.registrationNumber || ''),
+        String(req.body?.gcNumber || ''),
+        role === 'sire' ? 'buck' : 'doe',
+        String(req.body?.breed || child.breed || ''),
+        String(req.body?.variety || ''),
+        String(req.body?.genotype || ''),
+        req.body?.dob || null,
+        req.body?.weightGrams ? Number(req.body.weightGrams) : null,
+        'archived',
+        'external',
+        'Added directly on pedigree tree',
+        newToken(),
+        now,
+        now
+      );
+    }
+
+    const col = role === 'sire' ? 'sire_id' : 'dam_id';
+    db.prepare(`UPDATE rabbits SET ${col} = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+      .run(parentId, new Date().toISOString(), child.id, uid);
+
+    const parent = db.prepare('SELECT * FROM rabbits WHERE id = ?').get(parentId);
+    res.status(201).json(mapRabbit(parent));
+  });
+
+  return router;
+}
