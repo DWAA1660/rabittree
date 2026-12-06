@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Baby, Plus, X } from 'lucide-react';
-import type { BreedChainTemplate, Litter, Rabbit } from '@rabbittree/shared';
+import { addDays, getSpeciesTerms, type BreedChainTemplate, type Litter, type Rabbit, type Species } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
 export function LittersPage() {
+  const { settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [litters, setLitters] = useState<Litter[]>([]);
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
@@ -13,7 +15,11 @@ export function LittersPage() {
   const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
   const [banner, setBanner] = useState('');
 
+  const defaultSpecies: Species = settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit';
+  const terms = getSpeciesTerms(settings?.speciesMode);
+
   const [form, setForm] = useState({
+    species: defaultSpecies as Species,
     sireId: '',
     damId: '',
     bredDate: new Date().toISOString().slice(0, 10),
@@ -47,6 +53,7 @@ export function LittersPage() {
     const res = await apiFetch<{ litter: Litter; generatedTasksCount: number }>('/litters', {
       method: 'POST',
       body: JSON.stringify({
+        species: form.species,
         sireId: form.sireId || null,
         damId: form.damId || null,
         bredDate: form.bredDate,
@@ -62,16 +69,20 @@ export function LittersPage() {
     load();
   }
 
-  const bucks = rabbits.filter((r) => r.sex === 'buck');
-  const does = rabbits.filter((r) => r.sex === 'doe');
+  const bucks = rabbits.filter((r) => r.sex === 'buck' && (form.species ? r.species === form.species : true));
+  const does = rabbits.filter((r) => r.sex === 'doe' && (form.species ? r.species === form.species : true));
+  const formTerms = getSpeciesTerms(form.species);
+  const projectedDue = form.bredDate ? addDays(form.bredDate, form.species === 'cavy' ? 68 : 31) : '';
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Litters & Breedings</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">
+            Litters &amp; {settings?.speciesMode === 'cavies' ? 'Pups' : 'Breedings'}
+          </h1>
           <p className="text-sm text-stone-600">
-            Track conception, palpation, kindling, kit growth curves, harvest dress-out, and promotions.
+            Track conception, gestation ({terms.gestationDays}-day{settings?.speciesMode === 'both' ? ' rabbit / 68-day cavy' : ''}), {terms.offspringPlural.toLowerCase()} growth curves, and promotions.
           </p>
         </div>
         <button
@@ -119,14 +130,21 @@ export function LittersPage() {
               className="bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:shadow-md transition p-4 space-y-2.5"
             >
               <div className="flex items-center justify-between">
-                <span className="font-bold text-base text-[#1C241E]">{l.code}</span>
+                <span className="font-bold text-base text-[#1C241E]">
+                  {l.species === 'cavy' ? '🐹 ' : ''}{l.code}
+                </span>
                 <span className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
                   {l.status}
                 </span>
               </div>
               <div className="text-sm font-medium text-stone-700">
-                <span className="text-blue-700">{l.sireNameSnapshot || 'Unknown Buck'}</span> ×{' '}
-                <span className="text-rose-700">{l.damNameSnapshot || 'Unknown Doe'}</span>
+                <span className="text-blue-700">
+                  {l.sireNameSnapshot || (l.species === 'cavy' ? 'Unknown Boar' : 'Unknown Buck')}
+                </span>{' '}
+                ×{' '}
+                <span className="text-rose-700">
+                  {l.damNameSnapshot || (l.species === 'cavy' ? 'Unknown Sow' : 'Unknown Doe')}
+                </span>
               </div>
               <div className="text-xs text-stone-500">
                 {l.breed || 'Mixed'} {l.cage ? `• Cage ${l.cage}` : ''}
@@ -137,13 +155,15 @@ export function LittersPage() {
                   <div className="font-semibold text-stone-800">{l.bredDate}</div>
                 </div>
                 <div>
-                  <div className="text-stone-400">{l.kindleDate ? 'Kindled' : 'Due Date'}</div>
+                  <div className="text-stone-400">
+                    {l.kindleDate ? (l.species === 'cavy' ? 'Birthed' : 'Kindled') : 'Due Date'}
+                  </div>
                   <div className="font-semibold text-stone-800">{l.kindleDate || l.expectedDueDate || '—'}</div>
                 </div>
                 <div>
-                  <div className="text-stone-400">Kits</div>
+                  <div className="text-stone-400">{l.species === 'cavy' ? 'Pups' : 'Kits'}</div>
                   <div className="font-semibold text-stone-800">
-                    {l.kindleDate ? `${l.aliveCount ?? l.bornAlive} alive` : `${l.fallOffs} fall-offs`}
+                    {l.kindleDate ? `${l.aliveCount ?? l.bornAlive} alive` : `${l.fallOffs} matings`}
                   </div>
                 </div>
               </div>
@@ -166,16 +186,50 @@ export function LittersPage() {
               </button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'rabbit', label: '🐇 Rabbit (31-day gestation)' },
+                  { id: 'cavy', label: '🐹 Cavy (68-day gestation)' },
+                ].map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() => {
+                      const nextSp = sp.id as Species;
+                      const matchingChain =
+                        nextSp === 'cavy'
+                          ? chains.find((c) => c.name.toLowerCase().includes('cavy'))
+                          : chains.find((c) => c.isDefault && !c.name.toLowerCase().includes('cavy')) || chains[0];
+                      setForm((f) => ({
+                        ...f,
+                        species: nextSp,
+                        sireId: '',
+                        damId: '',
+                        chainTemplateId: matchingChain?.id || f.chainTemplateId,
+                      }));
+                    }}
+                    className={`py-2 px-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                      form.species === sp.id
+                        ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                        : 'bg-white text-stone-700 border-stone-300'
+                    }`}
+                  >
+                    {sp.label}
+                  </button>
+                ))}
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-blue-700 mb-1">Sire (Buck)</label>
+                  <label className="block text-xs font-semibold text-blue-700 mb-1">
+                    Sire ({formTerms.maleLabel})
+                  </label>
                   <select
                     required
                     value={form.sireId}
                     onChange={(e) => setForm({ ...form, sireId: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                   >
-                    <option value="">Select buck...</option>
+                    <option value="">Select {formTerms.maleLabel.toLowerCase()}...</option>
                     {bucks.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name} {b.tattoo ? `(${b.tattoo})` : ''}
@@ -184,14 +238,16 @@ export function LittersPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-rose-700 mb-1">Dam (Doe)</label>
+                  <label className="block text-xs font-semibold text-rose-700 mb-1">
+                    Dam ({formTerms.femaleLabel})
+                  </label>
                   <select
                     required
                     value={form.damId}
                     onChange={(e) => setForm({ ...form, damId: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                   >
-                    <option value="">Select doe...</option>
+                    <option value="">Select {formTerms.femaleLabel.toLowerCase()}...</option>
                     {does.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.name} {d.tattoo ? `(${d.tattoo})` : ''}
@@ -200,6 +256,12 @@ export function LittersPage() {
                   </select>
                 </div>
               </div>
+              {projectedDue && (
+                <div className="text-xs px-3 py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] font-medium">
+                  Estimated {form.species === 'cavy' ? 'farrowing / birth' : 'kindling'} date ({formTerms.gestationDays} days):{' '}
+                  <strong>{projectedDue}</strong>
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-3">
                 <div>

@@ -6,6 +6,7 @@ export const registerSchema = z.object({
   ownerName: z.string().min(1).max(100),
   rabbitryName: z.string().min(1).max(120),
   prefix: z.string().max(40).optional().default(''),
+  speciesMode: z.enum(['rabbits', 'cavies', 'both']).optional().default('rabbits'),
   seedDemo: z.boolean().optional().default(false),
 });
 
@@ -17,6 +18,7 @@ export const loginSchema = z.object({
 export const rabbitCreateSchema = z.object({
   prefix: z.string().max(50).optional().default(''),
   name: z.string().min(1).max(100),
+  species: z.enum(['rabbit', 'cavy']).optional().default('rabbit'),
   breederName: z.string().max(120).optional().default(''),
   tattoo: z.string().max(40).optional().default(''),
   registrationNumber: z.string().max(50).optional().default(''),
@@ -48,6 +50,7 @@ export const rabbitUpdateSchema = rabbitCreateSchema.partial();
 
 export const litterCreateSchema = z.object({
   code: z.string().max(40).optional().default(''),
+  species: z.enum(['rabbit', 'cavy']).optional(),
   sireId: z.string().nullable().optional().default(null),
   damId: z.string().nullable().optional().default(null),
   sireNameSnapshot: z.string().max(100).optional().default(''),

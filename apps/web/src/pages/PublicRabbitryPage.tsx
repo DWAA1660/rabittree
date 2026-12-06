@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Pencil,
   Phone,
+  QrCode,
   Send,
   Truck,
   UserCheck,
@@ -21,14 +22,18 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency,
+  formatSexLabel,
   formatWeight,
+  getSpeciesTerms,
   type AvailableRouteSummary,
   type Rabbit,
+  type SpeciesMode,
   type WeightUnit,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
+import { RabbitTreeQrCard } from '../components/RabbitTreeQrCard';
 
 interface PublicForSaleRabbit extends Rabbit {
   effectiveRouteMeetMiles?: number;
@@ -41,6 +46,8 @@ interface PublicRabbitryPayload {
     userId: string;
     name: string;
     slug: string;
+    rabbitreeNumber?: string;
+    speciesMode?: SpeciesMode;
     prefix: string;
     arbaNumber: string;
     ownerName: string;
@@ -74,11 +81,12 @@ interface PublicRabbitryPayload {
 }
 
 export function PublicRabbitryPage() {
-  const { slug } = useParams();
+  const { slug, rtNumber } = useParams();
   const { user } = useAuth();
   const [data, setData] = useState<PublicRabbitryPayload | null>(null);
   const [activeTab, setActiveTab] = useState<'sales' | 'posts'>('sales');
   const [routesModalRabbit, setRoutesModalRabbit] = useState<PublicForSaleRabbit | null>(null);
+  const [showQrModal, setShowQrModal] = useState(false);
   const [error, setError] = useState('');
 
   // Connect state (signed-in breeders)
@@ -96,15 +104,21 @@ export function PublicRabbitryPage() {
   const [msgError, setMsgError] = useState('');
 
   useEffect(() => {
-    if (!slug) return;
-    apiFetch<PublicRabbitryPayload>(`/public/rabbitry/${slug}`)
+    const endpoint = rtNumber
+      ? `/public/rabbitree-number/${encodeURIComponent(rtNumber)}`
+      : slug
+        ? `/public/rabbitry/${encodeURIComponent(slug)}`
+        : null;
+    if (!endpoint) return;
+    setError('');
+    apiFetch<PublicRabbitryPayload>(endpoint)
       .then((res) => {
         setData(res);
         setIsFollowing(Boolean(res.rabbitry.isFollowing));
         setFollowersCount(res.rabbitry.followersCount || 0);
       })
       .catch((e) => setError(e.message));
-  }, [slug]);
+  }, [slug, rtNumber]);
 
   async function handleToggleConnect() {
     if (!data || !user) return;
@@ -169,6 +183,7 @@ export function PublicRabbitryPage() {
   const { rabbitry, availableRabbits, posts = [] } = data;
   const isOwner = Boolean(user && user.id === rabbitry.userId);
   const initials = (rabbitry.name || 'RT').trim().slice(0, 2).toUpperCase();
+  const terms = getSpeciesTerms(rabbitry.speciesMode);
 
   return (
     <div className="min-h-screen bg-[#F6F5F0]">
@@ -222,7 +237,19 @@ export function PublicRabbitryPage() {
                   )}
                 </div>
                 <div className="pb-1 min-w-0">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1C241E] leading-tight">{rabbitry.name}</h1>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1C241E] leading-tight">{rabbitry.name}</h1>
+                    {rabbitry.rabbitreeNumber && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#1B4332] text-white font-mono text-xs font-extrabold tracking-wider">
+                        {rabbitry.rabbitreeNumber}
+                      </span>
+                    )}
+                    {rabbitry.speciesMode && rabbitry.speciesMode !== 'rabbits' && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">
+                        {terms.emoji} {terms.programLabel}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-stone-500 mt-0.5">
                     {rabbitry.ownerName} {rabbitry.prefix ? `• Prefix "${rabbitry.prefix}"` : ''}
                   </div>
@@ -231,6 +258,14 @@ export function PublicRabbitryPage() {
 
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowQrModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700 cursor-pointer"
+                  title="Show scannable RabbitTree QR code"
+                >
+                  <QrCode className="w-3.5 h-3.5 text-[#1B4332]" /> QR Code
+                </button>
                 {isOwner ? (
                   <Link
                     to="/settings"
@@ -384,7 +419,8 @@ export function PublicRabbitryPage() {
                           ) : null}
                         </div>
                         <p className="text-xs text-stone-600 mt-0.5">
-                          {r.breed} • {r.variety} • <span className="capitalize">{r.sex}</span>
+                          {r.species === 'cavy' ? '🐹 ' : ''}
+                          {r.breed} • {r.variety} • <span>{formatSexLabel(r.sex, r.species)}</span>
                         </p>
                         <p className="text-xs text-stone-500 mt-1">
                           {r.dob ? `DOB: ${r.dob}` : ''} {r.weightGrams ? `• ${formatWeight(r.weightGrams, rabbitry.weightUnit)}` : ''}
@@ -649,6 +685,35 @@ export function PublicRabbitryPage() {
             )
           }
         />
+      )}
+      {/* QR Code Share Modal */}
+      {showQrModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-2">
+                <QrCode className="w-5 h-5 text-[#1B4332]" /> {rabbitry.name} — RabbitTree QR
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <RabbitTreeQrCard
+              name={rabbitry.name}
+              slug={rabbitry.slug}
+              rabbitreeNumber={rabbitry.rabbitreeNumber || ''}
+              speciesMode={rabbitry.speciesMode}
+              prefix={rabbitry.prefix}
+              arbaNumber={rabbitry.arbaNumber}
+              location={rabbitry.location}
+              compact
+            />
+          </div>
+        </div>
       )}
     </div>
   );

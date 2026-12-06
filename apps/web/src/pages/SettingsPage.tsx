@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Calendar, Camera, Check, Download, ExternalLink, Navigation, Save, Upload } from 'lucide-react';
-import type { RabbitrySettings } from '@rabbittree/shared';
+import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
+import type { RabbitrySettings, SpeciesMode } from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
+import { RabbitTreeQrCard } from '../components/RabbitTreeQrCard';
 
 export function SettingsPage() {
   const { settings, setSettings } = useAuth();
@@ -78,10 +79,26 @@ export function SettingsPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry Settings & Backups</h1>
+        <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry &amp; Caviary Settings, QR ID &amp; Backups</h1>
         <p className="text-sm text-stone-600">
-          Configure pedigree branding, measurement units, public showcase visibility, and data exports.
+          Configure species mode (Rabbits, Cavies, or Both), your RabbitTree Number &amp; QR code, pedigree branding, units, and full data exports.
         </p>
+      </div>
+
+      {/* RabbitTree Number & Scannable QR Code Card */}
+      <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 sm:p-6 space-y-3">
+        <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-2">
+          <QrCode className="w-5 h-5 text-[#1B4332]" /> Your RabbitTree Number &amp; Scannable Page QR
+        </h2>
+        <RabbitTreeQrCard
+          name={form.name}
+          slug={form.slug}
+          rabbitreeNumber={form.rabbitreeNumber}
+          speciesMode={form.speciesMode}
+          prefix={form.prefix}
+          arbaNumber={form.arbaNumber}
+          location={form.location}
+        />
       </div>
 
       <form onSubmit={handleSave} className="bg-white rounded-2xl border border-[#E5E2D8] p-6 space-y-4">
@@ -118,8 +135,34 @@ export function SettingsPage() {
         </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+              Species / Barn Mode (Adapts Breeds, Terminology &amp; Gestation Chains)
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'rabbits', label: '🐇 Rabbitry', sub: '31-day • Bucks/Does/Kits' },
+                { id: 'cavies', label: '🐹 Caviary', sub: '68-day • Boars/Sows/Pups' },
+                { id: 'both', label: '🐇🐹 Both', sub: 'Rabbits + Cavies together' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setForm({ ...form, speciesMode: opt.id as SpeciesMode })}
+                  className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
+                    (form.speciesMode || 'rabbits') === opt.id
+                      ? 'bg-[#EDF6F0] border-[#1B4332] ring-1 ring-[#1B4332]'
+                      : 'bg-white border-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-[#1C241E]">{opt.label}</div>
+                  <div className="text-[10px] text-stone-500 mt-0.5">{opt.sub}</div>
+                </button>
+              ))}
+            </div>
+          </div>
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry Name</label>
+            <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
             <input
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -228,7 +271,8 @@ export function SettingsPage() {
               onChange={(e) => setForm({ ...form, weightUnit: e.target.value as any })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
             >
-              <option value="lbs_oz">Pounds & Ounces (ARBA standard)</option>
+              <option value="lbs_oz">Pounds & Ounces (ARBA Rabbit standard)</option>
+              <option value="oz">Ounces (ARBA Cavy standard)</option>
               <option value="lbs">Decimal Pounds (lbs)</option>
               <option value="kg">Kilograms (kg)</option>
               <option value="g">Grams (g)</option>

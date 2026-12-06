@@ -28,6 +28,7 @@ import {
 import {
   ARBA_BREEDS,
   formatCurrency,
+  formatSexLabel,
   formatWeight,
   gramsToLbsOz,
   lbsOzToGrams,
@@ -128,6 +129,7 @@ export function RabbitDetailPage() {
     const r = data.rabbit;
     const wt = r.weightGrams ? gramsToLbsOz(r.weightGrams) : { lbs: 0, oz: 0 };
     setEditForm({
+      species: r.species || 'rabbit',
       prefix: r.prefix,
       name: r.name,
       breederName: r.breederName || '',
@@ -169,6 +171,7 @@ export function RabbitDetailPage() {
     await apiFetch(`/rabbits/${data.rabbit.id}`, {
       method: 'PUT',
       body: JSON.stringify({
+        species: editForm.species || 'rabbit',
         prefix: editForm.prefix,
         name: editForm.name,
         breederName: editForm.breederName,
@@ -378,7 +381,7 @@ export function RabbitDetailPage() {
                     : 'bg-stone-100 text-stone-700'
               }`}
             >
-              {rabbit.sex}
+              {rabbit.species === 'cavy' ? '🐹 ' : ''}{formatSexLabel(rabbit.sex, rabbit.species)}
             </span>
             <span className="text-xs font-semibold uppercase px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700">
               {rabbit.status.replace('_', ' ')}
@@ -396,7 +399,12 @@ export function RabbitDetailPage() {
 
           <div className="mt-3 flex flex-wrap gap-3 text-xs text-stone-600">
             {rabbit.breederName && <span>Breeder: <strong className="text-stone-900">{rabbit.breederName}</strong></span>}
-            {rabbit.tattoo && <span>Tattoo: <strong className="font-mono text-stone-900">{rabbit.tattoo}</strong></span>}
+            {rabbit.tattoo && (
+              <span>
+                {rabbit.species === 'cavy' ? 'Ear Tag' : 'Tattoo'}:{' '}
+                <strong className="font-mono text-stone-900">{rabbit.tattoo}</strong>
+              </span>
+            )}
             {rabbit.cage && <span>Cage: <strong className="text-stone-900">{rabbit.cage}</strong></span>}
             {rabbit.dob && <span>DOB: <strong className="text-stone-900">{rabbit.dob}</strong></span>}
             <span>Weight: <strong className="text-stone-900">{formatWeight(rabbit.weightGrams, settings?.weightUnit)}</strong></span>

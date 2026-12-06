@@ -3,13 +3,18 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRightLeft, Award, Check, Copy, ExternalLink, Plus, ScanLine, Search, X } from 'lucide-react';
 import {
   ARBA_BREEDS,
+  ARBA_CAVY_BREEDS,
   describePhenotype,
   formatCurrency,
+  formatSexLabel,
   formatWeight,
+  getBreedsForSpecies,
+  getSpeciesTerms,
   lbsOzToGrams,
   parseGenotype,
   type PedigreeTransfer,
   type Rabbit,
+  type Species,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -21,10 +26,13 @@ export function RabbitsPage() {
   const [allBreeders, setAllBreeders] = useState<Rabbit[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
+  const [speciesFilter, setSpeciesFilter] = useState<'all' | Species>('all');
   const [sex, setSex] = useState('all');
   const [status, setStatus] = useState('all');
   const [includeExternal, setIncludeExternal] = useState(false);
   const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
+  const defaultSpecies: Species = settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit';
+  const terms = getSpeciesTerms(settings?.speciesMode);
   const [transfers, setTransfers] = useState<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>({
     incoming: [],
     sent: [],
@@ -32,8 +40,9 @@ export function RabbitsPage() {
   const [showTransfers, setShowTransfers] = useState(false);
   const [copiedTransferId, setCopiedTransferId] = useState<string | null>(null);
 
-  // New rabbit form state
+  // New animal form state
   const [form, setForm] = useState({
+    species: defaultSpecies as Species,
     prefix: settings?.prefix || '',
     name: '',
     breederName: settings?.name || '',
@@ -41,7 +50,7 @@ export function RabbitsPage() {
     registrationNumber: '',
     gcNumber: '',
     sex: 'doe' as 'buck' | 'doe' | 'unknown',
-    breed: 'Holland Lop',
+    breed: defaultSpecies === 'cavy' ? 'American' : 'Holland Lop',
     variety: '',
     genotype: '',
     dob: '',
@@ -62,6 +71,7 @@ export function RabbitsPage() {
     try {
       const qs = new URLSearchParams();
       if (q) qs.set('q', q);
+      if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
       if (status !== 'all') qs.set('status', status);
       if (includeExternal) qs.set('includeExternal', 'true');
@@ -83,7 +93,7 @@ export function RabbitsPage() {
 
   useEffect(() => {
     load();
-  }, [sex, status, includeExternal]);
+  }, [speciesFilter, sex, status, includeExternal]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -95,6 +105,7 @@ export function RabbitsPage() {
     await apiFetch('/rabbits', {
       method: 'POST',
       body: JSON.stringify({
+        species: form.species,
         prefix: form.prefix,
         name: form.name,
         breederName: form.breederName,
@@ -389,14 +400,25 @@ export function RabbitsPage() {
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
           />
         </div>
+        {(settings?.speciesMode === 'both' || rabbits.some((r) => r.species === 'cavy')) && (
+          <select
+            value={speciesFilter}
+            onChange={(e) => setSpeciesFilter(e.target.value as 'all' | Species)}
+            className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white font-medium"
+          >
+            <option value="all">All Species</option>
+            <option value="rabbit">🐇 Rabbits</option>
+            <option value="cavy">🐹 Cavies</option>
+          </select>
+        )}
         <select
           value={sex}
           onChange={(e) => setSex(e.target.value)}
           className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white"
         >
           <option value="all">All Sexes</option>
-          <option value="buck">Bucks (Male)</option>
-          <option value="doe">Does (Female)</option>
+          <option value="buck">{terms.maleLabel}s (Male)</option>
+          <option value="doe">{terms.femaleLabel}s (Female)</option>
         </select>
         <select
           value={status}
@@ -470,7 +492,7 @@ export function RabbitsPage() {
                           : 'bg-stone-100 text-stone-600'
                     }`}
                   >
-                    {r.sex}
+                    {r.species === 'cavy' ? '🐹 ' : ''}{formatSexLabel(r.sex, r.species)}
                   </span>
                 </div>
 
@@ -508,7 +530,9 @@ export function RabbitsPage() {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-xl border border-[#E5E2D8]">
             <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between">
-              <h2 className="font-bold text-lg text-[#1C241E]">Add New Rabbit</h2>
+              <h2 className="font-bold text-lg text-[#1C241E]">
+                Add New {form.species === 'cavy' ? 'Cavy (Guinea Pig)' : 'Rabbit'}
+              </h2>
               <button
                 onClick={() => { setShowNew(false); setSearchParams({}); }}
                 className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
@@ -517,6 +541,36 @@ export function RabbitsPage() {
               </button>
             </div>
             <form onSubmit={handleCreate} className="p-6 space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'rabbit', label: '🐇 Rabbit', defaultBreed: 'Holland Lop' },
+                  { id: 'cavy', label: '🐹 Cavy (Guinea Pig)', defaultBreed: 'American' },
+                ].map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() =>
+                      setForm((f) => ({
+                        ...f,
+                        species: sp.id as Species,
+                        breed:
+                          sp.id === 'cavy' && ARBA_BREEDS.includes(f.breed) && !ARBA_CAVY_BREEDS.includes(f.breed)
+                            ? sp.defaultBreed
+                            : sp.id === 'rabbit' && ARBA_CAVY_BREEDS.includes(f.breed) && !ARBA_BREEDS.includes(f.breed)
+                              ? sp.defaultBreed
+                              : f.breed,
+                      }))
+                    }
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                      form.species === sp.id
+                        ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                        : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    }`}
+                  >
+                    {sp.label}
+                  </button>
+                ))}
+              </div>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Prefix</label>
@@ -532,16 +586,18 @@ export function RabbitsPage() {
                     required
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Clover"
+                    placeholder={form.species === 'cavy' ? 'e.g. Pippin' : 'e.g. Clover'}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Ear Tattoo / ID</label>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    {form.species === 'cavy' ? 'ARBA Ear Tag #' : 'Ear Tattoo / ID'}
+                  </label>
                   <input
                     value={form.tattoo}
                     onChange={(e) => setForm({ ...form, tattoo: e.target.value })}
-                    placeholder="e.g. MB08"
+                    placeholder={form.species === 'cavy' ? 'e.g. CV104' : 'e.g. MB08'}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
                   />
                 </div>
@@ -565,8 +621,8 @@ export function RabbitsPage() {
                     onChange={(e) => setForm({ ...form, sex: e.target.value as any })}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                   >
-                    <option value="doe">Doe (Female)</option>
-                    <option value="buck">Buck (Male)</option>
+                    <option value="doe">{form.species === 'cavy' ? 'Sow (Female)' : 'Doe (Female)'}</option>
+                    <option value="buck">{form.species === 'cavy' ? 'Boar (Male)' : 'Buck (Male)'}</option>
                     <option value="unknown">Unknown</option>
                   </select>
                 </div>
@@ -579,7 +635,7 @@ export function RabbitsPage() {
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                   />
                   <datalist id="arba-breeds">
-                    {ARBA_BREEDS.map((b) => (
+                    {getBreedsForSpecies(form.species).map((b) => (
                       <option key={b} value={b} />
                     ))}
                   </datalist>

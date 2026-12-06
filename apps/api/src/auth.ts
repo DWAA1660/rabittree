@@ -37,8 +37,18 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
+export function generateRabbitreeNumber(db: DB): string {
+  const check = db.prepare('SELECT 1 FROM rabbitry_settings WHERE rabbitree_number = ?');
+  for (let i = 0; i < 30; i++) {
+    const candidate = `RT-${100000 + crypto.randomInt(900000)}`;
+    if (!check.get(candidate)) return candidate;
+  }
+  return `RT-${Date.now().toString().slice(-6)}`;
+}
+
 export function signJwt(userId: string, email: string): string {
-  return jwt.sign({ sub: userId, email }, config.jwtSecret, { expiresIn: '30d' });
+  // Long-lived 180-day rolling session so breeders aren't randomly logged out in the barn
+  return jwt.sign({ sub: userId, email }, config.jwtSecret, { expiresIn: '180d' });
 }
 
 export function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
@@ -60,9 +70,19 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
 
 export function initializeUserWorkspace(
   db: DB,
-  params: { userId: string; email: string; ownerName: string; rabbitryName: string; prefix?: string }
+  params: {
+    userId: string;
+    email: string;
+    ownerName: string;
+    rabbitryName: string;
+    prefix?: string;
+    speciesMode?: 'rabbits' | 'cavies' | 'both';
+  }
 ): void {
   const now = new Date().toISOString();
+  const speciesMode = params.speciesMode || 'rabbits';
+  const defaultWeightUnit = speciesMode === 'cavies' ? 'oz' : 'lbs_oz';
+  const rabbitreeNumber = generateRabbitreeNumber(db);
   let slug = slugify(params.rabbitryName);
   const existingSlug = db.prepare('SELECT id FROM rabbitry_settings WHERE slug = ?').get(slug);
   if (existingSlug) {
@@ -71,16 +91,19 @@ export function initializeUserWorkspace(
 
   db.prepare(
     `INSERT INTO rabbitry_settings
-      (id, user_id, name, slug, prefix, owner_name, email, calendar_token, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      (id, user_id, name, slug, rabbitree_number, species_mode, prefix, owner_name, email, weight_unit, calendar_token, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     newId('set'),
     params.userId,
     params.rabbitryName,
     slug,
+    rabbitreeNumber,
+    speciesMode,
     params.prefix || '',
     params.ownerName,
     params.email,
+    defaultWeightUnit,
     newToken(),
     now,
     now
@@ -92,12 +115,14 @@ export function initializeUserWorkspace(
   );
 
   for (const chain of DEFAULT_BREED_CHAINS) {
+    const isCavyChain = chain.name.toLowerCase().includes('cavy');
+    const isDefault = speciesMode === 'cavies' ? isCavyChain : chain.isDefault;
     insertChain.run(
       newId('chn'),
       params.userId,
       chain.name,
       chain.description,
-      chain.isDefault ? 1 : 0,
+      isDefault ? 1 : 0,
       JSON.stringify(chain.steps),
       now
     );

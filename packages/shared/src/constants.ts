@@ -1,4 +1,4 @@
-import type { BreedChainStep, WeightUnit } from './types.js';
+import type { BreedChainStep, Sex, Species, SpeciesMode, WeightUnit } from './types.js';
 
 export const ARBA_BREEDS: string[] = [
   'American',
@@ -56,8 +56,103 @@ export const ARBA_BREEDS: string[] = [
   'Mixed / Meat Cross',
 ];
 
+export const ARBA_CAVY_BREEDS: string[] = [
+  'Abyssinian',
+  'Abyssinian Satin',
+  'American',
+  'American Satin',
+  'Coronet',
+  'Peruvian',
+  'Peruvian Satin',
+  'Silkie',
+  'Silkie Satin',
+  'Teddy',
+  'Teddy Satin',
+  'Texel',
+  'White Crested',
+  'Skinny Pig / Hairless',
+  'Mixed / Pet Cavy',
+];
+
+export const ALL_BREEDS: string[] = Array.from(new Set([...ARBA_BREEDS, ...ARBA_CAVY_BREEDS])).sort((a, b) =>
+  a.localeCompare(b)
+);
+
+export function getBreedsForSpecies(speciesOrMode: Species | SpeciesMode | 'all'): string[] {
+  if (speciesOrMode === 'cavy' || speciesOrMode === 'cavies') return ARBA_CAVY_BREEDS;
+  if (speciesOrMode === 'both' || speciesOrMode === 'all') return ALL_BREEDS;
+  return ARBA_BREEDS;
+}
+
+export interface SpeciesTerms {
+  programLabel: string; // Rabbitry / Caviary / Rabbitry & Caviary
+  animalSingular: string; // Rabbit / Cavy / Animal
+  animalPlural: string; // Rabbits / Cavies / Rabbits & Cavies
+  maleLabel: string; // Buck / Boar / Buck / Boar
+  femaleLabel: string; // Doe / Sow / Doe / Sow
+  offspringSingular: string; // Kit / Pup / Kit / Pup
+  offspringPlural: string; // Kits / Pups / Kits & Pups
+  idLabel: string; // Ear Tattoo / Ear Tag # / Tattoo / Ear Tag
+  birthVerb: string; // Kindled / Birthed / Kindled / Birthed
+  gestationDays: number; // 31 / 68
+  emoji: string;
+}
+
+export function getSpeciesTerms(speciesOrMode: Species | SpeciesMode | undefined): SpeciesTerms {
+  if (speciesOrMode === 'cavy' || speciesOrMode === 'cavies') {
+    return {
+      programLabel: 'Caviary',
+      animalSingular: 'Cavy',
+      animalPlural: 'Cavies',
+      maleLabel: 'Boar',
+      femaleLabel: 'Sow',
+      offspringSingular: 'Pup',
+      offspringPlural: 'Pups',
+      idLabel: 'Ear Tag #',
+      birthVerb: 'Birthed',
+      gestationDays: 68,
+      emoji: '🐹',
+    };
+  }
+  if (speciesOrMode === 'both') {
+    return {
+      programLabel: 'Rabbitry & Caviary',
+      animalSingular: 'Animal',
+      animalPlural: 'Rabbits & Cavies',
+      maleLabel: 'Buck / Boar',
+      femaleLabel: 'Doe / Sow',
+      offspringSingular: 'Kit / Pup',
+      offspringPlural: 'Kits & Pups',
+      idLabel: 'Tattoo / Ear Tag',
+      birthVerb: 'Kindled / Birthed',
+      gestationDays: 31,
+      emoji: '🐇',
+    };
+  }
+  return {
+    programLabel: 'Rabbitry',
+    animalSingular: 'Rabbit',
+    animalPlural: 'Rabbits',
+    maleLabel: 'Buck',
+    femaleLabel: 'Doe',
+    offspringSingular: 'Kit',
+    offspringPlural: 'Kits',
+    idLabel: 'Ear Tattoo',
+    birthVerb: 'Kindled',
+    gestationDays: 31,
+    emoji: '🐇',
+  };
+}
+
+export function formatSexLabel(sex: Sex, species: Species = 'rabbit'): string {
+  if (sex === 'buck') return species === 'cavy' ? 'Boar' : 'Buck';
+  if (sex === 'doe') return species === 'cavy' ? 'Sow' : 'Doe';
+  return 'Unknown';
+}
+
 export const INCOME_CATEGORIES = [
   'Rabbit Sales',
+  'Cavy Sales',
   'Meat / Harvest Sales',
   'Stud Fees',
   'Manure & Compost',
@@ -134,6 +229,20 @@ export const DEFAULT_BREED_CHAINS: Array<{
       { dayOffset: 108, title: 'Harvest / butcher target (11 weeks)', category: 'litter', notes: 'Target 5 lbs live weight; record live & dressed weights.' },
     ],
   },
+  {
+    name: 'ARBA Cavy Breed Chain (68-Day Gestation)',
+    description: 'Standard guinea pig / cavy schedule with 68-day gestation and Day-21 boar pup separation',
+    isDefault: false,
+    steps: [
+      { dayOffset: 35, title: 'Mid-gestation weight & Vitamin C check', category: 'breeding', notes: 'Weigh sow and ensure extra Vitamin C & alfalfa/hay support.' },
+      { dayOffset: 63, title: 'Prepare clean birthing pen (Day 63)', category: 'breeding', notes: 'Cavies do not use nest boxes; ensure fresh flat bedding and remove boar if not back-breeding.' },
+      { dayOffset: 68, title: 'Expected farrowing / birth date (Day 68)', category: 'breeding', notes: 'Count pups born alive/dead, weigh each pup in ounces (typical 2.5–4 oz), check sexes.' },
+      { dayOffset: 75, title: '1-week pup weight & ear tag prep', category: 'litter', notes: 'Verify steady weight gain and check coat/rosettes.' },
+      { dayOffset: 89, title: 'CRITICAL: Separate boar pups (21 days / 3 weeks)', category: 'litter', notes: 'Boar pups become fertile around 21 days (or 250g / 9 oz). Move boar pups out of sow cage immediately!' },
+      { dayOffset: 96, title: 'Wean sow pups & apply ARBA left ear tags (4 weeks)', category: 'litter', notes: 'Record 4-week weights in oz and assign ARBA ear tag numbers.' },
+      { dayOffset: 128, title: 'Junior show weight check (12–22 oz, under 4 mos)', category: 'litter', notes: 'Evaluate show prospects for ARBA Junior Cavy class.' },
+    ],
+  },
 ];
 
 export function formatWeight(grams: number | null | undefined, unit: WeightUnit = 'lbs_oz'): string {
@@ -141,6 +250,7 @@ export function formatWeight(grams: number | null | undefined, unit: WeightUnit 
   if (unit === 'g') return `${Math.round(grams)} g`;
   if (unit === 'kg') return `${(grams / 1000).toFixed(2)} kg`;
   const totalOunces = grams / 28.349523125;
+  if (unit === 'oz') return `${(Math.round(totalOunces * 10) / 10).toFixed(1)} oz`;
   if (unit === 'lbs') return `${(totalOunces / 16).toFixed(2)} lbs`;
   const lbs = Math.floor(totalOunces / 16);
   const oz = Math.round((totalOunces - lbs * 16) * 10) / 10;

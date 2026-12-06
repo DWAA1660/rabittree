@@ -43,6 +43,15 @@ export function createLittersRouter(db: DB): Router {
 
     const sire = d.sireId ? (db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(d.sireId, uid) as any) : null;
     const dam = d.damId ? (db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(d.damId, uid) as any) : null;
+    const userSettings = db.prepare('SELECT species_mode FROM rabbitry_settings WHERE user_id = ?').get(uid) as any;
+
+    const species: 'rabbit' | 'cavy' =
+      d.species ||
+      (dam?.species === 'cavy' || sire?.species === 'cavy'
+        ? 'cavy'
+        : userSettings?.species_mode === 'cavies'
+          ? 'cavy'
+          : 'rabbit');
 
     const sireName = sire ? `${sire.prefix ? `${sire.prefix} ` : ''}${sire.name}` : d.sireNameSnapshot;
     const damName = dam ? `${dam.prefix ? `${dam.prefix} ` : ''}${dam.name}` : d.damNameSnapshot;
@@ -57,29 +66,39 @@ export function createLittersRouter(db: DB): Router {
       code = `L-${year}-${String(countRow.c + 1).padStart(2, '0')}`;
     }
 
-    const expectedDueDate = addDays(d.bredDate, 31);
-    const palpationDate = addDays(d.bredDate, 14);
+    // Species-accurate gestation: Cavies = 68 days (check day 35), Rabbits = 31 days (palpate day 14)
+    const gestationDays = species === 'cavy' ? 68 : 31;
+    const checkDay = species === 'cavy' ? 35 : 14;
+    const expectedDueDate = addDays(d.bredDate, gestationDays);
+    const palpationDate = addDays(d.bredDate, checkDay);
 
-    // Resolve Breed Chain template
+    // Resolve Breed Chain template (auto-select Cavy chain for cavies when omitted!)
     let template: any = null;
     if (d.chainTemplateId && d.chainTemplateId !== 'none') {
       template = db
         .prepare('SELECT * FROM breed_chain_templates WHERE id = ? AND user_id = ?')
         .get(d.chainTemplateId, uid);
     } else if (d.chainTemplateId !== 'none') {
-      template = db
-        .prepare('SELECT * FROM breed_chain_templates WHERE user_id = ? AND is_default = 1 LIMIT 1')
-        .get(uid);
+      if (species === 'cavy') {
+        template = db
+          .prepare("SELECT * FROM breed_chain_templates WHERE user_id = ? AND LOWER(name) LIKE '%cavy%' LIMIT 1")
+          .get(uid);
+      }
+      if (!template) {
+        template = db
+          .prepare('SELECT * FROM breed_chain_templates WHERE user_id = ? AND is_default = 1 LIMIT 1')
+          .get(uid);
+      }
     }
 
     db.prepare(`
       INSERT INTO litters (
-        id, user_id, code, sire_id, dam_id, sire_name_snapshot, dam_name_snapshot,
+        id, user_id, code, species, sire_id, dam_id, sire_name_snapshot, dam_name_snapshot,
         breed, bred_date, fall_offs, palpation_date, palpation_result, expected_due_date,
         cage, status, chain_template_id, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, 'bred', ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, 'bred', ?, ?, ?, ?)
     `).run(
-      id, uid, code, d.sireId || null, d.damId || null, sireName, damName,
+      id, uid, code, species, d.sireId || null, d.damId || null, sireName, damName,
       breed, d.bredDate, d.fallOffs, palpationDate, expectedDueDate,
       cage, template?.id || null, d.notes, now, now
     );
@@ -87,6 +106,9 @@ export function createLittersRouter(db: DB): Router {
     const createdTasks: string[] = [];
     if (template) {
       const steps: BreedChainStep[] = JSON.parse(template.steps_json || '[]');
+      const checkDup = db.prepare(
+        'SELECT 1 FROM tasks WHERE user_id = ? AND litter_id = ? AND title = ? AND due_date = ? LIMIT 1'
+      );
       const insertTask = db.prepare(`
         INSERT INTO tasks (
           id, user_id, title, category, due_date, status, priority, recurrence,
@@ -95,10 +117,15 @@ export function createLittersRouter(db: DB): Router {
       `);
 
       for (const step of steps) {
-        const taskId = newId('tsk');
         const dueDate = addDays(d.bredDate, step.dayOffset);
         const label = damName ? `${step.title} — ${damName} (${code})` : `${step.title} (${code})`;
-        const priority = step.dayOffset === 28 || step.dayOffset === 31 ? 'high' : 'normal';
+        // Prevent duplicate breed chain tasks
+        if (checkDup.get(uid, id, label, dueDate)) continue;
+        const taskId = newId('tsk');
+        const priority =
+          step.dayOffset === 28 || step.dayOffset === 31 || step.dayOffset === 68 || step.dayOffset === 89
+            ? 'high'
+            : 'normal';
         insertTask.run(
           taskId, uid, label, step.category || 'breeding', dueDate, priority,
           d.damId || null, id, step.notes || '', now
@@ -352,8 +379,15 @@ export function createLittersRouter(db: DB): Router {
       uid
     );
 
-    // Auto-generate kit rows if requested and none exist yet (or top up to bornAlive)
+    // When archiving or marking a litter missed, cleanly clear any leftover pending breed-chain tasks
+    if (nextStatus === 'archived' || nextStatus === 'missed') {
+      db.prepare("UPDATE tasks SET status = 'skipped', completed_at = ? WHERE litter_id = ? AND user_id = ? AND status = 'pending'")
+        .run(now, existing.id, uid);
+    }
+
+    // Auto-generate kit/pup rows if requested and none exist yet (or top up to bornAlive)
     const targetAlive = d.bornAlive ?? existing.born_alive;
+    const offspringWord = existing.species === 'cavy' ? 'Pup' : 'Kit';
     if (d.autoGenerateKits && targetAlive > 0) {
       const currentKitsCount = (db.prepare('SELECT COUNT(*) as c FROM kits WHERE litter_id = ?').get(existing.id) as { c: number }).c;
       if (currentKitsCount < targetAlive) {
@@ -362,7 +396,7 @@ export function createLittersRouter(db: DB): Router {
           VALUES (?, ?, ?, ?, '', 'unknown', '', '', 'growing', '', ?, ?)
         `);
         for (let i = currentKitsCount + 1; i <= targetAlive; i++) {
-          insertKit.run(newId('kit'), existing.id, uid, `Kit #${i}`, now, now);
+          insertKit.run(newId('kit'), existing.id, uid, `${offspringWord} #${i}`, now, now);
         }
       }
     }
@@ -528,12 +562,12 @@ export function createLittersRouter(db: DB): Router {
 
     db.prepare(`
       INSERT INTO rabbits (
-        id, user_id, prefix, name, tattoo, sex, breed, variety, genotype,
+        id, user_id, prefix, name, species, tattoo, sex, breed, variety, genotype,
         dob, acquired_date, weight_grams, cage, status, origin,
         sire_id, dam_id, litter_id, price_cents, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'born_here', ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'born_here', ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      rabbitId, uid, settings?.prefix || '', name, kit.tattoo || '',
+      rabbitId, uid, settings?.prefix || '', name, litter?.species === 'cavy' ? 'cavy' : 'rabbit', kit.tattoo || '',
       kit.sex || 'unknown', litter?.breed || '', kit.variety || '', kit.genotype || '',
       litter?.kindle_date || null, litter?.kindle_date || null, kit.current_weight_grams,
       cage, status, litter?.sire_id || null, litter?.dam_id || null, litter?.id || null,

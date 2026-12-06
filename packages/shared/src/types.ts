@@ -1,5 +1,9 @@
 export type Sex = 'buck' | 'doe' | 'unknown';
 
+export type Species = 'rabbit' | 'cavy';
+
+export type SpeciesMode = 'rabbits' | 'cavies' | 'both';
+
 export type RabbitStatus =
   | 'active'
   | 'junior'
@@ -13,7 +17,7 @@ export type RabbitStatus =
 
 export type RabbitOrigin = 'born_here' | 'purchased' | 'external';
 
-export type WeightUnit = 'lbs_oz' | 'lbs' | 'kg' | 'g';
+export type WeightUnit = 'lbs_oz' | 'oz' | 'lbs' | 'kg' | 'g';
 
 export type PalpationResult = 'pending' | 'positive' | 'negative';
 
@@ -54,6 +58,8 @@ export interface RabbitrySettings {
   userId: string;
   name: string;
   slug: string;
+  rabbitreeNumber: string;
+  speciesMode: SpeciesMode;
   prefix: string;
   arbaNumber: string;
   ownerName: string;
@@ -80,6 +86,7 @@ export interface Rabbit {
   userId: string;
   prefix: string;
   name: string;
+  species: Species;
   breederName: string;
   tattoo: string;
   registrationNumber: string;
@@ -124,6 +131,7 @@ export interface Litter {
   id: string;
   userId: string;
   code: string;
+  species: Species;
   sireId: string | null;
   damId: string | null;
   sireNameSnapshot: string;
@@ -287,6 +295,7 @@ export interface PedigreeNode {
   position: string; // e.g. 'root', 'S', 'D', 'SS', 'SD', ...
   prefix: string;
   name: string;
+  species?: Species;
   breederName: string;
   tattoo: string;
   registrationNumber: string;
@@ -373,6 +382,8 @@ export interface BreederDirectoryItem {
   userId: string;
   rabbitryName: string;
   slug: string;
+  rabbitreeNumber?: string;
+  speciesMode?: SpeciesMode;
   prefix: string;
   ownerName: string;
   location: string;
@@ -513,6 +524,7 @@ export interface AvailableRouteSummary {
 export interface MarketplaceListing extends Rabbit {
   rabbitryName: string;
   rabbitrySlug: string;
+  rabbitreeNumber?: string;
   rabbitryOwner: string;
   rabbitryLocation: string;
   sellerLocationLat?: number | null;

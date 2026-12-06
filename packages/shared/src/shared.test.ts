@@ -13,6 +13,7 @@ import {
 function makeRabbit(overrides: Partial<Rabbit> & { id: string; name: string }): Rabbit {
   return {
     userId: 'u1',
+    species: 'rabbit',
     prefix: '',
     breederName: '',
     tattoo: overrides.id,

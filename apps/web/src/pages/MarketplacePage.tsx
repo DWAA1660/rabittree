@@ -17,12 +17,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  ARBA_BREEDS,
+  ALL_BREEDS,
   formatCurrency,
+  formatSexLabel,
   formatWeight,
   type MarketplaceListing,
   type Rabbit,
   type RabbitrySettings,
+  type Species,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -50,6 +52,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   // Filters
   const [selectedBreed, setSelectedBreed] = useState('all');
+  const [speciesFilter, setSpeciesFilter] = useState<'all' | Species>('all');
   const [sex, setSex] = useState('all');
   const [maxPrice, setMaxPrice] = useState('');
   const [sort, setSort] = useState('newest');
@@ -76,6 +79,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     try {
       const qs = new URLSearchParams();
       if (selectedBreed !== 'all') qs.set('breed', selectedBreed);
+      if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
       if (maxPrice && Number(maxPrice) > 0) qs.set('maxPriceCents', String(Math.round(Number(maxPrice) * 100)));
       if (onlyWithRoutes) qs.set('hasRoutes', 'true');
@@ -96,7 +100,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   useEffect(() => {
     load();
-  }, [selectedBreed, sex, sort, onlyWithRoutes, user]);
+  }, [selectedBreed, speciesFilter, sex, sort, onlyWithRoutes, user]);
 
   function initSellerLocationFields() {
     setListSellerCity(settings?.location || '');
@@ -237,9 +241,9 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold bg-white"
             >
               <option value="all">🌐 All Breeds</option>
-              {ARBA_BREEDS.map((b) => (
+              {ALL_BREEDS.map((b) => (
                 <option key={b} value={b}>
-                  🐇 {b}
+                  {b}
                 </option>
               ))}
             </select>
@@ -300,13 +304,22 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               />
             </div>
             <select
+              value={speciesFilter}
+              onChange={(e) => setSpeciesFilter(e.target.value as 'all' | Species)}
+              className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+            >
+              <option value="all">All Species</option>
+              <option value="rabbit">🐇 Rabbits</option>
+              <option value="cavy">🐹 Cavies</option>
+            </select>
+            <select
               value={sex}
               onChange={(e) => setSex(e.target.value)}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="all">All Sexes</option>
-              <option value="buck">Bucks</option>
-              <option value="doe">Does</option>
+              <option value="buck">Bucks / Boars</option>
+              <option value="doe">Does / Sows</option>
             </select>
             <input
               type="number"
@@ -395,7 +408,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                                 : 'bg-white/90 text-stone-700'
                           }`}
                         >
-                          {r.sex}
+                          {r.species === 'cavy' ? '🐹 ' : ''}{formatSexLabel(r.sex, r.species)}
                         </span>
                       </div>
 
@@ -423,6 +436,14 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                           <Link to={`/r/${r.rabbitrySlug}`} className="font-bold text-[#1B4332] hover:underline">
                             {r.rabbitryName}
                           </Link>
+                          {r.rabbitreeNumber && (
+                            <Link
+                              to={`/rt/${r.rabbitreeNumber}`}
+                              className="ml-1.5 px-1.5 py-0.5 rounded bg-[#EDF6F0] text-[#1B4332] font-mono text-[10px] font-bold"
+                            >
+                              {r.rabbitreeNumber}
+                            </Link>
+                          )}
                           {r.rabbitryLocation && (
                             <div className="text-[11px] text-stone-500 inline-flex items-center gap-1 ml-1.5">
                               <MapPin className="w-3 h-3" /> {r.rabbitryLocation}

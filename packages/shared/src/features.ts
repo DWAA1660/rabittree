@@ -271,6 +271,16 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
 
 export const RABBITTREE_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.15.0',
+    date: '2026-12-06',
+    title: 'Full Caviary (Guinea Pig) Support, RabbitTree Numbers & Profile QR Codes, and True Offline Barn Sync',
+    items: [
+      'Added full ARBA Caviary adaptability: choose Rabbits, Cavies (Guinea Pigs), or Both in Sign Up or Settings — unlocks all 13 ARBA cavy breeds, Boar/Sow/Pup terminology, Ear Tag IDs, Ounces (oz) weight display, and an automatic 68-day Cavy Breed Chain with Day-21 boar pup separation alerts',
+      'Assigned every Rabbitry & Caviary a unique RabbitTree Number (e.g. RT-482913) with a short scan URL (/rt/RT-XXXXXX), searchable across the Breeder Directory & Marketplace, plus downloadable/printable Show Table & Barn QR Code signs',
+      'Eliminated top Everbreed app pain points: upgraded sessions to 180-day rolling auto-refresh (no weekly logouts or offline sign-outs), added a persistent Offline Write Queue + auto-sync when connection returns in the barn, and added automatic Breed Chain task deduplication + clean task resolution when archiving litters',
+    ],
+  },
+  {
     version: '0.14.0',
     date: '2026-12-06',
     title: 'Available Delivery Route Counts on For-Sale Rabbits & Seller Route Meet Distance',

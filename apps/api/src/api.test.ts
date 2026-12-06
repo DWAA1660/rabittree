@@ -903,4 +903,111 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     const pubWide = pubProfileRes.body.availableRabbits.find((x: any) => x.name === 'RouteWideBunny');
     expect(pubWide.availableRoutesCount).toBeGreaterThanOrEqual(2);
   });
+
+  it('supports Caviary mode (68-day cavy gestation, oz unit), RabbitTree Numbers (RT-XXXXXX), and rolling auth refresh', async () => {
+    const cavyReg = await request(app).post('/api/v1/auth/register').send({
+      email: 'sunnyside@caviary.test',
+      password: 'password123',
+      ownerName: 'Jamie Cavy',
+      rabbitryName: 'Sunnyside Caviary',
+      prefix: 'SUN',
+      speciesMode: 'cavies',
+      seedDemo: false,
+    });
+    expect(cavyReg.status).toBe(201);
+    const cavyToken = cavyReg.body.token;
+    const rtNum: string = cavyReg.body.settings.rabbitreeNumber;
+    expect(rtNum).toMatch(/^RT-\d{6}$/);
+    expect(cavyReg.body.settings.speciesMode).toBe('cavies');
+    expect(cavyReg.body.settings.weightUnit).toBe('oz');
+
+    // Rolling token refresh on /auth/me prevents forced weekly logouts
+    const meRes = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${cavyToken}`);
+    expect(meRes.status).toBe(200);
+    expect(typeof meRes.body.refreshedToken).toBe('string');
+    expect(meRes.body.refreshedToken.length).toBeGreaterThan(20);
+
+    // Create a Cavy Boar & Sow (Abyssinian)
+    const boarRes = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${cavyToken}`)
+      .send({
+        species: 'cavy',
+        name: 'Pippin',
+        tattoo: 'CV101',
+        sex: 'buck',
+        breed: 'Abyssinian',
+        variety: 'Brindle',
+        status: 'for_sale',
+        isPublicForSale: true,
+        priceCents: 6500,
+      });
+    expect(boarRes.status).toBe(201);
+    expect(boarRes.body.species).toBe('cavy');
+
+    const sowRes = await request(app)
+      .post('/api/v1/rabbits')
+      .set('Authorization', `Bearer ${cavyToken}`)
+      .send({
+        species: 'cavy',
+        name: 'Buttercup',
+        tattoo: 'CV102',
+        sex: 'doe',
+        breed: 'Abyssinian',
+        variety: 'Tortoiseshell & White',
+      });
+    expect(sowRes.status).toBe(201);
+
+    // Record a Cavy breeding -> expects 68-day gestation + Cavy Breed Chain tasks!
+    const litRes = await request(app)
+      .post('/api/v1/litters')
+      .set('Authorization', `Bearer ${cavyToken}`)
+      .send({
+        species: 'cavy',
+        sireId: boarRes.body.id,
+        damId: sowRes.body.id,
+        bredDate: '2026-12-01',
+      });
+    expect(litRes.status).toBe(201);
+    expect(litRes.body.litter.species).toBe('cavy');
+    expect(litRes.body.litter.expectedDueDate).toBe('2027-02-07'); // +68 days!
+    expect(litRes.body.generatedTasksCount).toBeGreaterThanOrEqual(5);
+
+    // Archiving a litter cleanly resolves leftover pending breed-chain tasks
+    const archiveRes = await request(app)
+      .put(`/api/v1/litters/${litRes.body.litter.id}`)
+      .set('Authorization', `Bearer ${cavyToken}`)
+      .send({ status: 'archived' });
+    expect(archiveRes.status).toBe(200);
+    const pendingTasksAfterArchive = await request(app)
+      .get('/api/v1/tasks?status=pending')
+      .set('Authorization', `Bearer ${cavyToken}`);
+    expect(pendingTasksAfterArchive.body.filter((t: any) => t.litterId === litRes.body.litter.id)).toHaveLength(0);
+
+    // Public RabbitTree Number lookup works with both full RT-XXXXXX and digits
+    const byRt = await request(app).get(`/api/v1/public/rabbitree-number/${rtNum}`);
+    expect(byRt.status).toBe(200);
+    expect(byRt.body.rabbitry.name).toBe('Sunnyside Caviary');
+    expect(byRt.body.rabbitry.rabbitreeNumber).toBe(rtNum);
+
+    const byDigits = await request(app).get(`/api/v1/public/rabbitree-number/${rtNum.replace('RT-', '')}`);
+    expect(byDigits.status).toBe(200);
+    expect(byDigits.body.rabbitry.rabbitreeNumber).toBe(rtNum);
+
+    // Marketplace species filter returns cavies cleanly
+    const cavyMkt = await request(app).get('/api/v1/public/marketplace?species=cavy');
+    expect(cavyMkt.status).toBe(200);
+    expect(cavyMkt.body.listings.length).toBeGreaterThanOrEqual(1);
+    expect(cavyMkt.body.listings.every((x: any) => x.species === 'cavy')).toBe(true);
+    expect(cavyMkt.body.listings.some((x: any) => x.rabbitreeNumber === rtNum)).toBe(true);
+
+    // Directory search finds the caviary by its RabbitTree Number
+    const dirRes = await request(app)
+      .get(`/api/v1/community/directory?q=${encodeURIComponent(rtNum)}`)
+      .set('Authorization', `Bearer ${cavyToken}`);
+    expect(dirRes.status).toBe(200);
+    expect(dirRes.body.some((x: any) => x.rabbitreeNumber === rtNum)).toBe(true);
+  });
 });

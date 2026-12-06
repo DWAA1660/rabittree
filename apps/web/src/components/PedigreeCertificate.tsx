@@ -16,6 +16,7 @@ import { PedigreeTree } from './PedigreeTree';
 
 interface RabbitryHeaderInfo {
   name?: string;
+  rabbitreeNumber?: string;
   ownerName?: string;
   location?: string;
   arbaNumber?: string;
@@ -344,15 +345,18 @@ export function PedigreeCertificate({
                 className="text-[10px] font-bold uppercase tracking-widest"
                 style={{ color: theme.headerSubtext }}
               >
-                Official Rabbit Pedigree Certificate
+                {rabbit.species === 'cavy'
+                  ? 'Official Cavy Pedigree Certificate'
+                  : 'Official Rabbit Pedigree Certificate'}
               </div>
               <div className="text-xl font-extrabold leading-tight">
-                {rabbitry?.name || 'RabbitTree Rabbitry'}
+                {rabbitry?.name || (rabbit.species === 'cavy' ? 'RabbitTree Caviary' : 'RabbitTree Rabbitry')}
               </div>
               <div className="text-xs mt-0.5" style={{ color: theme.headerSubtext }}>
                 {[
                   rabbitry?.ownerName,
                   rabbitry?.location,
+                  rabbitry?.rabbitreeNumber ? `RabbitTree ${rabbitry.rabbitreeNumber}` : '',
                   rabbitry?.arbaNumber ? `ARBA #${rabbitry.arbaNumber}` : '',
                   rabbitry?.email,
                 ]

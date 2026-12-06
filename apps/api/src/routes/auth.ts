@@ -43,6 +43,7 @@ export function createAuthRouter(db: DB): Router {
       ownerName: parsed.data.ownerName.trim(),
       rabbitryName: parsed.data.rabbitryName.trim(),
       prefix: parsed.data.prefix?.trim() || '',
+      speciesMode: parsed.data.speciesMode || 'rabbits',
     });
 
     if (parsed.data.seedDemo) {
@@ -96,7 +97,10 @@ export function createAuthRouter(db: DB): Router {
       return;
     }
     const settingsRow = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);
+    // Rolling session renewal so active breeders are never unexpectedly signed out
+    const refreshedToken = signJwt(user.id, user.email);
     res.json({
+      refreshedToken,
       user: { id: user.id, email: user.email, ownerName: user.owner_name, createdAt: user.created_at },
       settings: settingsRow ? mapSettings(settingsRow) : null,
     });

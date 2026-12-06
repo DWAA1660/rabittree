@@ -46,13 +46,17 @@ export function createRabbitsRouter(db: DB): Router {
   // List rabbits with optional filters
   router.get('/rabbits', (req: AuthRequest, res) => {
     const uid = req.userId!;
-    const { status, sex, breed, q, includeExternal } = req.query;
+    const { status, sex, breed, species, q, includeExternal } = req.query;
 
     const conditions = ['r.user_id = ?'];
     const params: any[] = [uid];
 
     if (includeExternal !== 'true') {
       conditions.push("r.origin != 'external'");
+    }
+    if (species && species !== 'all' && (species === 'rabbit' || species === 'cavy')) {
+      conditions.push('r.species = ?');
+      params.push(String(species));
     }
     if (status && status !== 'all') {
       conditions.push('r.status = ?');
@@ -345,13 +349,13 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
 
     db.prepare(`
       INSERT INTO rabbits (
-        id, user_id, prefix, name, breeder_name, tattoo, registration_number, gc_number,
+        id, user_id, prefix, name, species, breeder_name, tattoo, registration_number, gc_number,
         sex, breed, variety, genotype, dob, acquired_date, weight_grams,
         cage, status, origin, sire_id, dam_id, litter_id, price_cents,
         is_public_for_sale, is_pedigree_public, route_meet_miles, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      id, req.userId, d.prefix, d.name, d.breederName, d.tattoo, d.registrationNumber, d.gcNumber,
+      id, req.userId, d.prefix, d.name, d.species || 'rabbit', d.breederName, d.tattoo, d.registrationNumber, d.gcNumber,
       d.sex, d.breed, d.variety, d.genotype, d.dob, d.acquiredDate, d.weightGrams,
       d.cage, d.status, d.origin, d.sireId, d.damId, d.litterId, d.priceCents,
       d.isPublicForSale ? 1 : 0, d.isPedigreePublic === false ? 0 : 1,
@@ -458,7 +462,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
 
     db.prepare(`
       UPDATE rabbits SET
-        prefix = ?, name = ?, breeder_name = ?, tattoo = ?, registration_number = ?, gc_number = ?,
+        prefix = ?, name = ?, species = ?, breeder_name = ?, tattoo = ?, registration_number = ?, gc_number = ?,
         sex = ?, breed = ?, variety = ?, genotype = ?, dob = ?, acquired_date = ?,
         weight_grams = ?, cage = ?, status = ?, origin = ?, sire_id = ?, dam_id = ?,
         price_cents = ?, is_public_for_sale = ?, is_pedigree_public = ?, route_meet_miles = ?, notes = ?, updated_at = ?
@@ -466,6 +470,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     `).run(
       d.prefix ?? existing.prefix,
       d.name ?? existing.name,
+      d.species ?? (existing.species || 'rabbit'),
       d.breederName !== undefined ? d.breederName : (existing.breeder_name || ''),
       d.tattoo ?? existing.tattoo,
       d.registrationNumber ?? existing.registration_number,

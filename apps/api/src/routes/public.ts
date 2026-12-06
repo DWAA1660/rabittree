@@ -253,6 +253,8 @@ export function createPublicRouter(db: DB): Router {
         ? {
             name: settings.name,
             prefix: settings.prefix,
+            rabbitreeNumber: settings.rabbitreeNumber,
+            speciesMode: settings.speciesMode,
             arbaNumber: settings.arbaNumber,
             ownerName: settings.ownerName,
             location: settings.location,
@@ -267,9 +269,10 @@ export function createPublicRouter(db: DB): Router {
     });
   });
 
-  // Public RabbitTree Marketplace — all rabbits marked for sale across public rabbitries
+  // Public RabbitTree Marketplace — all rabbits & cavies marked for sale across public rabbitries/caviaries
   router.get('/public/marketplace', (req, res) => {
     const breed = String(req.query.breed || '').trim();
+    const species = String(req.query.species || 'all');
     const sex = String(req.query.sex || 'all');
     const q = String(req.query.q || '').trim().toLowerCase();
     const maxPriceCents = req.query.maxPriceCents ? Number(req.query.maxPriceCents) : null;
@@ -279,7 +282,8 @@ export function createPublicRouter(db: DB): Router {
     const rows = db.prepare(`
       SELECT r.*,
         s.name as sire_name, d.name as dam_name,
-        rs.name as rabbitry_name, rs.slug as rabbitry_slug, rs.owner_name as rabbitry_owner,
+        rs.name as rabbitry_name, rs.slug as rabbitry_slug, rs.rabbitree_number as rabbitree_number,
+        rs.owner_name as rabbitry_owner,
         rs.location as rabbitry_location, rs.location_lat as rabbitry_lat, rs.location_lon as rabbitry_lon,
         rs.max_route_meet_miles as rabbitry_max_route_miles,
         rs.email as rabbitry_email, rs.phone as rabbitry_phone,
@@ -332,6 +336,7 @@ export function createPublicRouter(db: DB): Router {
         ...rabbit,
         rabbitryName: row.rabbitry_name,
         rabbitrySlug: row.rabbitry_slug,
+        rabbitreeNumber: row.rabbitree_number || '',
         rabbitryOwner: row.rabbitry_owner,
         rabbitryLocation: row.rabbitry_location || '',
         sellerLocationLat: sellerLat,
@@ -348,6 +353,9 @@ export function createPublicRouter(db: DB): Router {
 
     if (breed && breed !== 'all') {
       listings = listings.filter((l) => l.breed.toLowerCase() === breed.toLowerCase());
+    }
+    if (species === 'rabbit' || species === 'cavy') {
+      listings = listings.filter((l) => l.species === species);
     }
     if (sex !== 'all') {
       listings = listings.filter((l) => l.sex === sex);
@@ -366,6 +374,7 @@ export function createPublicRouter(db: DB): Router {
           l.breed.toLowerCase().includes(q) ||
           l.variety.toLowerCase().includes(q) ||
           l.rabbitryName.toLowerCase().includes(q) ||
+          (l.rabbitreeNumber || '').toLowerCase().includes(q) ||
           l.rabbitryLocation.toLowerCase().includes(q) ||
           l.notes.toLowerCase().includes(q)
       );
@@ -386,16 +395,7 @@ export function createPublicRouter(db: DB): Router {
     res.json({ listings, breeds });
   });
 
-  // Public Rabbitry Profile & For-Sale Showcase
-  router.get('/public/rabbitry/:slug', (req, res) => {
-    const settingsRow = db
-      .prepare('SELECT * FROM rabbitry_settings WHERE slug = ? AND public_profile_enabled = 1')
-      .get(req.params.slug) as any;
-    if (!settingsRow) {
-      res.status(404).json({ error: 'Rabbitry profile not found or private' });
-      return;
-    }
-
+  function buildPublicProfileResponse(settingsRow: any, authHeader: string | undefined) {
     const settings = mapSettings(settingsRow);
     const activeRoutes = loadActivePublicRoutes(db);
     const availableRabbits = db.prepare(`
@@ -461,7 +461,6 @@ export function createPublicRouter(db: DB): Router {
       .map((b: any) => b.breed);
 
     let isFollowing = false;
-    const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
         const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
@@ -474,11 +473,13 @@ export function createPublicRouter(db: DB): Router {
       }
     }
 
-    res.json({
+    return {
       rabbitry: {
         userId: settings.userId,
         name: settings.name,
         slug: settings.slug,
+        rabbitreeNumber: settings.rabbitreeNumber,
+        speciesMode: settings.speciesMode,
         prefix: settings.prefix,
         arbaNumber: settings.arbaNumber,
         ownerName: settings.ownerName,
@@ -499,7 +500,33 @@ export function createPublicRouter(db: DB): Router {
       },
       availableRabbits,
       posts,
-    });
+    };
+  }
+
+  // Public Rabbitry / Caviary Profile & For-Sale Showcase by slug
+  router.get('/public/rabbitry/:slug', (req, res) => {
+    const settingsRow = db
+      .prepare('SELECT * FROM rabbitry_settings WHERE slug = ? AND public_profile_enabled = 1')
+      .get(req.params.slug) as any;
+    if (!settingsRow) {
+      res.status(404).json({ error: 'Rabbitry / Caviary profile not found or private' });
+      return;
+    }
+    res.json(buildPublicProfileResponse(settingsRow, req.headers.authorization));
+  });
+
+  // Public Rabbitry / Caviary Profile lookup by RabbitTree Number (e.g. RT-482913 or 482913)
+  router.get('/public/rabbitree-number/:rtNumber', (req, res) => {
+    const raw = String(req.params.rtNumber || '').trim().toUpperCase();
+    const normalized = raw.startsWith('RT-') ? raw : `RT-${raw}`;
+    const settingsRow = db
+      .prepare('SELECT * FROM rabbitry_settings WHERE (UPPER(rabbitree_number) = ? OR UPPER(rabbitree_number) = ?) AND public_profile_enabled = 1')
+      .get(raw, normalized) as any;
+    if (!settingsRow) {
+      res.status(404).json({ error: 'No public Rabbitry or Caviary found with that RabbitTree Number' });
+      return;
+    }
+    res.json(buildPublicProfileResponse(settingsRow, req.headers.authorization));
   });
 
   // Public guest inquiry / message to any public rabbitry profile

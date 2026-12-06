@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { addDays } from '@rabbittree/shared';
+import { addDays, DEFAULT_BREED_CHAINS } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId, requireAuth, slugify, type AuthRequest } from '../auth.js';
@@ -103,10 +103,15 @@ export function createSettingsRouter(db: DB): Router {
         ? Math.max(0, Math.min(2000, Math.round(Number(body.maxRouteMeetMiles))))
         : current.max_route_meet_miles ?? 50;
 
+    const nextSpeciesMode =
+      body.speciesMode === 'rabbits' || body.speciesMode === 'cavies' || body.speciesMode === 'both'
+        ? body.speciesMode
+        : (current.species_mode || 'rabbits');
+
     const now = new Date().toISOString();
     db.prepare(`
       UPDATE rabbitry_settings SET
-        name = ?, slug = ?, prefix = ?, arba_number = ?, owner_name = ?,
+        name = ?, slug = ?, species_mode = ?, prefix = ?, arba_number = ?, owner_name = ?,
         email = ?, phone = ?, location = ?, location_lat = ?, location_lon = ?,
         max_route_meet_miles = ?, website = ?, bio = ?,
         weight_unit = ?, currency = ?, public_profile_enabled = ?, updated_at = ?
@@ -114,6 +119,7 @@ export function createSettingsRouter(db: DB): Router {
     `).run(
       body.name ?? current.name,
       nextSlug,
+      nextSpeciesMode,
       body.prefix ?? current.prefix,
       body.arbaNumber ?? current.arba_number,
       body.ownerName ?? current.owner_name,
@@ -131,6 +137,30 @@ export function createSettingsRouter(db: DB): Router {
       now,
       req.userId
     );
+
+    // Ensure the ARBA Cavy Breed Chain template exists if user enables cavies
+    if (nextSpeciesMode === 'cavies' || nextSpeciesMode === 'both') {
+      const hasCavyChain = db
+        .prepare("SELECT id FROM breed_chain_templates WHERE user_id = ? AND LOWER(name) LIKE '%cavy%' LIMIT 1")
+        .get(req.userId);
+      if (!hasCavyChain) {
+        const cavyTemplate = DEFAULT_BREED_CHAINS.find((c) => c.name.toLowerCase().includes('cavy'));
+        if (cavyTemplate) {
+          db.prepare(
+            `INSERT INTO breed_chain_templates (id, user_id, name, description, is_default, steps_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            newId('chn'),
+            req.userId,
+            cavyTemplate.name,
+            cavyTemplate.description,
+            nextSpeciesMode === 'cavies' ? 1 : 0,
+            JSON.stringify(cavyTemplate.steps),
+            now
+          );
+        }
+      }
+    }
 
     const updated = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);
     res.json(mapSettings(updated));

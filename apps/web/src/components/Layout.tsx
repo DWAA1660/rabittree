@@ -19,6 +19,7 @@ import {
   MessageSquare,
   QrCode,
   Rabbit as RabbitIcon,
+  RefreshCw,
   ScanLine,
   Settings,
   ShoppingBag,
@@ -26,9 +27,11 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { getSpeciesTerms } from '@rabbittree/shared';
 import { useAuth } from '../context/AuthContext';
 import { HelpDrawer } from './HelpDrawer';
 import { PageHelpBanner } from './PageHelpBanner';
+import { RabbitTreeQrCard } from './RabbitTreeQrCard';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Barn', icon: LayoutDashboard, end: true },
@@ -58,10 +61,18 @@ const MOBILE_TABS = [
 const TIPS_KEY = 'rabbittree_show_page_tips';
 
 export function Layout() {
-  const { settings, user, isOffline, logout } = useAuth();
+  const { settings, user, isOffline, offlineQueueCount, syncingQueue, syncOfflineQueue, logout } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
   const [showTips, setShowTips] = useState(() => localStorage.getItem(TIPS_KEY) !== 'false');
+
+  const terms = getSpeciesTerms(settings?.speciesMode);
+  const navItems = NAV_ITEMS.map((item) =>
+    item.to === '/litters'
+      ? { ...item, label: settings?.speciesMode === 'cavies' ? 'Litters & Pups' : 'Litters & Kits' }
+      : item
+  );
 
   function toggleTips(next: boolean) {
     setShowTips(next);
@@ -73,17 +84,27 @@ export function Layout() {
       {/* Desktop Sidebar */}
       <aside className="no-print hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-[#1B4332] text-[#EDF6F0] border-r border-[#143326]">
         <div className="px-5 py-5 flex items-center gap-3 border-b border-white/10">
-          <div className="w-9 h-9 rounded-xl bg-[#D8F3DC] text-[#1B4332] flex items-center justify-center font-bold text-lg shadow-sm">
-            🐇
+          <div className="w-9 h-9 rounded-xl bg-[#D8F3DC] text-[#1B4332] flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
+            {terms.emoji}
           </div>
           <div className="min-w-0">
             <div className="font-bold tracking-tight text-white text-base leading-tight">RabbitTree</div>
-            <div className="text-xs text-[#B7E4C7] truncate">{settings?.name || 'My Rabbitry'}</div>
+            <div className="text-xs text-[#B7E4C7] truncate">{settings?.name || `My ${terms.programLabel}`}</div>
+            {settings?.rabbitreeNumber && (
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(true)}
+                className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-mono font-bold text-[#D8F3DC] hover:text-white cursor-pointer"
+                title="Click to open your RabbitTree QR code"
+              >
+                <QrCode className="w-3 h-3" /> {settings.rabbitreeNumber}
+              </button>
+            )}
           </div>
         </div>
 
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+          {navItems.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
@@ -118,15 +139,24 @@ export function Layout() {
             </button>
           </div>
           {settings?.slug && settings.publicProfileEnabled && (
-            <a
-              href={`/r/${settings.slug}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-[#D8F3DC] transition-colors"
-            >
-              <span>Public Showcase</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(true)}
+                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold bg-[#D8F3DC] text-[#1B4332] hover:bg-white transition-colors cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5" /> My QR
+              </button>
+              <a
+                href={settings.rabbitreeNumber ? `/rt/${settings.rabbitreeNumber}` : `/r/${settings.slug}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/15 text-[#D8F3DC] transition-colors"
+              >
+                <span>Showcase</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
           )}
           <div className="flex items-center justify-between px-3 py-1.5 text-xs text-[#B7E4C7]">
             <span className="truncate">{user?.ownerName}</span>
@@ -144,15 +174,27 @@ export function Layout() {
       {/* Mobile Top Header */}
       <header className="no-print md:hidden sticky top-0 z-30 bg-[#1B4332] text-white px-4 py-3 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-8 h-8 rounded-lg bg-[#D8F3DC] text-[#1B4332] flex items-center justify-center text-sm">
-            🐇
+          <span className="w-8 h-8 rounded-lg bg-[#D8F3DC] text-[#1B4332] flex items-center justify-center text-sm shrink-0">
+            {terms.emoji}
           </span>
           <div className="min-w-0">
             <div className="font-bold text-sm leading-tight">RabbitTree</div>
-            <div className="text-[11px] text-[#B7E4C7] truncate">{settings?.name}</div>
+            <div className="text-[11px] text-[#B7E4C7] truncate">
+              {settings?.name} {settings?.rabbitreeNumber ? `• ${settings.rabbitreeNumber}` : ''}
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          {settings?.rabbitreeNumber && (
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              className="p-2 rounded-lg bg-white/10 hover:bg-white/15"
+              aria-label="Open my RabbitTree QR code"
+            >
+              <QrCode className="w-5 h-5" />
+            </button>
+          )}
           <button
             onClick={() => setHelpOpen(true)}
             className="p-2 rounded-lg bg-white/10 hover:bg-white/15"
@@ -182,7 +224,7 @@ export function Layout() {
               </button>
             </div>
             <nav className="flex-1 py-3 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+              {navItems.map(({ to, label, icon: Icon, end }) => (
                 <NavLink
                   key={to}
                   to={to}
@@ -230,10 +272,27 @@ export function Layout() {
 
       {/* Main Content */}
       <main className="flex-1 md:pl-64 pb-24 md:pb-8 min-w-0 max-w-full">
-        {isOffline && (
-          <div className="no-print bg-amber-100 border-b border-amber-300 text-amber-900 px-4 py-2 text-xs font-medium flex items-center gap-2">
-            <WifiOff className="w-4 h-4 shrink-0" />
-            <span>Offline Barn Mode — viewing cached rabbitry records. Reconnect to save changes.</span>
+        {(isOffline || offlineQueueCount > 0) && (
+          <div className="no-print bg-amber-100 border-b border-amber-300 text-amber-950 px-4 py-2 text-xs font-medium flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                {isOffline
+                  ? `Offline Barn Mode — viewing cached records. Any edits you make are saved locally (${offlineQueueCount} queued) and will auto-sync when signal returns.`
+                  : `${offlineQueueCount} offline barn change${offlineQueueCount === 1 ? '' : 's'} ready to sync.`}
+              </span>
+            </div>
+            {!isOffline && offlineQueueCount > 0 && (
+              <button
+                type="button"
+                disabled={syncingQueue}
+                onClick={() => syncOfflineQueue()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${syncingQueue ? 'animate-spin' : ''}`} />
+                {syncingQueue ? 'Syncing...' : 'Sync Now'}
+              </button>
+            )}
           </div>
         )}
 
@@ -302,6 +361,36 @@ export function Layout() {
 
       {/* Context-Aware Slide-Over Help Menu */}
       <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} />
+
+      {/* Quick RabbitTree Number & QR Modal */}
+      {qrModalOpen && settings && (
+        <div className="no-print fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-2">
+                <QrCode className="w-5 h-5 text-[#1B4332]" /> My RabbitTree ID &amp; QR Code
+              </h2>
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <RabbitTreeQrCard
+              name={settings.name}
+              slug={settings.slug}
+              rabbitreeNumber={settings.rabbitreeNumber}
+              speciesMode={settings.speciesMode}
+              prefix={settings.prefix}
+              arbaNumber={settings.arbaNumber}
+              location={settings.location}
+              compact
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

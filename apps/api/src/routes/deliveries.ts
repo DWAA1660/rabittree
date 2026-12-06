@@ -17,6 +17,112 @@ interface GeoSuggestion {
   lon: number;
 }
 
+export interface GeoCandidateMeta {
+  towns: string[];
+  state: string;
+  label: string;
+  lat: number;
+  lon: number;
+}
+
+const US_STATE_ABBREVS: Record<string, string> = {
+  al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california',
+  co: 'colorado', ct: 'connecticut', de: 'delaware', dc: 'district of columbia',
+  fl: 'florida', ga: 'georgia', hi: 'hawaii', id: 'idaho', il: 'illinois',
+  in: 'indiana', ia: 'iowa', ks: 'kansas', ky: 'kentucky', la: 'louisiana',
+  me: 'maine', md: 'maryland', ma: 'massachusetts', mi: 'michigan', mn: 'minnesota',
+  ms: 'mississippi', mo: 'missouri', mt: 'montana', ne: 'nebraska', nv: 'nevada',
+  nh: 'new hampshire', nj: 'new jersey', nm: 'new mexico', ny: 'new york',
+  nc: 'north carolina', nd: 'north dakota', oh: 'ohio', ok: 'oklahoma', or: 'oregon',
+  pa: 'pennsylvania', ri: 'rhode island', sc: 'south carolina', sd: 'south dakota',
+  tn: 'tennessee', tx: 'texas', ut: 'utah', vt: 'vermont', va: 'virginia',
+  wa: 'washington', wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming',
+};
+
+export function normalizePlaceName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/\b(city|town|village|borough|municipality|township)\s+of\b/g, ' ')
+    .replace(/\bst\.?\s+/g, 'saint ')
+    .replace(/\bmt\.?\s+/g, 'mount ')
+    .replace(/\bft\.?\s+/g, 'fort ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeStateName(raw: string): string {
+  const cleaned = raw.toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return US_STATE_ABBREVS[cleaned] || cleaned;
+}
+
+export function parseNearTown(near: string): { rawTown: string; town: string; state: string } {
+  const parts = near.split(',').map((s) => s.trim()).filter(Boolean);
+  const rawTown = parts[0] || '';
+  const town = normalizePlaceName(rawTown);
+  const state = parts[1] ? normalizeStateName(parts[1]) : '';
+  return { rawTown, town, state };
+}
+
+export function buildTownBoundingBox(
+  lat: number,
+  lon: number,
+  radiusKm = 30
+): { minLon: number; minLat: number; maxLon: number; maxLat: number } {
+  const latPad = radiusKm / 111;
+  const lonPad = radiusKm / (111 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  return {
+    minLon: lon - lonPad,
+    minLat: lat - latPad,
+    maxLon: lon + lonPad,
+    maxLat: lat + latPad,
+  };
+}
+
+export function matchesTargetTown(
+  candidate: GeoCandidateMeta,
+  target: { town: string; state: string; nearLat?: number; nearLon?: number }
+): boolean {
+  if (!target.town) return true;
+
+  const candState = normalizeStateName(candidate.state);
+  if (target.state && candState && candState !== target.state) {
+    return false;
+  }
+
+  const hasCoords =
+    Number.isFinite(target.nearLat) &&
+    Number.isFinite(target.nearLon) &&
+    Number.isFinite(candidate.lat) &&
+    Number.isFinite(candidate.lon);
+
+  if (hasCoords) {
+    const distKm = approxDistanceKm(target.nearLat!, target.nearLon!, candidate.lat, candidate.lon);
+    // Guard against matching a same-named town far away
+    if (distKm > 45) return false;
+  }
+
+  const normalizedTowns = candidate.towns.map(normalizePlaceName).filter(Boolean);
+  if (normalizedTowns.length > 0) {
+    return normalizedTowns.some((t) => t === target.town);
+  }
+
+  // Fallback for venues/fairgrounds in OSM that omit an explicit city/town tag
+  const normalizedLabel = normalizePlaceName(candidate.label);
+  const escapedTown = target.town.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`(^|\\s)${escapedTown}($|\\s)`).test(normalizedLabel)) {
+    return true;
+  }
+
+  if (hasCoords) {
+    const distKm = approxDistanceKm(target.nearLat!, target.nearLon!, candidate.lat, candidate.lon);
+    return distKm <= 12;
+  }
+
+  return false;
+}
+
 const geoCache = new Map<string, { ts: number; results: GeoSuggestion[] }>();
 const cityCoordCache = new Map<string, { lat: number; lon: number }>();
 const GEO_CACHE_TTL_MS = 1000 * 60 * 30;
@@ -203,7 +309,7 @@ export function createDeliveriesRouter(db: DB): Router {
       return;
     }
 
-    const cacheKey = `${kind}:${q.toLowerCase()}|${near.toLowerCase()}|${Number.isFinite(nearLat) ? nearLat.toFixed(2) : ''}`;
+    const cacheKey = `${kind}:${q.toLowerCase()}|${near.toLowerCase()}|${Number.isFinite(nearLat) ? nearLat.toFixed(2) : ''}|${Number.isFinite(nearLon) ? nearLon.toFixed(2) : ''}`;
     const cached = geoCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < GEO_CACHE_TTL_MS) {
       res.json(cached.results);
@@ -216,6 +322,8 @@ export function createDeliveriesRouter(db: DB): Router {
     };
 
     try {
+      const targetTown = kind === 'address' && near ? parseNearTown(near) : null;
+
       // Resolve town coordinates once if "near" was passed without explicit lat/lon (great for fairgrounds & venues!)
       if (kind === 'address' && near && (!Number.isFinite(nearLat) || !Number.isFinite(nearLon))) {
         const nearKey = near.toLowerCase();
@@ -247,35 +355,35 @@ export function createDeliveriesRouter(db: DB): Router {
       }
 
       const hasBias = Number.isFinite(nearLat) && Number.isFinite(nearLon);
+      const bbox = kind === 'address' && hasBias ? buildTownBoundingBox(nearLat, nearLon, 30) : null;
 
-      // Query 1: Nominatim (great for exact street addresses & towns, plus viewbox bias near town)
+      // Query 1: Nominatim (great for exact street addresses & towns, bounded to the selected town when provided)
       const nomQuery =
-        kind === 'address' && near && !q.toLowerCase().includes(near.split(',')[0].toLowerCase())
+        kind === 'address' && near && targetTown?.rawTown && !q.toLowerCase().includes(targetTown.rawTown.toLowerCase())
           ? `${q}, ${near}`
           : q;
 
       const nomUrl = new URL('https://nominatim.openstreetmap.org/search');
       nomUrl.searchParams.set('format', 'jsonv2');
       nomUrl.searchParams.set('addressdetails', '1');
-      nomUrl.searchParams.set('limit', '7');
+      nomUrl.searchParams.set('limit', kind === 'address' && near ? '12' : '7');
       nomUrl.searchParams.set('q', nomQuery);
       if (kind === 'city') {
         nomUrl.searchParams.set('featuretype', 'settlement');
-      } else if (hasBias) {
-        // ~40-mile viewbox around the town so nearby fairgrounds, expo centers & streets rank first
-        const pad = 0.55;
-        nomUrl.searchParams.set('viewbox', `${nearLon - pad},${nearLat + pad},${nearLon + pad},${nearLat - pad}`);
-        nomUrl.searchParams.set('bounded', '0');
+      } else if (bbox) {
+        nomUrl.searchParams.set('viewbox', `${bbox.minLon},${bbox.maxLat},${bbox.maxLon},${bbox.minLat}`);
+        nomUrl.searchParams.set('bounded', '1');
       }
 
-      // Query 2: Photon (Komoot OSM POI/Venue/Street autocomplete — excels at "fairgrounds", "expo", "Tractor Supply", partial streets!)
+      // Query 2: Photon (Komoot OSM POI/Venue/Street autocomplete — strictly bounded to the selected town bbox when available)
       const photonUrl = new URL('https://photon.komoot.io/api/');
-      photonUrl.searchParams.set('q', kind === 'address' && near && !hasBias ? `${q} ${near}` : q);
-      photonUrl.searchParams.set('limit', '8');
+      photonUrl.searchParams.set('q', kind === 'address' && near && !bbox ? `${q} ${near}` : q);
+      photonUrl.searchParams.set('limit', kind === 'address' && near ? '15' : '8');
       photonUrl.searchParams.set('lang', 'en');
-      if (kind === 'address' && hasBias) {
+      if (kind === 'address' && hasBias && bbox) {
         photonUrl.searchParams.set('lat', String(nearLat));
         photonUrl.searchParams.set('lon', String(nearLon));
+        photonUrl.searchParams.set('bbox', `${bbox.minLon},${bbox.minLat},${bbox.maxLon},${bbox.maxLat}`);
       } else if (kind === 'city') {
         photonUrl.searchParams.append('osm_tag', 'place:city');
         photonUrl.searchParams.append('osm_tag', 'place:town');
@@ -290,8 +398,26 @@ export function createDeliveriesRouter(db: DB): Router {
       const combined: GeoSuggestion[] = [];
       const seen = new Set<string>();
 
-      const pushUnique = (item: GeoSuggestion | null) => {
+      const pushUnique = (item: GeoSuggestion | null, meta?: { towns: string[]; state: string }) => {
         if (!item || !item.label) return;
+        if (targetTown && targetTown.town) {
+          const matches = matchesTargetTown(
+            {
+              towns: meta?.towns || [],
+              state: meta?.state || '',
+              label: item.label,
+              lat: item.lat,
+              lon: item.lon,
+            },
+            {
+              town: targetTown.town,
+              state: targetTown.state,
+              nearLat: hasBias ? nearLat : undefined,
+              nearLon: hasBias ? nearLon : undefined,
+            }
+          );
+          if (!matches) return;
+        }
         const key = item.label.toLowerCase().replace(/[^a-z0-9]/g, '');
         if (!key || seen.has(key)) return;
         seen.add(key);
@@ -302,19 +428,45 @@ export function createDeliveriesRouter(db: DB): Router {
       const photonData = photonResult.status === 'fulfilled' ? (photonResult.value as any) : null;
       if (Array.isArray(photonData?.features)) {
         for (const f of photonData.features) {
-          pushUnique(formatPhotonFeature(f, kind));
+          const props = f?.properties || {};
+          const towns = [props.city, props.town, props.village, props.locality, props.district]
+            .filter(Boolean)
+            .map(String);
+          pushUnique(formatPhotonFeature(f, kind), {
+            towns,
+            state: String(props.state || ''),
+          });
         }
       }
 
       if (nomResult.status === 'fulfilled' && Array.isArray(nomResult.value)) {
         for (const item of nomResult.value) {
           const formatted = kind === 'city' ? formatCityLabel(item) : formatAddressLabel(item);
-          pushUnique({
-            label: formatted.label,
-            secondary: formatted.secondary,
-            lat: Number(item.lat),
-            lon: Number(item.lon),
-          });
+          const addr = item.address || {};
+          const towns = [
+            addr.city,
+            addr.town,
+            addr.village,
+            addr.hamlet,
+            addr.municipality,
+            addr.suburb,
+            addr.borough,
+            addr.city_district,
+          ]
+            .filter(Boolean)
+            .map(String);
+          pushUnique(
+            {
+              label: formatted.label,
+              secondary: formatted.secondary,
+              lat: Number(item.lat),
+              lon: Number(item.lon),
+            },
+            {
+              towns,
+              state: String(addr.state || addr.region || ''),
+            }
+          );
         }
       }
 

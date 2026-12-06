@@ -41,6 +41,10 @@ export function VerifiedPlaceInput({
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    setSuggestions([]);
+  }, [near, nearLat, nearLon]);
+
+  useEffect(() => {
     function handleOutside(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -145,7 +149,7 @@ export function VerifiedPlaceInput({
           {kind === 'address' && near && (
             <div className="p-2 bg-stone-50 flex flex-wrap items-center gap-1">
               <span className="text-[10px] font-semibold text-stone-500 mr-1">
-                Near {near.split(',')[0]}:
+                In {near.split(',')[0]}:
               </span>
               {VENUE_QUICK_CHIPS.map((chip) => (
                 <button
@@ -170,7 +174,9 @@ export function VerifiedPlaceInput({
             </div>
           ) : suggestions.length === 0 ? (
             <div className="px-3 py-2.5 text-xs text-stone-500">
-              No {kind === 'city' ? 'town' : 'venue or street'} matches found — try typing the county name, venue name (e.g. &ldquo;County Fairgrounds&rdquo;), or street number.
+              {kind === 'address' && near
+                ? `No venue or street matches found in ${near.split(',')[0]} — try typing the street number or venue name.`
+                : `No ${kind === 'city' ? 'town' : 'venue or street'} matches found — try typing the county name, venue name (e.g. “County Fairgrounds”), or street number.`}
             </div>
           ) : (
             suggestions.map((s, idx) => (

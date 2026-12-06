@@ -428,6 +428,8 @@ export function createCommunityRouter(db: DB): Router {
       userId: row.user_id,
       rabbitryName: row.name,
       slug: row.slug,
+      rabbitreeNumber: row.rabbitree_number || '',
+      speciesMode: row.species_mode || 'rabbits',
       prefix: row.prefix,
       ownerName: row.owner_name,
       location: row.location || '',
@@ -447,6 +449,7 @@ export function createCommunityRouter(db: DB): Router {
       items = items.filter(
         (item) =>
           item.rabbitryName.toLowerCase().includes(q) ||
+          (item.rabbitreeNumber || '').toLowerCase().includes(q) ||
           item.ownerName.toLowerCase().includes(q) ||
           item.location.toLowerCase().includes(q) ||
           item.bio.toLowerCase().includes(q) ||

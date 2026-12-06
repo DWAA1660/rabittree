@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
+import type { SpeciesMode } from '@rabbittree/shared';
 import { useAuth } from '../context/AuthContext';
 
 export function AuthPage() {
@@ -16,6 +17,7 @@ export function AuthPage() {
   const [ownerName, setOwnerName] = useState('');
   const [rabbitryName, setRabbitryName] = useState('');
   const [prefix, setPrefix] = useState('');
+  const [speciesMode, setSpeciesMode] = useState<SpeciesMode>('rabbits');
   const [seedDemo, setSeedDemo] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -28,7 +30,15 @@ export function AuthPage() {
       if (mode === 'login') {
         await login(email, password);
       } else {
-        await register({ email, password, ownerName, rabbitryName, prefix, seedDemo });
+        await register({
+          email,
+          password,
+          ownerName,
+          rabbitryName,
+          prefix,
+          speciesMode,
+          seedDemo: speciesMode === 'cavies' ? false : seedDemo,
+        });
       }
       navigate(nextPath.startsWith('/') ? nextPath : '/', { replace: true });
     } catch (err: any) {
@@ -55,7 +65,7 @@ export function AuthPage() {
           </div>
           <h1 className="text-2xl font-bold text-[#1C241E] tracking-tight">RabbitTree</h1>
           <p className="text-sm text-stone-600 mt-1">
-            Modern Rabbitry Management for Web, iOS &amp; Android
+            Modern Rabbitry &amp; Caviary Management for Web, iOS &amp; Android
           </p>
         </div>
 
@@ -68,7 +78,7 @@ export function AuthPage() {
                 mode === 'register' ? 'bg-white text-[#1B4332] shadow-xs' : 'text-stone-600'
               }`}
             >
-              Create Rabbitry
+              Create Account
             </button>
             <button
               type="button"
@@ -91,12 +101,45 @@ export function AuthPage() {
             {mode === 'register' && (
               <>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry Name</label>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">What Do You Raise?</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'rabbits', label: '🐇 Rabbits' },
+                      { id: 'cavies', label: '🐹 Cavies' },
+                      { id: 'both', label: '🐇🐹 Both' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSpeciesMode(opt.id as SpeciesMode)}
+                        className={`py-2 px-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                          speciesMode === opt.id
+                            ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                            : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    {speciesMode === 'cavies'
+                      ? 'Caviary Name'
+                      : speciesMode === 'both'
+                        ? 'Rabbitry & Caviary Name'
+                        : 'Rabbitry Name'}
+                  </label>
                   <input
                     required
                     value={rabbitryName}
                     onChange={(e) => setRabbitryName(e.target.value)}
-                    placeholder="e.g. Meadowbrook Rabbitry"
+                    placeholder={
+                      speciesMode === 'cavies'
+                        ? 'e.g. Sunnyside Caviary'
+                        : 'e.g. Meadowbrook Rabbitry'
+                    }
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
                   />
                 </div>

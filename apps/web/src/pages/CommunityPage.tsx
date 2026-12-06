@@ -1088,7 +1088,7 @@ export function CommunityPage() {
               <input
                 value={dirSearch}
                 onChange={(e) => setDirSearch(e.target.value)}
-                placeholder="Search rabbitry name, owner, location, breed..."
+                placeholder="Search rabbitry/caviary, RabbitTree # (RT-...), owner, city, breed..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-sm"
               />
             </form>
@@ -1143,8 +1143,16 @@ export function CommunityPage() {
                       to={`/r/${item.slug}`}
                       className="font-bold text-base text-[#1C241E] hover:text-[#1B4332] hover:underline block truncate"
                     >
-                      {item.rabbitryName}
+                      {item.speciesMode === 'cavies' ? '🐹 ' : ''}{item.rabbitryName}
                     </Link>
+                    {item.rabbitreeNumber && (
+                      <Link
+                        to={`/rt/${item.rabbitreeNumber}`}
+                        className="inline-block mt-0.5 mb-1 px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332] font-mono text-[10px] font-extrabold tracking-wider hover:bg-[#D8F3DC]"
+                      >
+                        {item.rabbitreeNumber}
+                      </Link>
+                    )}
                     <div className="text-xs text-stone-500 flex flex-wrap items-center gap-1">
                       <span>{item.ownerName}</span>
                       {item.location && (

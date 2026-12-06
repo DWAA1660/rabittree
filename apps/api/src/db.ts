@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -566,12 +567,34 @@ export function runMigrations(db: DB): void {
   ensureColumn('rabbitry_settings', 'location_lat', 'REAL');
   ensureColumn('rabbitry_settings', 'location_lon', 'REAL');
   ensureColumn('rabbitry_settings', 'max_route_meet_miles', 'INTEGER NOT NULL DEFAULT 50');
+  ensureColumn('rabbitry_settings', 'rabbitree_number', 'TEXT');
+  ensureColumn('rabbitry_settings', 'species_mode', "TEXT NOT NULL DEFAULT 'rabbits'");
   ensureColumn('rabbits', 'is_pedigree_public', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('rabbits', 'breeder_name', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('rabbits', 'route_meet_miles', 'INTEGER');
+  ensureColumn('rabbits', 'species', "TEXT NOT NULL DEFAULT 'rabbit'");
+  ensureColumn('litters', 'species', "TEXT NOT NULL DEFAULT 'rabbit'");
   ensureColumn('pedigree_transfers', 'photos_count', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('delivery_routes', 'origin_lat', 'REAL');
   ensureColumn('delivery_routes', 'origin_lon', 'REAL');
   ensureColumn('delivery_routes', 'destination_lat', 'REAL');
   ensureColumn('delivery_routes', 'destination_lon', 'REAL');
+
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_rt_number ON rabbitry_settings(rabbitree_number);');
+
+  // Auto-assign a unique RabbitTree Number (RT-XXXXXX) to any existing rabbitry/caviary missing one
+  const missingRt = db
+    .prepare("SELECT id FROM rabbitry_settings WHERE rabbitree_number IS NULL OR rabbitree_number = ''")
+    .all() as Array<{ id: string }>;
+  const checkRt = db.prepare('SELECT 1 FROM rabbitry_settings WHERE rabbitree_number = ?');
+  const setRt = db.prepare('UPDATE rabbitry_settings SET rabbitree_number = ? WHERE id = ?');
+  for (const row of missingRt) {
+    let candidate = '';
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const num = 100000 + crypto.randomInt(900000);
+      candidate = `RT-${num}`;
+      if (!checkRt.get(candidate)) break;
+    }
+    setRt.run(candidate, row.id);
+  }
 }

@@ -78,6 +78,7 @@ export function App() {
           <Route path="/auth" element={<AuthRoute />} />
           <Route path="/p/:shareToken" element={<PublicPedigreePage />} />
           <Route path="/r/:slug" element={<PublicRabbitryPage />} />
+          <Route path="/rt/:rtNumber" element={<PublicRabbitryPage />} />
           <Route path="/transfer/:token" element={<TransferClaimPage />} />
 
           {/* For-Sale Marketplace (standalone when logged out, inside app sidebar when signed in) */}

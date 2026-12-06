@@ -1,6 +1,14 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import type { RabbitrySettings } from '@rabbittree/shared';
-import { apiFetch, getToken, setToken } from '../lib/api';
+import type { RabbitrySettings, SpeciesMode } from '@rabbittree/shared';
+import {
+  ApiError,
+  apiFetch,
+  flushOfflineQueue,
+  getOfflineQueueCount,
+  getToken,
+  setToken,
+  subscribeOfflineQueue,
+} from '../lib/api';
 
 interface UserInfo {
   id: string;
@@ -8,11 +16,16 @@ interface UserInfo {
   ownerName: string;
 }
 
+const AUTH_CACHE_KEY = 'rabbittree_auth_snapshot_v1';
+
 interface AuthContextValue {
   user: UserInfo | null;
   settings: RabbitrySettings | null;
   loading: boolean;
   isOffline: boolean;
+  offlineQueueCount: number;
+  syncingQueue: boolean;
+  syncOfflineQueue: () => Promise<{ synced: number; remaining: number }>;
   login: (email: string, password: string) => Promise<void>;
   register: (payload: {
     email: string;
@@ -20,6 +33,7 @@ interface AuthContextValue {
     ownerName: string;
     rabbitryName: string;
     prefix?: string;
+    speciesMode?: SpeciesMode;
     seedDemo?: boolean;
   }) => Promise<void>;
   logout: () => void;
@@ -34,13 +48,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<RabbitrySettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [offlineQueueCount, setOfflineQueueCount] = useState(() => getOfflineQueueCount());
+  const [syncingQueue, setSyncingQueue] = useState(false);
+
+  async function syncOfflineQueue() {
+    setSyncingQueue(true);
+    try {
+      return await flushOfflineQueue();
+    } finally {
+      setSyncingQueue(false);
+    }
+  }
 
   useEffect(() => {
-    const onOnline = () => setIsOffline(false);
+    const unsub = subscribeOfflineQueue(() => {
+      setOfflineQueueCount(getOfflineQueueCount());
+    });
+    const onOnline = () => {
+      setIsOffline(false);
+      // Automatically replay queued barn writes as soon as connection returns!
+      if (getOfflineQueueCount() > 0) {
+        syncOfflineQueue();
+      }
+    };
     const onOffline = () => setIsOffline(true);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
+      unsub();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
@@ -52,13 +87,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return;
     }
-    apiFetch<{ user: UserInfo; settings: RabbitrySettings }>('/auth/me')
+
+    // Hydrate from cached snapshot immediately so offline barn startups never kick users out
+    try {
+      const snap = localStorage.getItem(AUTH_CACHE_KEY);
+      if (snap) {
+        const parsed = JSON.parse(snap);
+        if (parsed?.user) setUser(parsed.user);
+        if (parsed?.settings) setSettings(parsed.settings);
+      }
+    } catch {
+      // Ignore corrupt snapshot
+    }
+
+    apiFetch<{ user: UserInfo; settings: RabbitrySettings; refreshedToken?: string }>('/auth/me')
       .then((res) => {
+        if (res.refreshedToken) {
+          setToken(res.refreshedToken);
+        }
         setUser(res.user);
         setSettings(res.settings);
+        try {
+          localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify({ user: res.user, settings: res.settings }));
+        } catch {
+          // Ignore quota errors
+        }
+        // Flush any queued offline writes once session is verified online
+        if (navigator.onLine && getOfflineQueueCount() > 0) {
+          syncOfflineQueue();
+        }
       })
-      .catch(() => {
-        setToken(null);
+      .catch((err) => {
+        // ONLY sign out on explicit 401 Unauthorized — never log out a breeder because Wi-Fi dropped in the barn!
+        if (err instanceof ApiError && err.status === 401) {
+          setToken(null);
+          setUser(null);
+          setSettings(null);
+          localStorage.removeItem(AUTH_CACHE_KEY);
+        }
       })
       .finally(() => setLoading(false));
   }, []);
@@ -71,6 +137,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(res.token);
     setUser(res.user);
     setSettings(res.settings);
+    try {
+      localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify({ user: res.user, settings: res.settings }));
+    } catch {
+      // Ignore
+    }
   }
 
   async function register(payload: {
@@ -79,6 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ownerName: string;
     rabbitryName: string;
     prefix?: string;
+    speciesMode?: SpeciesMode;
     seedDemo?: boolean;
   }) {
     const res = await apiFetch<{ token: string; user: UserInfo; settings: RabbitrySettings }>('/auth/register', {
@@ -88,22 +160,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(res.token);
     setUser(res.user);
     setSettings(res.settings);
+    try {
+      localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify({ user: res.user, settings: res.settings }));
+    } catch {
+      // Ignore
+    }
   }
 
   function logout() {
     setToken(null);
     setUser(null);
     setSettings(null);
+    localStorage.removeItem(AUTH_CACHE_KEY);
   }
 
   async function refreshSettings() {
     const data = await apiFetch<RabbitrySettings>('/settings');
     setSettings(data);
+    if (user) {
+      try {
+        localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify({ user, settings: data }));
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   return (
     <AuthContext.Provider
-      value={{ user, settings, loading, isOffline, login, register, logout, refreshSettings, setSettings }}
+      value={{
+        user,
+        settings,
+        loading,
+        isOffline,
+        offlineQueueCount,
+        syncingQueue,
+        syncOfflineQueue,
+        login,
+        register,
+        logout,
+        refreshSettings,
+        setSettings,
+      }}
     >
       {children}
     </AuthContext.Provider>
