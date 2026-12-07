@@ -7,6 +7,7 @@ import {
   buildPedigreeTree,
   buildVirtualOffspringPedigree,
   parseOcrPedigree,
+  predictCavyOffspringColors,
   predictOffspringColors,
   rabbitCreateSchema,
   rabbitRoutePinSchema,
@@ -142,7 +143,10 @@ export function createRabbitsRouter(db: DB): Router {
 
     const pedigree = buildVirtualOffspringPedigree(sireId, damId, map, 4);
     const analysis = analyzePedigree(sireId, damId, map, 6);
-    const predictedColors = predictOffspringColors(sire.genotype, dam.genotype);
+    const isCavy = sire.species === 'cavy' || dam.species === 'cavy';
+    const predictedColors = isCavy
+      ? predictCavyOffspringColors(sire.genotype, dam.genotype)
+      : predictOffspringColors(sire.genotype, dam.genotype);
 
     res.json({
       sire,

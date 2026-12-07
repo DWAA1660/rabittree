@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { addDays, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
+import { addDays, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupCavyVariety, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapKit, mapKitWeight, mapLitter, mapRabbit } from '../mappers.js';
@@ -470,9 +470,13 @@ export function createLittersRouter(db: DB): Router {
     }
     const d = parsed.data;
     const now = new Date().toISOString();
+    const parentLitter = db.prepare('SELECT species FROM litters WHERE id = ?').get(existing.litter_id) as any;
+    const isCavyKit = parentLitter?.species === 'cavy';
     const nextVariety = d.variety ?? existing.variety ?? '';
     const rawGenotype = d.genotype !== undefined ? d.genotype : existing.genotype ?? '';
-    const matchedKitVariety = nextVariety ? lookupRabbitVariety(nextVariety) : null;
+    const matchedKitVariety = nextVariety
+      ? (isCavyKit ? lookupCavyVariety(nextVariety) : lookupRabbitVariety(nextVariety))
+      : null;
     const nextGenotype = rawGenotype.trim() || matchedKitVariety?.genotype || '';
     db.prepare(`
       UPDATE kits SET
@@ -570,7 +574,9 @@ export function createLittersRouter(db: DB): Router {
     const cage = String(req.body?.cage || litter?.cage || '');
     const species = litter?.species === 'cavy' ? 'cavy' : 'rabbit';
     const rawVariety = String(req.body?.variety ?? kit.variety ?? '').trim();
-    const matchedVariety = species === 'rabbit' && rawVariety ? lookupRabbitVariety(rawVariety) : null;
+    const matchedVariety = rawVariety
+      ? (species === 'cavy' ? lookupCavyVariety(rawVariety) : lookupRabbitVariety(rawVariety))
+      : null;
     const finalVariety = matchedVariety ? matchedVariety.name : rawVariety;
     const finalGenotype = String(req.body?.genotype ?? kit.genotype ?? '').trim() || matchedVariety?.genotype || '';
 

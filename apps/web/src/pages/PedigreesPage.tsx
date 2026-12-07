@@ -2,19 +2,25 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Dna, GitFork, HelpCircle, Palette, ScanLine, Search, Sparkles, Upload, X } from 'lucide-react';
 import {
+  CAVY_VARIETY_CATALOG,
   getBreedingRecipesForVariety,
+  getCavyBreedingRecipes,
+  predictCavyHiddenRecessives,
   predictHiddenRecessivePossibilities,
   RABBIT_VARIETY_CATALOG,
+  type CavyVarietyEntry,
   type PedigreeAnalysis,
   type PedigreeNode,
   type PredictedOutcome,
   type Rabbit,
   type RabbitVarietyEntry,
+  type Species,
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
 import { BunnyCoatIllustration } from '../components/BunnyCoatIllustration';
+import { CavyCoatIllustration } from '../components/CavyCoatIllustration';
 
 interface TestMateResult {
   sire: Rabbit;
@@ -27,6 +33,9 @@ interface TestMateResult {
 export function PedigreesPage() {
   const { settings } = useAuth();
   const navigate = useNavigate();
+  const [speciesTab, setSpeciesTab] = useState<Species>(
+    settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit'
+  );
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [sireId, setSireId] = useState('');
   const [damId, setDamId] = useState('');
@@ -37,20 +46,39 @@ export function PedigreesPage() {
   // ARBA Color Gallery state
   const [colorSearch, setColorSearch] = useState('');
   const [colorGroup, setColorGroup] = useState<string>('all');
-  const [selectedColor, setSelectedColor] = useState<RabbitVarietyEntry | null>(null);
+  const [selectedColor, setSelectedColor] = useState<RabbitVarietyEntry | CavyVarietyEntry | null>(null);
+
+  const isCavy = speciesTab === 'cavy';
 
   useEffect(() => {
     apiFetch<Rabbit[]>('/rabbits').then((list) => {
       setRabbits(list);
-      const firstBuck = list.find((r) => r.sex === 'buck');
-      const firstDoe = list.find((r) => r.sex === 'doe');
-      if (firstBuck) setSireId(firstBuck.id);
-      if (firstDoe) setDamId(firstDoe.id);
     });
   }, []);
 
+  const speciesAnimals = useMemo(
+    () => rabbits.filter((r) => (r.species || 'rabbit') === speciesTab),
+    [rabbits, speciesTab]
+  );
+  const bucks = useMemo(() => speciesAnimals.filter((r) => r.sex === 'buck'), [speciesAnimals]);
+  const does = useMemo(() => speciesAnimals.filter((r) => r.sex === 'doe'), [speciesAnimals]);
+
   useEffect(() => {
-    if (!sireId || !damId) return;
+    setColorGroup('all');
+    setColorSearch('');
+    setSelectedColor(null);
+    const firstMale = bucks[0]?.id || '';
+    const firstFemale = does[0]?.id || '';
+    setSireId(firstMale);
+    setDamId(firstFemale);
+    if (!firstMale || !firstFemale) setResult(null);
+  }, [speciesTab, bucks.length, does.length]);
+
+  useEffect(() => {
+    if (!sireId || !damId) {
+      setResult(null);
+      return;
+    }
     apiFetch<TestMateResult>(`/pedigrees/test-mate?sireId=${sireId}&damId=${damId}`)
       .then(setResult)
       .catch(() => setResult(null));
@@ -74,17 +102,34 @@ export function PedigreesPage() {
     }
   }
 
-  const bucks = rabbits.filter((r) => r.sex === 'buck');
-  const does = rabbits.filter((r) => r.sex === 'doe');
-
   const hiddenRecessives = useMemo(() => {
     if (!result) return [];
-    return predictHiddenRecessivePossibilities(result.sire.genotype, result.dam.genotype);
-  }, [result]);
+    return isCavy
+      ? predictCavyHiddenRecessives(result.sire.genotype, result.dam.genotype)
+      : predictHiddenRecessivePossibilities(result.sire.genotype, result.dam.genotype);
+  }, [result, isCavy]);
+
+  const activeCatalog: Array<RabbitVarietyEntry | CavyVarietyEntry> = isCavy
+    ? CAVY_VARIETY_CATALOG
+    : RABBIT_VARIETY_CATALOG;
+
+  const activeColorGroups = isCavy
+    ? ['all', 'Self', 'Agouti', 'Solid Agouti', 'Marked', 'Roan / Brindle / Tan']
+    : [
+        'all',
+        'Self',
+        'Agouti',
+        'Shaded',
+        'Wide Band',
+        'Tan Pattern',
+        'Ticked / Steel',
+        'Harlequin / Tricolor',
+        'Marked / Patterned',
+      ];
 
   const filteredColors = useMemo(() => {
     const q = colorSearch.trim().toLowerCase();
-    return RABBIT_VARIETY_CATALOG.filter((entry) => {
+    return activeCatalog.filter((entry) => {
       if (colorGroup !== 'all' && entry.group !== colorGroup) return false;
       if (!q) return true;
       return (
@@ -94,12 +139,21 @@ export function PedigreesPage() {
         (entry.aliases || []).some((a) => a.toLowerCase().includes(q))
       );
     });
-  }, [colorSearch, colorGroup]);
+  }, [activeCatalog, colorSearch, colorGroup]);
 
   const selectedRecipes = useMemo(() => {
     if (!selectedColor) return [];
-    return getBreedingRecipesForVariety(selectedColor);
-  }, [selectedColor]);
+    return isCavy
+      ? getCavyBreedingRecipes(selectedColor as CavyVarietyEntry)
+      : getBreedingRecipesForVariety(selectedColor as RabbitVarietyEntry);
+  }, [selectedColor, isCavy]);
+
+  const renderCoat = (phenotype: string, size: number) =>
+    isCavy ? (
+      <CavyCoatIllustration phenotype={phenotype} size={size} />
+    ) : (
+      <BunnyCoatIllustration phenotype={phenotype} size={size} />
+    );
 
   return (
     <div className="space-y-6">
@@ -107,27 +161,52 @@ export function PedigreesPage() {
         <div>
           <h1 className="text-2xl font-bold text-[#1C241E]">Pedigrees & Genetics</h1>
           <p className="text-sm text-stone-600">
-            Preview projected 4-generation pedigrees, calculate Wright&apos;s Coefficient of Inbreeding (COI %), and predict kit coat colors using Punnett squares.
+            Preview projected 4-generation pedigrees, calculate Wright&apos;s Coefficient of Inbreeding (COI %), and predict{' '}
+            {isCavy ? 'cavy pup' : 'rabbit kit'} coat colors using Punnett squares.
           </p>
         </div>
-        <Link
-          to="/ocr-import"
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold shadow-xs shrink-0"
-        >
-          <ScanLine className="w-4 h-4" /> Scan Paper Pedigree (OCR)
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1">
+            <button
+              type="button"
+              onClick={() => setSpeciesTab('rabbit')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                !isCavy ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
+              }`}
+            >
+              🐇 Rabbits
+            </button>
+            <button
+              type="button"
+              onClick={() => setSpeciesTab('cavy')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
+                isCavy ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
+              }`}
+            >
+              🐹 Cavies (Guinea Pigs)
+            </button>
+          </div>
+          <Link
+            to="/ocr-import"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold shadow-xs shrink-0"
+          >
+            <ScanLine className="w-4 h-4" /> Scan Paper Pedigree (OCR)
+          </Link>
+        </div>
       </div>
 
       {/* Pair Selector */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 grid sm:grid-cols-2 gap-4">
         <div>
-          <label className="block text-xs font-bold uppercase text-blue-700 mb-1.5">Select Sire (Buck)</label>
+          <label className="block text-xs font-bold uppercase text-blue-700 mb-1.5">
+            {isCavy ? 'Select Sire (Boar)' : 'Select Sire (Buck)'}
+          </label>
           <select
             value={sireId}
             onChange={(e) => setSireId(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-stone-300 text-sm bg-white"
           >
-            <option value="">Choose a buck...</option>
+            <option value="">{isCavy ? 'Choose a boar...' : 'Choose a buck...'}</option>
             {bucks.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.prefix ? `${b.prefix} ` : ''}{b.name} — {b.variety || b.breed} {b.genotype ? `[${b.genotype}]` : ''}
@@ -137,13 +216,15 @@ export function PedigreesPage() {
         </div>
 
         <div>
-          <label className="block text-xs font-bold uppercase text-rose-700 mb-1.5">Select Dam (Doe)</label>
+          <label className="block text-xs font-bold uppercase text-rose-700 mb-1.5">
+            {isCavy ? 'Select Dam (Sow)' : 'Select Dam (Doe)'}
+          </label>
           <select
             value={damId}
             onChange={(e) => setDamId(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-stone-300 text-sm bg-white"
           >
-            <option value="">Choose a doe...</option>
+            <option value="">{isCavy ? 'Choose a sow...' : 'Choose a doe...'}</option>
             {does.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.prefix ? `${d.prefix} ` : ''}{d.name} — {d.variety || d.breed} {d.genotype ? `[${d.genotype}]` : ''}
@@ -207,7 +288,8 @@ export function PedigreesPage() {
                   <Dna className="w-5 h-5 text-[#1B4332]" /> Predicted Offspring Colors &amp; Genotypes
                 </h2>
                 <p className="text-xs text-stone-500 mt-0.5">
-                  Visual coat previews based on each parent&apos;s genotype (A B C D E En V).
+                  Visual coat previews based on each parent&apos;s genotype (
+                  {isCavy ? 'A B C E P S Rn' : 'A B C D E En V'}).
                 </p>
               </div>
             </div>
@@ -215,29 +297,33 @@ export function PedigreesPage() {
             {/* Parent Visual Cross Bar */}
             <div className="grid sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-[#F9F8F4] border border-[#E5E2D8]">
               <div className="flex items-center gap-3">
-                <BunnyCoatIllustration phenotype={result.sire.variety || 'Chestnut Agouti'} size={58} />
+                {renderCoat(result.sire.variety || (isCavy ? 'Golden Agouti' : 'Chestnut Agouti'), 58)}
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700">Sire (Buck)</div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700">
+                    {isCavy ? 'Sire (Boar)' : 'Sire (Buck)'}
+                  </div>
                   <div className="text-sm font-bold text-[#1C241E] truncate">
                     {result.sire.prefix ? `${result.sire.prefix} ` : ''}{result.sire.name}
                   </div>
                   <div className="text-xs text-stone-600">{result.sire.variety || result.sire.breed}</div>
                   <div className="text-[11px] font-mono text-stone-500 mt-0.5">
-                    {result.sire.genotype || 'A_ B_ C_ D_ E_'}
+                    {result.sire.genotype || (isCavy ? 'aa B_ C_ E_ P_ S_' : 'A_ B_ C_ D_ E_')}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-3 sm:border-l sm:border-stone-200 sm:pl-4">
-                <BunnyCoatIllustration phenotype={result.dam.variety || 'Black'} size={58} />
+                {renderCoat(result.dam.variety || 'Black', 58)}
                 <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">Dam (Doe)</div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                    {isCavy ? 'Dam (Sow)' : 'Dam (Doe)'}
+                  </div>
                   <div className="text-sm font-bold text-[#1C241E] truncate">
                     {result.dam.prefix ? `${result.dam.prefix} ` : ''}{result.dam.name}
                   </div>
                   <div className="text-xs text-stone-600">{result.dam.variety || result.dam.breed}</div>
                   <div className="text-[11px] font-mono text-stone-500 mt-0.5">
-                    {result.dam.genotype || 'A_ B_ C_ D_ E_'}
+                    {result.dam.genotype || (isCavy ? 'aa B_ C_ E_ P_ S_' : 'A_ B_ C_ D_ E_')}
                   </div>
                 </div>
               </div>
@@ -262,7 +348,7 @@ export function PedigreesPage() {
                   >
                     <div className="flex items-center gap-3.5">
                       <div className="p-1.5 rounded-xl bg-white border border-stone-200/80 shadow-2xs shrink-0">
-                        <BunnyCoatIllustration phenotype={o.phenotype} size={68} />
+                        {renderCoat(o.phenotype, 68)}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
@@ -315,7 +401,7 @@ export function PedigreesPage() {
                       className="rounded-2xl border border-amber-200/80 bg-amber-50/40 p-3.5 flex items-center gap-3"
                     >
                       <div className="p-1 rounded-xl bg-white border border-amber-200/70 shrink-0">
-                        <BunnyCoatIllustration phenotype={hr.phenotype} size={56} />
+                        {renderCoat(hr.phenotype, 56)}
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="font-bold text-sm text-[#1C241E] leading-tight">{hr.phenotype}</div>
@@ -346,10 +432,10 @@ export function PedigreesPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 font-bold text-lg text-[#1C241E]">
-              <Palette className="w-5 h-5 text-[#1B4332]" /> ARBA Recognized Colors &amp; Breeding Guide ({RABBIT_VARIETY_CATALOG.length})
+              <Palette className="w-5 h-5 text-[#1B4332]" /> ARBA Recognized {isCavy ? 'Cavy' : 'Rabbit'} Colors &amp; Breeding Guide ({activeCatalog.length})
             </h2>
             <p className="text-xs text-stone-500 mt-0.5">
-              Click any bunny color below to see what parent combinations produce it (including carrier &amp; multi-scenario crosses).
+              Click any {isCavy ? 'guinea pig' : 'bunny'} color below to see what parent combinations produce it (including carrier &amp; multi-scenario crosses).
             </p>
           </div>
           <div className="relative w-full sm:w-64">
@@ -364,17 +450,7 @@ export function PedigreesPage() {
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {[
-            'all',
-            'Self',
-            'Agouti',
-            'Shaded',
-            'Wide Band',
-            'Tan Pattern',
-            'Ticked / Steel',
-            'Harlequin / Tricolor',
-            'Marked / Patterned',
-          ].map((grp) => (
+          {activeColorGroups.map((grp) => (
             <button
               key={grp}
               type="button"
@@ -385,7 +461,7 @@ export function PedigreesPage() {
                   : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
               }`}
             >
-              {grp === 'all' ? `All (${RABBIT_VARIETY_CATALOG.length})` : grp}
+              {grp === 'all' ? `All (${activeCatalog.length})` : grp}
             </button>
           ))}
         </div>
@@ -398,7 +474,7 @@ export function PedigreesPage() {
               onClick={() => setSelectedColor(entry)}
               className="text-left rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:bg-[#FAFDFB] hover:shadow-xs transition p-3 flex flex-col items-center text-center gap-1.5 cursor-pointer"
             >
-              <BunnyCoatIllustration phenotype={entry.name} size={64} />
+              {renderCoat(entry.name, 64)}
               <div className="font-bold text-xs text-[#1C241E] leading-tight">{entry.name}</div>
               <div className="text-[10px] text-stone-500">{entry.group}</div>
               <div className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700">
@@ -422,7 +498,7 @@ export function PedigreesPage() {
             <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between gap-3 z-10">
               <div className="flex items-center gap-3">
                 <div className="p-1.5 rounded-xl bg-[#F9F8F4] border border-stone-200">
-                  <BunnyCoatIllustration phenotype={selectedColor.name} size={64} />
+                  {renderCoat(selectedColor.name, 64)}
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -466,7 +542,7 @@ export function PedigreesPage() {
 
                     <div className="grid sm:grid-cols-2 gap-3">
                       <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-stone-200">
-                        <BunnyCoatIllustration phenotype={sc.parent1Variety} size={52} />
+                        {renderCoat(sc.parent1Variety, 52)}
                         <div className="min-w-0">
                           <div className="text-[10px] font-bold uppercase text-blue-700">Parent 1</div>
                           <div className="font-bold text-xs text-[#1C241E] truncate">{sc.parent1Variety}</div>
@@ -474,7 +550,7 @@ export function PedigreesPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-stone-200">
-                        <BunnyCoatIllustration phenotype={sc.parent2Variety} size={52} />
+                        {renderCoat(sc.parent2Variety, 52)}
                         <div className="min-w-0">
                           <div className="text-[10px] font-bold uppercase text-rose-700">Parent 2</div>
                           <div className="font-bold text-xs text-[#1C241E] truncate">{sc.parent2Variety}</div>

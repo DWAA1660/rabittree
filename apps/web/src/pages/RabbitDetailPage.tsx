@@ -36,6 +36,7 @@ import {
   getBreedsForSpecies,
   gramsToLbsOz,
   lbsOzToGrams,
+  lookupCavyVariety,
   lookupRabbitVariety,
   type HealthRecord,
   type Litter,
@@ -187,10 +188,13 @@ export function RabbitDetailPage() {
   async function handleSaveEditRabbit(e: React.FormEvent) {
     e.preventDefault();
     if (!data || !editForm) return;
+    const matchedEditColor =
+      (editForm.species || 'rabbit') === 'cavy'
+        ? lookupCavyVariety(editForm.variety)
+        : lookupRabbitVariety(editForm.variety);
     if (
-      (editForm.species || 'rabbit') === 'rabbit' &&
       String(editForm.variety || '').trim().length > 0 &&
-      !lookupRabbitVariety(editForm.variety) &&
+      !matchedEditColor &&
       !String(editForm.genotype || '').trim()
     ) {
       setEditGenotypeError('Please enter a genotype for this unknown or developing color.');

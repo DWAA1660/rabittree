@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, Dna, Sparkles } from 'lucide-react';
 import {
+  describeCavyPhenotype,
   describePhenotype,
+  lookupCavyVariety,
   lookupRabbitVariety,
+  parseCavyGenotype,
   parseGenotype,
+  searchCavyVarieties,
   searchRabbitVarieties,
+  type CavyVarietyEntry,
   type RabbitVarietyEntry,
   type Species,
 } from '@rabbittree/shared';
@@ -29,15 +34,15 @@ export function VarietyGenotypeFields({
   const genotypeInputRef = useRef<HTMLInputElement | null>(null);
   const lastAutoGenotypeRef = useRef<string>('');
 
-  const isRabbit = species === 'rabbit';
-  const matchedVariety = useMemo(
-    () => (isRabbit ? lookupRabbitVariety(variety) : null),
-    [isRabbit, variety]
+  const isCavy = species === 'cavy';
+  const matchedVariety: RabbitVarietyEntry | CavyVarietyEntry | null = useMemo(
+    () => (isCavy ? lookupCavyVariety(variety) : lookupRabbitVariety(variety)),
+    [isCavy, variety]
   );
-  const isCustomOrDeveloping = Boolean(isRabbit && variety.trim().length > 0 && !matchedVariety);
-  const suggestions = useMemo(
-    () => (isRabbit ? searchRabbitVarieties(variety, 150) : []),
-    [isRabbit, variety]
+  const isCustomOrDeveloping = Boolean(variety.trim().length > 0 && !matchedVariety);
+  const suggestions: Array<RabbitVarietyEntry | CavyVarietyEntry> = useMemo(
+    () => (isCavy ? searchCavyVarieties(variety, 100) : searchRabbitVarieties(variety, 150)),
+    [isCavy, variety]
   );
 
   useEffect(() => {
@@ -51,13 +56,8 @@ export function VarietyGenotypeFields({
   }, []);
 
   function handleVarietyTextChange(nextText: string) {
-    if (!isRabbit) {
-      onChange({ variety: nextText, genotype });
-      return;
-    }
-
     setOpen(true);
-    const match = lookupRabbitVariety(nextText);
+    const match = isCavy ? lookupCavyVariety(nextText) : lookupRabbitVariety(nextText);
     if (match) {
       // Real recognized color established -> auto-fill genotype unless user customized it away from previous auto-fill
       const shouldAutoFill = !genotype.trim() || genotype.trim() === lastAutoGenotypeRef.current;
@@ -79,7 +79,7 @@ export function VarietyGenotypeFields({
     }
   }
 
-  function handleSelectVariety(entry: RabbitVarietyEntry) {
+  function handleSelectVariety(entry: RabbitVarietyEntry | CavyVarietyEntry) {
     lastAutoGenotypeRef.current = entry.genotype;
     onChange({ variety: entry.name, genotype: entry.genotype });
     setOpen(false);
@@ -108,9 +108,9 @@ export function VarietyGenotypeFields({
       <div ref={containerRef} className="relative">
         <div className="flex items-center justify-between gap-2 mb-1">
           <label className="block text-xs font-semibold text-stone-700">Variety / Color</label>
-          {isRabbit && matchedVariety && (
+          {matchedVariety && (
             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full">
-              <CheckCircle2 className="w-2.5 h-2.5" /> Recognized Color
+              <CheckCircle2 className="w-2.5 h-2.5" /> Recognized {isCavy ? 'Cavy ' : ''}Color
             </span>
           )}
           {isCustomOrDeveloping && (
@@ -123,9 +123,13 @@ export function VarietyGenotypeFields({
         <div className="relative">
           <input
             value={variety}
-            onFocus={() => isRabbit && setOpen(true)}
+            onFocus={() => setOpen(true)}
             onChange={(e) => handleVarietyTextChange(e.target.value)}
-            placeholder={isRabbit ? 'Select or type color (e.g. Broken Black Tort)...' : 'e.g. Tortoiseshell & White'}
+            placeholder={
+              isCavy
+                ? 'Select or type cavy color (e.g. Golden Agouti, TSW, Lilac)...'
+                : 'Select or type color (e.g. Broken Black Tort)...'
+            }
             className={`w-full pl-3 pr-8 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
               matchedVariety
                 ? 'border-emerald-400 bg-emerald-50/30 focus:ring-emerald-600'
@@ -134,24 +138,24 @@ export function VarietyGenotypeFields({
                   : 'border-stone-300 bg-white focus:ring-[#1B4332]'
             }`}
           />
-          {isRabbit && (
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={() => setOpen((prev) => !prev)}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
-              aria-label="Toggle variety dropdown"
-            >
-              <ChevronDown className={`w-4 h-4 transition ${open ? 'rotate-180' : ''}`} />
-            </button>
-          )}
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={() => setOpen((prev) => !prev)}
+            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+            aria-label="Toggle variety dropdown"
+          >
+            <ChevronDown className={`w-4 h-4 transition ${open ? 'rotate-180' : ''}`} />
+          </button>
         </div>
 
-        {isRabbit && open && (
+        {open && (
           <div className="absolute z-40 mt-1 w-full bg-white rounded-xl border border-stone-200 shadow-lg max-h-64 overflow-y-auto divide-y divide-stone-100">
             <div className="px-3 py-1.5 bg-stone-50 text-[10px] text-stone-500 flex items-center justify-between gap-2">
-              <span>Pick a recognized variety to auto-fill genotype</span>
-              <span className="font-semibold text-[#1B4332]">Tip: type &ldquo;Broken …&rdquo;</span>
+              <span>Pick a recognized {isCavy ? 'ARBA cavy' : 'ARBA rabbit'} variety to auto-fill genotype</span>
+              <span className="font-semibold text-[#1B4332]">
+                {isCavy ? 'Tip: TSW, Agouti, Dutch, Roan' : 'Tip: type "Broken …"'}
+              </span>
             </div>
 
             {suggestions.map((entry) => (
@@ -197,9 +201,10 @@ export function VarietyGenotypeFields({
       <div>
         <div className="flex items-center justify-between gap-2 mb-1">
           <label className="block text-xs font-semibold text-stone-700">
-            Genotype (A B C D E En V){isCustomOrDeveloping ? ' *' : ''}
+            {isCavy ? 'Cavy Genotype (A B C E P S Rn)' : 'Genotype (A B C D E En V)'}
+            {isCustomOrDeveloping ? ' *' : ''}
           </label>
-          {isRabbit && matchedVariety && genotype.trim() !== matchedVariety.genotype && (
+          {matchedVariety && genotype.trim() !== matchedVariety.genotype && (
             <button
               type="button"
               onClick={() => {
@@ -223,9 +228,13 @@ export function VarietyGenotypeFields({
           value={genotype}
           onChange={(e) => handleGenotypeChange(e.target.value)}
           placeholder={
-            isCustomOrDeveloping
-              ? 'Required — e.g. aa B_ cchl_ dd ee'
-              : 'aa BB CC Dd ee Enen'
+            isCavy
+              ? isCustomOrDeveloping
+                ? 'Required — e.g. aa B_ C_ epep P_ ss'
+                : 'aa B_ C_ E_ P_ S_'
+              : isCustomOrDeveloping
+                ? 'Required — e.g. aa B_ cchl_ dd ee'
+                : 'aa BB CC Dd ee Enen'
           }
           className={`w-full px-3 py-2 rounded-xl border text-sm font-mono focus:outline-none focus:ring-2 ${
             genotypeError || (isCustomOrDeveloping && !genotype.trim())
@@ -239,11 +248,17 @@ export function VarietyGenotypeFields({
           </div>
         ) : isCustomOrDeveloping && !genotype.trim() ? (
           <div className="text-[11px] text-amber-800 font-medium mt-1">
-            Required for unknown or developing colors — enter the genotype loci (e.g. <span className="font-mono">aa B_ C_ dd ee</span>).
+            Required for unknown or developing colors — enter the genotype loci (e.g.{' '}
+            <span className="font-mono">{isCavy ? 'aa B_ C_ E_ P_ S_' : 'aa B_ C_ dd ee'}</span>).
           </div>
         ) : genotype.trim() ? (
           <div className="text-[11px] text-emerald-700 mt-1">
-            Decoded phenotype: <strong>{describePhenotype(parseGenotype(genotype))}</strong>
+            Decoded phenotype:{' '}
+            <strong>
+              {isCavy
+                ? describeCavyPhenotype(parseCavyGenotype(genotype))
+                : describePhenotype(parseGenotype(genotype))}
+            </strong>
           </div>
         ) : null}
       </div>

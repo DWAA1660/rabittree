@@ -10,6 +10,7 @@ import {
   getBreedsForSpecies,
   getSpeciesTerms,
   lbsOzToGrams,
+  lookupCavyVariety,
   lookupRabbitVariety,
   type PedigreeTransfer,
   type Rabbit,
@@ -96,10 +97,13 @@ export function RabbitsPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    const matchedColor =
+      form.species === 'cavy'
+        ? lookupCavyVariety(form.variety)
+        : lookupRabbitVariety(form.variety);
     if (
-      form.species === 'rabbit' &&
       form.variety.trim().length > 0 &&
-      !lookupRabbitVariety(form.variety) &&
+      !matchedColor &&
       !form.genotype.trim()
     ) {
       setGenotypeError('Please enter a genotype for this unknown or developing color.');
