@@ -252,15 +252,21 @@ export const DEFAULT_BREED_CHAINS: Array<{
   },
 ];
 
+function cleanOzValue(rawOz: number): number {
+  const nearestInt = Math.round(rawOz);
+  if (Math.abs(rawOz - nearestInt) < 0.015) return nearestInt;
+  return Number(rawOz.toFixed(2));
+}
+
 export function formatWeight(grams: number | null | undefined, unit: WeightUnit = 'lbs_oz'): string {
   if (grams === null || grams === undefined || Number.isNaN(grams)) return '—';
   if (unit === 'g') return `${Math.round(grams)} g`;
   if (unit === 'kg') return `${(grams / 1000).toFixed(2)} kg`;
   const totalOunces = grams / 28.349523125;
-  if (unit === 'oz') return `${(Math.round(totalOunces * 10) / 10).toFixed(1)} oz`;
+  if (unit === 'oz') return `${cleanOzValue(totalOunces)} oz`;
   if (unit === 'lbs') return `${(totalOunces / 16).toFixed(2)} lbs`;
   const lbs = Math.floor(totalOunces / 16);
-  const oz = Math.round((totalOunces - lbs * 16) * 10) / 10;
+  const oz = cleanOzValue(totalOunces - lbs * 16);
   if (oz >= 16) return `${lbs + 1} lb 0 oz`;
   return `${lbs} lb ${oz} oz`;
 }
@@ -269,10 +275,14 @@ export function lbsOzToGrams(lbs: number, oz = 0): number {
   return Math.round((lbs * 16 + oz) * 28.349523125);
 }
 
+export function lbsOzToGramsExact(lbs: number, oz = 0): number {
+  return (lbs * 16 + oz) * 28.349523125;
+}
+
 export function gramsToLbsOz(grams: number): { lbs: number; oz: number } {
   const totalOz = grams / 28.349523125;
   const lbs = Math.floor(totalOz / 16);
-  const oz = Math.round((totalOz - lbs * 16) * 10) / 10;
+  const oz = cleanOzValue(totalOz - lbs * 16);
   return { lbs, oz };
 }
 

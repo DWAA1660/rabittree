@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatWeight, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
+import { formatWeight, gramsToLbsOz, lbsOzToGramsExact, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -58,15 +58,16 @@ export function LitterDetailPage() {
   const [bornAlive, setBornAlive] = useState('6');
   const [bornDead, setBornDead] = useState('0');
   const [weightKitId, setWeightKitId] = useState<string | null>(null);
-  const [weightGrams, setWeightGrams] = useState('');
+  const [kitWeightLbs, setKitWeightLbs] = useState('');
+  const [kitWeightOz, setKitWeightOz] = useState('');
   const [showEditLitter, setShowEditLitter] = useState(false);
   const [litterForm, setLitterForm] = useState<any>(null);
   const [editingKit, setEditingKit] = useState<Kit | null>(null);
 
-  // Batch Weigh state
+  // Batch Weigh state (lbs & oz per kit, no rounding)
   const [showBatchWeigh, setShowBatchWeigh] = useState(false);
   const [batchDate, setBatchDate] = useState(new Date().toISOString().slice(0, 10));
-  const [batchValues, setBatchValues] = useState<Record<string, string>>({});
+  const [batchValues, setBatchValues] = useState<Record<string, { lbs: string; oz: string }>>({});
 
   // Litter Journal Log state
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
@@ -136,13 +137,17 @@ export function LitterDetailPage() {
 
   async function logKitWeight(e: React.FormEvent) {
     e.preventDefault();
-    if (!weightKitId || !Number(weightGrams)) return;
+    const lbs = Number(kitWeightLbs || 0);
+    const oz = Number(kitWeightOz || 0);
+    const exactGrams = lbsOzToGramsExact(lbs, oz);
+    if (!weightKitId || !Number.isFinite(exactGrams) || exactGrams <= 0) return;
     await apiFetch(`/kits/${weightKitId}/weights`, {
       method: 'POST',
-      body: JSON.stringify({ weightGrams: Number(weightGrams) }),
+      body: JSON.stringify({ weightGrams: exactGrams }),
     });
     setWeightKitId(null);
-    setWeightGrams('');
+    setKitWeightLbs('');
+    setKitWeightOz('');
     load();
   }
 
@@ -233,9 +238,14 @@ export function LitterDetailPage() {
 
   function openBatchWeighModal() {
     if (!data) return;
-    const init: Record<string, string> = {};
+    const init: Record<string, { lbs: string; oz: string }> = {};
     for (const k of data.kits.filter((x) => x.status !== 'died')) {
-      init[k.id] = k.currentWeightGrams ? String(Math.round(k.currentWeightGrams)) : '';
+      if (k.currentWeightGrams) {
+        const { lbs, oz } = gramsToLbsOz(k.currentWeightGrams);
+        init[k.id] = { lbs: String(lbs), oz: String(oz) };
+      } else {
+        init[k.id] = { lbs: '', oz: '' };
+      }
     }
     setBatchValues(init);
     setBatchDate(new Date().toISOString().slice(0, 10));
@@ -246,8 +256,11 @@ export function LitterDetailPage() {
     e.preventDefault();
     if (!id) return;
     const entries = Object.entries(batchValues)
-      .filter(([, val]) => Number(val) > 0)
-      .map(([kitId, val]) => ({ kitId, weightGrams: Number(val) }));
+      .map(([kitId, val]) => ({
+        kitId,
+        weightGrams: lbsOzToGramsExact(Number(val.lbs || 0), Number(val.oz || 0)),
+      }))
+      .filter((e) => Number.isFinite(e.weightGrams) && e.weightGrams > 0);
     if (entries.length === 0) return;
     await apiFetch(`/litters/${id}/batch-weights`, {
       method: 'POST',
@@ -800,13 +813,34 @@ export function LitterDetailPage() {
                     <div className="flex items-center gap-1.5">
                       <input
                         type="number"
-                        min="1"
-                        placeholder="grams"
-                        value={batchValues[k.id] || ''}
-                        onChange={(e) => setBatchValues((v) => ({ ...v, [k.id]: e.target.value }))}
-                        className="w-24 px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs text-right font-mono bg-white"
+                        min="0"
+                        step="any"
+                        placeholder="0"
+                        value={batchValues[k.id]?.lbs || ''}
+                        onChange={(e) =>
+                          setBatchValues((v) => ({
+                            ...v,
+                            [k.id]: { lbs: e.target.value, oz: v[k.id]?.oz || '' },
+                          }))
+                        }
+                        className="w-16 px-2 py-1.5 rounded-lg border border-stone-300 text-xs text-right font-mono bg-white"
                       />
-                      <span className="text-xs text-stone-500">g</span>
+                      <span className="text-xs text-stone-500">lb</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="0"
+                        value={batchValues[k.id]?.oz || ''}
+                        onChange={(e) =>
+                          setBatchValues((v) => ({
+                            ...v,
+                            [k.id]: { lbs: v[k.id]?.lbs || '', oz: e.target.value },
+                          }))
+                        }
+                        className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs text-right font-mono bg-white"
+                      />
+                      <span className="text-xs text-stone-500">oz</span>
                     </div>
                   </div>
                 ))}
@@ -955,23 +989,41 @@ export function LitterDetailPage() {
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl">
             <h3 className="font-bold text-base mb-3">Log Kit Weight</h3>
             <form onSubmit={logKitWeight} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Weight (grams)</label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  value={weightGrams}
-                  onChange={(e) => setWeightGrams(e.target.value)}
-                  placeholder="e.g. 680"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Pounds (lbs)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={kitWeightLbs}
+                    onChange={(e) => setKitWeightLbs(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Ounces (oz)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={kitWeightOz}
+                    onChange={(e) => setKitWeightOz(e.target.value)}
+                    placeholder="e.g. 1.25"
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setWeightKitId(null)}
-                  className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-medium"
+                  onClick={() => {
+                    setWeightKitId(null);
+                    setKitWeightLbs('');
+                    setKitWeightOz('');
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-medium cursor-pointer"
                 >
                   Cancel
                 </button>
