@@ -150,6 +150,7 @@ export function DeliveriesPage() {
   const tab = requestedTab === 'routes' || requestedTab === 'pickups' ? requestedTab : 'trains';
   const [routeMapFile, setRouteMapFile] = useState<File | null>(null);
   const [routeMapPreview, setRouteMapPreview] = useState<string | null>(null);
+  const [inspectingRoute, setInspectingRoute] = useState<DeliveryRoute | null>(null);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
   const [handoffFilter, setHandoffFilter] = useState<'upcoming' | 'history' | 'all'>('upcoming');
@@ -1180,27 +1181,26 @@ export function DeliveriesPage() {
             <div className="grid md:grid-cols-2 gap-4">
               {communityRoutes.map((rt) => {
                 const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
-                const isMine = rt.userId === user?.id;
-                const hasReserved = Boolean(rt.myReservationStatus && rt.myReservationStatus !== 'cancelled');
-
                 return (
-                  <div key={rt.id} className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden flex flex-col justify-between">
-                    {rt.mapImageUrl && !rt.mapImageUrl.endsWith('.svg') ? (
-                      <a
-                        href={apiUrl(rt.mapImageUrl)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block border-b border-[#E5E2D8] bg-stone-100"
-                        title="Click to view full route map"
-                      >
-                        <img
-                          src={apiUrl(rt.mapImageUrl)}
-                          alt={`${rt.title} loop map`}
-                          className="w-full h-56 object-cover"
-                        />
-                      </a>
-                    ) : (
-                      <div className="border-b border-[#E5E2D8]">
+                  <div
+                    key={rt.id}
+                    className="bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:shadow-md transition overflow-hidden flex flex-col"
+                  >
+                    {/* Big Facebook-style Route Map Picture */}
+                    <div className="border-b border-[#E5E2D8] relative">
+                      {rt.mapImageUrl && !rt.mapImageUrl.endsWith('.svg') ? (
+                        <button
+                          type="button"
+                          onClick={() => setInspectingRoute(rt)}
+                          className="block w-full bg-stone-100 cursor-pointer"
+                        >
+                          <img
+                            src={apiUrl(rt.mapImageUrl)}
+                            alt={`${rt.title} loop map`}
+                            className="w-full h-64 sm:h-72 object-cover"
+                          />
+                        </button>
+                      ) : (
                         <RouteLoopMap
                           title={rt.title}
                           origin={rt.origin}
@@ -1210,118 +1210,34 @@ export function DeliveriesPage() {
                           destinationLat={rt.destinationLat}
                           destinationLon={rt.destinationLon}
                           stops={rt.stops}
-                          heightClass="h-60"
+                          heightClass="h-64 sm:h-72"
                         />
-                      </div>
-                    )}
-                    <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
-                            {ROUTE_TYPE_LABELS[rt.routeType]}
+                      )}
+                    </div>
+
+                    {/* Minimal Clean Footer: Route Name + Key Info + Click to View Stops */}
+                    <button
+                      type="button"
+                      onClick={() => setInspectingRoute(rt)}
+                      className="p-4 text-left hover:bg-[#FAFDFB] transition cursor-pointer flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="font-bold text-base text-[#1C241E] truncate">{rt.title}</h3>
+                          <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            {openSpots} open {openSpots === 1 ? 'hole' : 'holes'}
                           </span>
-                          <h3 className="font-bold text-base text-[#1C241E] mt-1">{rt.title}</h3>
-                          <div className="text-xs text-stone-500">
-                            Route Director:{' '}
-                            <Link to={`/r/${rt.driverSlug}`} className="font-semibold text-[#1B4332] hover:underline">
-                              {rt.driverRabbitryName}
-                            </Link>{' '}
-                            • Departs <strong>{rt.departureDate}</strong>
-                            {rt.returnDate ? ` – ${rt.returnDate}` : ''}
-                          </div>
                         </div>
-                        <span className="shrink-0 text-xs font-bold px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          {openSpots} open {openSpots === 1 ? 'hole' : 'holes'}
-                        </span>
-                      </div>
-
-                      <div className="text-sm font-semibold text-stone-800">
-                        {rt.origin} → {rt.destination}
-                      </div>
-
-                      {rt.stops.length > 0 && (
-                        <div className="space-y-1.5 text-xs text-stone-600">
-                          {rt.stops.map((s, i) => (
-                            <div key={i} className="flex items-start gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 text-[#1B4332] shrink-0 mt-0.5" />
-                              <div>
-                                <strong>{s.city}</strong>
-                                {s.eta ? ` • ${formatDateTimeEta(s.eta)}` : ''}
-                                {s.meetingSpot ? <div className="text-[11px] text-stone-500">{s.meetingSpot}</div> : null}
-                              </div>
-                            </div>
-                          ))}
+                        <div className="text-xs text-stone-500 mt-0.5 truncate">
+                          {rt.departureDate}
+                          {rt.returnDate ? ` – ${rt.returnDate}` : ''} • {rt.driverRabbitryName}
+                          {rt.feePerHoleCents ? ` • ${formatCurrency(rt.feePerHoleCents, settings?.currency)}/hole` : ''}
                         </div>
-                      )}
-
-                      {rt.notes && <p className="text-xs text-stone-500">{rt.notes}</p>}
-                    </div>
-
-                    <div className="pt-3 border-t border-stone-100 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <Link
-                          to={`/routes/${rt.id}`}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] text-[#1B4332] text-xs font-bold"
-                        >
-                          <ShoppingBag className="w-3.5 h-3.5" />
-                          Browse For-Sale Rabbits Along Route ({rt.availableRabbitsCount || 0})
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => copyRouteShareLink(rt.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-50 text-stone-600 text-[11px] font-semibold cursor-pointer"
-                        >
-                          {copiedRouteId === rt.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-600" /> Copied
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" /> Share Link
-                            </>
-                          )}
-                        </button>
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-stone-700">
-                        {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / space` : 'Free / Show Meetup'}
+                      <span className="shrink-0 text-xs font-bold text-[#1B4332] inline-flex items-center gap-1">
+                        View stops <ArrowRight className="w-3.5 h-3.5" />
                       </span>
-
-                      {isMine ? (
-                        <button
-                          onClick={() => { setHubError(''); void openRouteHub(rt.id, 'riders'); }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold cursor-pointer"
-                        >
-                          <Megaphone className="w-3.5 h-3.5" /> Manage Route ({rt.reservationsCount || 0})
-                        </button>
-                      ) : hasReserved ? (
-                        <button
-                          onClick={() => { setHubError(''); void openRouteHub(rt.id, 'riders'); }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" /> Route Hub &amp; Messages ({rt.myReservationStatus})
-                        </button>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            to={`/community?tab=messages&message=${encodeURIComponent(rt.userId)}&draft=${encodeURIComponent(`Hi! I saw your route "${rt.title}" (${rt.departureDate}) and wanted to ask about scheduling a hole.`)}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-xs font-semibold"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" /> Message Director
-                          </Link>
-                          <button
-                            onClick={() => openReservation(rt)}
-                            disabled={rt.bookedSpots >= rt.totalSpots}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" /> {rt.bookedSpots >= rt.totalSpots ? 'Route full' : 'Request a Hole'}
-                          </button>
-                        </div>
-                      )}
-                      </div>
-                    </div>
-                    </div>
+                    </button>
                   </div>
                 );
               })}
@@ -1329,6 +1245,161 @@ export function DeliveriesPage() {
           )}
         </div>
       )}
+
+      {/* ROUTE DETAILS & STOPS MODAL (opens when clicking a route card in Browse Routes) */}
+      {inspectingRoute && (() => {
+        const rt = inspectingRoute;
+        const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
+        const isMine = rt.userId === user?.id;
+        const hasReserved = Boolean(rt.myReservationStatus && rt.myReservationStatus !== 'cancelled');
+        return (
+          <TransportDialog
+            title={rt.title}
+            description={`Route Director: ${rt.driverRabbitryName || 'Member'} • Departs ${rt.departureDate}${rt.returnDate ? ` – ${rt.returnDate}` : ''}`}
+            onClose={() => setInspectingRoute(null)}
+          >
+            <div className="p-4 sm:p-5 space-y-4">
+              {rt.mapImageUrl && !rt.mapImageUrl.endsWith('.svg') ? (
+                <a
+                  href={apiUrl(rt.mapImageUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block rounded-xl overflow-hidden border border-stone-200 bg-stone-50"
+                >
+                  <img
+                    src={apiUrl(rt.mapImageUrl)}
+                    alt={`${rt.title} map`}
+                    className="w-full max-h-72 object-cover"
+                  />
+                </a>
+              ) : (
+                <div className="rounded-xl overflow-hidden border border-stone-200">
+                  <RouteLoopMap
+                    title={rt.title}
+                    origin={rt.origin}
+                    originLat={rt.originLat}
+                    originLon={rt.originLon}
+                    destination={rt.destination}
+                    destinationLat={rt.destinationLat}
+                    destinationLon={rt.destinationLon}
+                    stops={rt.stops}
+                    heightClass="h-64 sm:h-72"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-[#EDF6F0] text-[#1B4332] font-bold">
+                    {openSpots} of {rt.totalSpots} {rt.totalSpots === 1 ? 'hole' : 'holes'} open
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-bold">
+                    {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / hole` : 'Free / Show Meetup'}
+                  </span>
+                </div>
+                <Link
+                  to={`/r/${rt.driverSlug}`}
+                  className="font-bold text-[#1B4332] hover:underline"
+                >
+                  View {rt.driverRabbitryName} →
+                </Link>
+              </div>
+
+              <div className="text-sm font-bold text-[#1C241E]">
+                {rt.origin} → {rt.destination}
+              </div>
+
+              {rt.stops.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                    Scheduled Stops ({rt.stops.length})
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {rt.stops.map((s, i) => (
+                      <div key={i} className="p-2.5 rounded-xl bg-[#F6F5F0] border border-[#E5E2D8] text-xs flex items-start gap-2">
+                        <span className="w-5 h-5 rounded-full bg-[#0B66FF] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                          {String.fromCharCode(66 + (i % 25))}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#1C241E]">{s.city}</div>
+                          {s.eta && <div className="text-[11px] text-[#1B4332] font-semibold">{formatDateTimeEta(s.eta)}</div>}
+                          {s.meetingSpot && <div className="text-[11px] text-stone-600">{s.meetingSpot}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {rt.notes && (
+                <div className="text-xs text-stone-600 bg-stone-50 rounded-xl p-3 border border-stone-200">
+                  {rt.notes}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200">
+                <Link
+                  to={`/routes/${rt.id}`}
+                  onClick={() => setInspectingRoute(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] text-[#1B4332] text-xs font-bold"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  For-Sale Bunnies on Route ({rt.availableRabbitsCount || 0})
+                </Link>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {isMine ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInspectingRoute(null);
+                        setHubError('');
+                        void openRouteHub(rt.id, 'riders');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                    >
+                      <Megaphone className="w-3.5 h-3.5" /> Manage Route ({rt.reservationsCount || 0})
+                    </button>
+                  ) : hasReserved ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInspectingRoute(null);
+                        setHubError('');
+                        void openRouteHub(rt.id, 'riders');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" /> Route Hub ({rt.myReservationStatus})
+                    </button>
+                  ) : (
+                    <>
+                      <Link
+                        to={`/community?tab=messages&message=${encodeURIComponent(rt.userId)}&draft=${encodeURIComponent(`Hi! I saw your route "${rt.title}" (${rt.departureDate}) and wanted to ask about scheduling a hole.`)}`}
+                        onClick={() => setInspectingRoute(null)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-xs font-semibold"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" /> Message Director
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectingRoute(null);
+                          openReservation(rt);
+                        }}
+                        disabled={rt.bookedSpots >= rt.totalSpots}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> {rt.bookedSpots >= rt.totalSpots ? 'Route full' : 'Request a Hole / Stop'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </TransportDialog>
+        );
+      })()}
 
       {reservingRoute && (
         <TransportDialog

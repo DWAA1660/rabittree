@@ -155,10 +155,9 @@ export function RouteLoopMap({
     });
     mapRef.current = map;
 
-    // Carto Voyager road-map tiles (clean Google-Maps-like palette: green parks, yellow/orange highways, crisp labels)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    // Real OpenStreetMap road-map tiles (vibrant parks, yellow/orange highways, interstate shields, rivers, bold city/state labels)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
-      subdomains: 'abcd',
     }).addTo(map);
 
     const layerGroup = L.featureGroup().addTo(map);
@@ -192,8 +191,8 @@ export function RouteLoopMap({
 
       routeLine = L.polyline(fallbackLatLngs, {
         color: '#0B66FF',
-        weight: 4.5,
-        opacity: 0.95,
+        weight: 5,
+        opacity: 0.96,
         lineJoin: 'round',
         lineCap: 'round',
       }).addTo(layerGroup);
