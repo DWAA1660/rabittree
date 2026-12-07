@@ -46,6 +46,7 @@ import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { FlightDateRangePicker, FlightDateTimePicker } from '../components/FlightDateRangePicker';
 import { SellTransferModal } from '../components/SellTransferModal';
+import { RouteLoopMap } from '../components/RouteLoopMap';
 
 const PICKUP_TYPE_META = {
   barn_pickup: { description: 'The buyer collects the animal from your barn.', location: 'Barn pickup address', icon: Home, color: 'sage' },
@@ -983,7 +984,7 @@ export function DeliveriesPage() {
               const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
               return (
                 <div key={rt.id} className="print-break-inside-avoid bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden">
-                  {rt.mapImageUrl && (
+                  {rt.mapImageUrl && !rt.mapImageUrl.endsWith('.svg') ? (
                     <a
                       href={apiUrl(rt.mapImageUrl)}
                       target="_blank"
@@ -996,6 +997,20 @@ export function DeliveriesPage() {
                         className="w-full max-h-56 object-cover"
                       />
                     </a>
+                  ) : (
+                    <div className="border-b border-[#E5E2D8]">
+                      <RouteLoopMap
+                        title={rt.title}
+                        origin={rt.origin}
+                        originLat={rt.originLat}
+                        originLon={rt.originLon}
+                        destination={rt.destination}
+                        destinationLat={rt.destinationLat}
+                        destinationLon={rt.destinationLon}
+                        stops={rt.stops}
+                        heightClass="h-56"
+                      />
+                    </div>
                   )}
                   <div className="p-5 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1170,7 +1185,7 @@ export function DeliveriesPage() {
 
                 return (
                   <div key={rt.id} className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden flex flex-col justify-between">
-                    {rt.mapImageUrl && (
+                    {rt.mapImageUrl && !rt.mapImageUrl.endsWith('.svg') ? (
                       <a
                         href={apiUrl(rt.mapImageUrl)}
                         target="_blank"
@@ -1181,9 +1196,23 @@ export function DeliveriesPage() {
                         <img
                           src={apiUrl(rt.mapImageUrl)}
                           alt={`${rt.title} loop map`}
-                          className="w-full h-52 object-cover"
+                          className="w-full h-56 object-cover"
                         />
                       </a>
+                    ) : (
+                      <div className="border-b border-[#E5E2D8]">
+                        <RouteLoopMap
+                          title={rt.title}
+                          origin={rt.origin}
+                          originLat={rt.originLat}
+                          originLon={rt.originLon}
+                          destination={rt.destination}
+                          destinationLat={rt.destinationLat}
+                          destinationLon={rt.destinationLon}
+                          stops={rt.stops}
+                          heightClass="h-60"
+                        />
+                      </div>
                     )}
                     <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
                     <div className="space-y-2.5">
@@ -1312,7 +1341,7 @@ export function DeliveriesPage() {
           }}
         >
           <form onSubmit={handleReserveSpot} className="transport-form">
-            {reservingRoute.mapImageUrl && (
+            {reservingRoute.mapImageUrl && !reservingRoute.mapImageUrl.endsWith('.svg') ? (
               <a
                 href={apiUrl(reservingRoute.mapImageUrl)}
                 target="_blank"
@@ -1326,6 +1355,20 @@ export function DeliveriesPage() {
                   className="w-full max-h-48 object-cover"
                 />
               </a>
+            ) : (
+              <div className="rounded-xl overflow-hidden border border-stone-200">
+                <RouteLoopMap
+                  title={reservingRoute.title}
+                  origin={reservingRoute.origin}
+                  originLat={reservingRoute.originLat}
+                  originLon={reservingRoute.originLon}
+                  destination={reservingRoute.destination}
+                  destinationLat={reservingRoute.destinationLat}
+                  destinationLon={reservingRoute.destinationLon}
+                  stops={reservingRoute.stops}
+                  heightClass="h-52"
+                />
+              </div>
             )}
             <div className="transport-fields transport-stop-fields">
               <label>

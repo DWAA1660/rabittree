@@ -316,6 +316,56 @@ export function createPublicRouter(db: DB): Router {
     res.json(detail);
   });
 
+  // Cached real-road driving geometry proxy (OSRM) for rendering Google-Maps-style loop route maps
+  const routeGeoCache = new Map<string, { ts: number; coordinates: Array<[number, number]>; distanceMiles: number | null }>();
+  router.get('/public/route-geometry', async (req, res) => {
+    const rawPoints = String(req.query.points || '').trim();
+    const pairs = rawPoints
+      .split(';')
+      .map((part) => part.split(',').map(Number))
+      .filter((pair) => pair.length === 2 && Number.isFinite(pair[0]) && Number.isFinite(pair[1]));
+
+    if (pairs.length < 2 || pairs.length > 25) {
+      res.status(400).json({ error: 'Provide between 2 and 25 valid lon,lat coordinate pairs' });
+      return;
+    }
+
+    const cacheKey = pairs.map(([lon, lat]) => `${lon.toFixed(4)},${lat.toFixed(4)}`).join(';');
+    const cached = routeGeoCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 1000 * 60 * 60) {
+      res.json({ coordinates: cached.coordinates, distanceMiles: cached.distanceMiles });
+      return;
+    }
+
+    const fallbackCoords: Array<[number, number]> = pairs.map(([lon, lat]) => [lat, lon]);
+    try {
+      const url = `https://router.project-osrm.org/route/v1/driving/${cacheKey}?overview=full&geometries=geojson`;
+      const resp = await fetch(url, {
+        headers: { 'User-Agent': 'RabbitTree/1.0 (route-map)' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (resp.ok) {
+        const json: any = await resp.json();
+        const route = json?.routes?.[0];
+        const geoCoords = route?.geometry?.coordinates;
+        if (Array.isArray(geoCoords) && geoCoords.length >= 2) {
+          const coordinates: Array<[number, number]> = geoCoords.map((pt: [number, number]) => [pt[1], pt[0]]);
+          const distanceMiles =
+            typeof route.distance === 'number' && Number.isFinite(route.distance)
+              ? Math.round(route.distance / 1609.344)
+              : null;
+          routeGeoCache.set(cacheKey, { ts: Date.now(), coordinates, distanceMiles });
+          res.json({ coordinates, distanceMiles });
+          return;
+        }
+      }
+    } catch {
+      // Fall back to direct segments between waypoints if OSRM is unreachable
+    }
+
+    res.json({ coordinates: fallbackCoords, distanceMiles: null });
+  });
+
   // Public city autocomplete for logged-out Marketplace buyers selecting their town
   router.get('/public/geo/search', async (req, res) => {
     const q = String(req.query.q || '').trim();

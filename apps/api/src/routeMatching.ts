@@ -437,7 +437,11 @@ export function matchAvailableRoutesForListing(
         mapImageUrl: rt.mapImageUrl,
         isRoundTrip: rt.isRoundTrip,
         origin: rt.origin,
+        originLat: rt.originLat,
+        originLon: rt.originLon,
         destination: rt.destination,
+        destinationLat: rt.destinationLat,
+        destinationLon: rt.destinationLon,
         driverUserId: rt.userId,
         driverRabbitryName: rt.driverRabbitryName,
         driverSlug: rt.driverSlug,
@@ -459,6 +463,8 @@ export function matchAvailableRoutesForListing(
           city: st.city,
           meetingSpot: st.meetingSpot,
           eta: st.eta,
+          lat: st.lat ?? null,
+          lon: st.lon ?? null,
         })),
       });
       continue;
@@ -519,7 +525,11 @@ export function matchAvailableRoutesForListing(
       mapImageUrl: rt.mapImageUrl,
       isRoundTrip: rt.isRoundTrip,
       origin: rt.origin,
+      originLat: rt.originLat,
+      originLon: rt.originLon,
       destination: rt.destination,
+      destinationLat: rt.destinationLat,
+      destinationLon: rt.destinationLon,
       driverUserId: rt.userId,
       driverRabbitryName: rt.driverRabbitryName,
       driverSlug: rt.driverSlug,
@@ -541,6 +551,8 @@ export function matchAvailableRoutesForListing(
         city: st.city,
         meetingSpot: st.meetingSpot,
         eta: st.eta,
+        lat: st.lat ?? null,
+        lon: st.lon ?? null,
       })),
     });
   }

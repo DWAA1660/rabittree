@@ -620,7 +620,11 @@ export interface AvailableRouteSummary {
   mapImageUrl?: string | null;
   isRoundTrip?: boolean;
   origin: string;
+  originLat?: number | null;
+  originLon?: number | null;
   destination: string;
+  destinationLat?: number | null;
+  destinationLon?: number | null;
   driverUserId: string;
   driverRabbitryName: string;
   driverSlug: string;
@@ -638,7 +642,7 @@ export interface AvailableRouteSummary {
   buyerPickupSpot?: string | null;
   buyerDistanceMiles?: number | null;
   direction?: 'outbound' | 'return' | 'same_stop' | null;
-  stops: Array<{ city: string; meetingSpot: string; eta: string }>;
+  stops: Array<{ city: string; meetingSpot: string; eta: string; lat?: number | null; lon?: number | null }>;
 }
 
 export interface MarketplaceListing extends Rabbit {

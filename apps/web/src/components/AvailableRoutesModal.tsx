@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { formatCurrency, type AvailableRouteSummary } from '@rabbittree/shared';
 import { apiUrl } from '../lib/api';
+import { RouteLoopMap } from './RouteLoopMap';
 
 const ROUTE_TYPE_LABELS: Record<AvailableRouteSummary['routeType'], string> = {
   delivery_run: 'Delivery Run',
@@ -123,7 +124,7 @@ export function AvailableRoutesModal({
                   key={rt.id}
                   className="rounded-2xl border border-[#E5E2D8] bg-[#FAF9F5] overflow-hidden"
                 >
-                  {rt.mapImageUrl && (
+                  {rt.mapImageUrl && !rt.mapImageUrl.endsWith('.svg') ? (
                     <a
                       href={apiUrl(rt.mapImageUrl)}
                       target="_blank"
@@ -136,6 +137,20 @@ export function AvailableRoutesModal({
                         className="w-full max-h-56 object-cover"
                       />
                     </a>
+                  ) : (
+                    <div className="border-b border-[#E5E2D8]">
+                      <RouteLoopMap
+                        title={rt.title}
+                        origin={rt.origin}
+                        originLat={rt.originLat}
+                        originLon={rt.originLon}
+                        destination={rt.destination}
+                        destinationLat={rt.destinationLat}
+                        destinationLon={rt.destinationLon}
+                        stops={rt.stops}
+                        heightClass="h-52"
+                      />
+                    </div>
                   )}
                   <div className="p-4 space-y-2.5">
                   <div className="flex flex-wrap items-start justify-between gap-2">
