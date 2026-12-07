@@ -1737,41 +1737,104 @@ export function DeliveriesPage() {
                         No riders have reserved spots on this route yet.
                       </div>
                     ) : (
-                      hubData.reservations.map((r) => (
-                        <div key={r.id} className="p-3.5 rounded-2xl border border-stone-200 bg-stone-50/70 space-y-2">
+                      hubData.reservations.map((r) => {
+                        const isCustomPickup = (r.pickupCity || '').toLowerCase().startsWith('custom stop request:');
+                        const isCustomDropoff = (r.stopCity || '').toLowerCase().startsWith('custom stop request:');
+                        const cleanPickup = isCustomPickup ? r.pickupCity.replace(/^custom stop request:\s*/i, '') : r.pickupCity;
+                        const cleanDropoff = isCustomDropoff ? r.stopCity.replace(/^custom stop request:\s*/i, '') : r.stopCity;
+                        return (
+                        <div
+                          key={r.id}
+                          className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                            r.status === 'pending'
+                              ? 'border-amber-300 bg-amber-50/40'
+                              : 'border-stone-200 bg-stone-50/70'
+                          }`}
+                        >
                           <div className="flex items-start justify-between gap-2">
                             <div>
+                              <div className="text-[10px] font-bold uppercase tracking-wide text-stone-500">
+                                Requested By
+                              </div>
                               <div className="font-bold text-sm text-[#1C241E]">{r.requesterRabbitryName}</div>
-                              <div className="text-xs text-stone-500">
+                              <div className="text-xs text-stone-600">
                                 {r.requesterOwnerName} {r.requesterPhone ? `• ${r.requesterPhone}` : ''}
                               </div>
                             </div>
                             <span
-                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${
                                 r.status === 'approved'
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : r.status === 'pending'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-stone-200 text-stone-600'
+                                    ? 'bg-amber-200 text-amber-950'
+                                    : r.status === 'declined'
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : 'bg-stone-200 text-stone-600'
                               }`}
                             >
-                              {r.status}
+                              {r.status === 'approved'
+                                ? 'Accepted'
+                                : r.status === 'declined'
+                                  ? 'Denied'
+                                  : r.status === 'pending'
+                                    ? 'Pending — Action Needed'
+                                    : r.status}
                             </span>
                           </div>
+
+                          {/* Clear Animal & Hole Request Box */}
+                          <div className="rounded-xl bg-white border border-stone-200 px-3 py-2 text-xs space-y-0.5">
+                            <div className="font-bold text-[#1B4332]">
+                              {r.species === 'cavy' ? '🐹' : '🐇'} {r.spotsRequested}{' '}
+                              {r.species === 'cavy' ? 'Cavy' : 'Rabbit'} {r.spotsRequested === 1 ? 'Hole' : 'Holes'}
+                            </div>
+                            <div className="text-stone-800 font-semibold">
+                              Animal(s): {r.rabbitSummary || 'Not specified'}
+                            </div>
+                          </div>
+
                           <div className="transport-request-stops">
                             {r.pickupCity ? (
-                              <><div><strong>Driver pickup</strong><span>{r.pickupCity}</span></div>
-                              <div><strong>Driver drop-off</strong><span>{r.stopCity}</span></div></>
+                              <>
+                                <div>
+                                  <strong>
+                                    Driver pickup{' '}
+                                    {isCustomPickup && (
+                                      <span className="ml-1 px-1.5 py-0.2 rounded bg-amber-200 text-amber-950 text-[9px] font-extrabold uppercase">
+                                        Custom Stop
+                                      </span>
+                                    )}
+                                  </strong>
+                                  <span>{cleanPickup}</span>
+                                </div>
+                                <div>
+                                  <strong>
+                                    Driver drop-off{' '}
+                                    {isCustomDropoff && (
+                                      <span className="ml-1 px-1.5 py-0.2 rounded bg-amber-200 text-amber-950 text-[9px] font-extrabold uppercase">
+                                        Custom Stop
+                                      </span>
+                                    )}
+                                  </strong>
+                                  <span>{cleanDropoff}</span>
+                                </div>
+                              </>
                             ) : (
-                              <div><strong>Requested stop</strong><span>{r.stopCity}</span></div>
+                              <div>
+                                <strong>
+                                  Requested stop{' '}
+                                  {isCustomDropoff && (
+                                    <span className="ml-1 px-1.5 py-0.2 rounded bg-amber-200 text-amber-950 text-[9px] font-extrabold uppercase">
+                                      Custom Stop
+                                    </span>
+                                  )}
+                                </strong>
+                                <span>{cleanDropoff}</span>
+                              </div>
                             )}
                           </div>
-                          <p className="text-xs text-stone-700">
-                            {r.species === 'cavy' ? '🐹' : '🐇'} {r.spotsRequested}{' '}
-                            {r.species === 'cavy' ? 'cavy' : 'rabbit'} {r.spotsRequested === 1 ? 'hole' : 'holes'}
-                            {r.rabbitSummary && ` · ${r.rabbitSummary}`}
-                          </p>
-                          {r.notes && <div className="text-xs text-stone-500 italic">&ldquo;{r.notes}&rdquo;</div>}
+
+                          {r.notes && <div className="text-xs text-stone-600 italic">&ldquo;{r.notes}&rdquo;</div>}
 
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             {hubData.isDriver ? (
@@ -1779,24 +1842,24 @@ export function DeliveriesPage() {
                                 {r.status !== 'approved' && (
                                   <button
                                     onClick={() => handleReservationStatus(r.id, 'approved')}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                                   >
-                                    Approve
+                                    ✓ Accept
                                   </button>
                                 )}
                                 {r.status !== 'declined' && (
                                   <button
                                     onClick={() => handleReservationStatus(r.id, 'declined')}
-                                    className="px-2.5 py-1 rounded-lg bg-stone-200 text-stone-700 text-[11px] font-semibold cursor-pointer"
+                                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
                                   >
-                                    Decline
+                                    ✕ Deny
                                   </button>
                                 )}
                                 <button
                                   onClick={() => loadInlineChat(r.requesterUserId, r.requesterRabbitryName)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-bold cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
                                 >
-                                  <MessageSquare className="w-3 h-3" /> Message Rider
+                                  <MessageSquare className="w-3.5 h-3.5" /> Message Rider
                                 </button>
                               </>
                             ) : (
@@ -1840,7 +1903,8 @@ export function DeliveriesPage() {
                             )}
                           </div>
                         </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
 

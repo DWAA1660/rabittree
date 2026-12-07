@@ -437,34 +437,64 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 ) : null}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex-1 min-w-[min(100%,180px)]">
-                <VerifiedPlaceInput
-                  kind="city"
-                  publicSearch={!user}
-                  value={buyerCity}
-                  verified={buyerCityVerified}
-                  placeholder="Search your town"
-                  onChange={(res) => {
-                    setBuyerCity(res.value);
-                    setBuyerCityVerified(res.verified);
-                    setBuyerLat(res.lat ?? null);
-                    setBuyerLon(res.lon ?? null);
-                    if (res.verified) setSort('closest');
-                  }}
-                />
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex-1 min-w-[min(100%,180px)]">
+                  <VerifiedPlaceInput
+                    kind="city"
+                    publicSearch={!user}
+                    value={buyerCity}
+                    verified={buyerCityVerified}
+                    placeholder="Search your town (e.g. Cody, WY)"
+                    onChange={(res) => {
+                      setBuyerCity(res.value);
+                      setBuyerCityVerified(res.verified);
+                      setBuyerLat(res.lat ?? null);
+                      setBuyerLon(res.lon ?? null);
+                      if (res.verified) setSort('closest');
+                    }}
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-stone-700 whitespace-nowrap">Buyer radius:</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="2000"
+                    aria-label="Buyer pickup radius in miles"
+                    value={buyerMaxMiles}
+                    onChange={(e) => setBuyerMaxMiles(Math.max(0, Math.min(2000, Number(e.target.value) || 0)))}
+                    className="w-20 px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-xs font-bold text-stone-800"
+                  />
+                  <span className="text-[11px] text-stone-600 font-semibold">mi</span>
+                </div>
               </div>
-              <select
-                value={String(buyerMaxMiles)}
-                onChange={(e) => setBuyerMaxMiles(Number(e.target.value))}
-                className="px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700"
-              >
-                <option value="25">Within 25 mi</option>
-                <option value="50">Within 50 mi</option>
-                <option value="100">Within 100 mi</option>
-                <option value="150">Within 150 mi</option>
-                <option value="250">Within 250 mi</option>
-              </select>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-stone-500 mr-1">
+                  Quick Range:
+                </span>
+                {[
+                  { label: '0 mi (Local)', miles: 0 },
+                  { label: '25 mi', miles: 25 },
+                  { label: '50 mi (Default)', miles: 50 },
+                  { label: '100 mi', miles: 100 },
+                  { label: '150 mi', miles: 150 },
+                  { label: '250 mi', miles: 250 },
+                ].map((p) => (
+                  <button
+                    key={p.miles}
+                    type="button"
+                    onClick={() => setBuyerMaxMiles(p.miles)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer transition ${
+                      buyerMaxMiles === p.miles
+                        ? 'bg-[#1B4332] text-white'
+                        : 'bg-white border border-stone-200 text-stone-700 hover:border-[#1B4332]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -738,7 +768,17 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                               </span>
                             </div>
                             <div className="text-[11px] text-stone-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <span>Within 50 mi • next 3 weeks • contact route director to schedule</span>
+                              <span>
+                                Seller radius: <strong>{r.effectiveRouteMeetMiles} mi</strong>
+                                {hasActiveBuyerFilter ? (
+                                  <>
+                                    {' '}• Buyer radius: <strong>{buyerMaxMiles} mi</strong>
+                                  </>
+                                ) : (
+                                  <> • Buyer radius: <strong>{buyerMaxMiles} mi</strong></>
+                                )}
+                              </span>
+                              <span>• next 3 weeks • contact route director to schedule</span>
                               {r.availableRoutes[0]?.feePerHoleCents !== null &&
                                 r.availableRoutes[0]?.feePerHoleCents !== undefined && (
                                   <span className="font-semibold text-[#1B4332]">
