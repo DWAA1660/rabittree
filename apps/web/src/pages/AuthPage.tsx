@@ -16,7 +16,6 @@ export function AuthPage() {
   const [rabbitryName, setRabbitryName] = useState('');
   const [prefix, setPrefix] = useState('');
   const [speciesMode, setSpeciesMode] = useState<SpeciesMode>('rabbits');
-  const [seedDemo, setSeedDemo] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -35,7 +34,7 @@ export function AuthPage() {
           rabbitryName,
           prefix,
           speciesMode,
-          seedDemo: speciesMode === 'cavies' ? false : seedDemo,
+          seedDemo: false,
         });
       }
     } catch (err: any) {
@@ -186,20 +185,6 @@ export function AuthPage() {
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
               />
             </div>
-
-            {mode === 'register' && (
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={seedDemo}
-                  onChange={(e) => setSeedDemo(e.target.checked)}
-                  className="mt-0.5 accent-[#1B4332]"
-                />
-                <span className="text-xs text-[#1B4332] leading-snug">
-                  <strong>Load sample herd data</strong> — includes multi-gen pedigrees, active litters, growth weights, show legs, and finances so you can explore right away.
-                </span>
-              </label>
-            )}
 
             <button
               type="submit"
