@@ -299,6 +299,7 @@ export function LitterDetailPage() {
   }
 
   const { litter, kits, logs = [], stats } = data;
+  const isCavy = litter.species === 'cavy';
 
   // Build multi-kit growth curve dataset indexed by ageDays
   const ageMap = new Map<number, Record<string, number>>();
@@ -353,7 +354,7 @@ export function LitterDetailPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {litter.palpationResult === 'pending' && (
+            {!isCavy && litter.palpationResult === 'pending' && (
               <>
                 <button
                   onClick={() => recordPalpation('positive')}
@@ -382,35 +383,44 @@ export function LitterDetailPage() {
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-stone-50">
-            <div className="text-stone-500">Bred Date</div>
+            <div className="text-stone-500">{isCavy ? 'Placed with Boar' : 'Bred Date'}</div>
             <div className="font-bold text-sm mt-0.5">{litter.bredDate}</div>
           </div>
-          <div className="p-3 rounded-xl bg-stone-50">
-            <div className="text-stone-500">Palpation</div>
-            <div className="mt-1">
-              {litter.palpationResult === 'positive' ? (
-                <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs">
-                  Positive{litter.palpationDate ? ` (${litter.palpationDate})` : ''}
-                </span>
-              ) : litter.palpationResult === 'negative' ? (
-                <span className="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-xs">
-                  Negative{litter.palpationDate ? ` (${litter.palpationDate})` : ''}
-                </span>
-              ) : (
-                <span className="font-bold text-sm text-stone-700 capitalize">{litter.palpationResult}</span>
-              )}
+          {isCavy ? (
+            <div className="p-3 rounded-xl bg-amber-50/70">
+              <div className="text-amber-900">Days with Boar</div>
+              <div className="font-bold text-sm text-amber-950 mt-0.5">
+                {litter.fallOffs ? `${litter.fallOffs} day${litter.fallOffs === 1 ? '' : 's'}` : 'Paired in pen'}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-stone-50">
+              <div className="text-stone-500">Palpation</div>
+              <div className="mt-1">
+                {litter.palpationResult === 'positive' ? (
+                  <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs">
+                    Positive{litter.palpationDate ? ` (${litter.palpationDate})` : ''}
+                  </span>
+                ) : litter.palpationResult === 'negative' ? (
+                  <span className="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-xs">
+                    Negative{litter.palpationDate ? ` (${litter.palpationDate})` : ''}
+                  </span>
+                ) : (
+                  <span className="font-bold text-sm text-stone-700 capitalize">{litter.palpationResult}</span>
+                )}
+              </div>
+            </div>
+          )}
           <div className="p-3 rounded-xl bg-stone-50">
             <div className="text-stone-500">Expected Due</div>
             <div className="font-bold text-sm mt-0.5">{litter.expectedDueDate || '—'}</div>
           </div>
           <div className="p-3 rounded-xl bg-stone-50">
-            <div className="text-stone-500">Kindled</div>
+            <div className="text-stone-500">{isCavy ? 'Birth Date' : 'Kindled'}</div>
             <div className="font-bold text-sm mt-0.5">{litter.kindleDate || 'Not yet'}</div>
           </div>
           <div className="p-3 rounded-xl bg-stone-50">
-            <div className="text-stone-500">Born Alive / Dead</div>
+            <div className="text-stone-500">{isCavy ? 'Pups Alive / Dead' : 'Born Alive / Dead'}</div>
             <div className="font-bold text-sm mt-0.5">{litter.bornAlive} / {litter.bornDead}</div>
           </div>
         </div>
@@ -419,13 +429,13 @@ export function LitterDetailPage() {
         {stats && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
             <div className="p-3 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7]">
-              <div className="text-[#2D6A4F] font-semibold">Kit Survival Rate</div>
+              <div className="text-[#2D6A4F] font-semibold">{isCavy ? 'Pup Survival Rate' : 'Kit Survival Rate'}</div>
               <div className="font-extrabold text-base text-[#1B4332] mt-0.5">
                 {stats.survivalPercent !== null ? `${stats.survivalPercent}%` : '—'}
               </div>
             </div>
             <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
-              <div className="text-stone-500 font-semibold">Avg Kit Weight</div>
+              <div className="text-stone-500 font-semibold">{isCavy ? 'Avg Pup Weight' : 'Avg Kit Weight'}</div>
               <div className="font-bold text-base text-[#1C241E] mt-0.5">
                 {formatWeight(stats.avgKitWeightGrams, settings?.weightUnit)}
               </div>
@@ -436,22 +446,26 @@ export function LitterDetailPage() {
                 {formatWeight(stats.totalLitterWeightGrams, settings?.weightUnit)}
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
-              <div className="text-stone-500 font-semibold">Harvest Yield / Dress-Out</div>
-              <div className="font-bold text-base text-[#1C241E] mt-0.5">
-                {stats.totalDressedGrams
-                  ? `${formatWeight(stats.totalDressedGrams, settings?.weightUnit)} (${stats.avgDressOutPercent}%)`
-                  : `${stats.butcheredCount} harvested`}
+            {!isCavy && (
+              <div className="p-3 rounded-xl bg-stone-50 border border-stone-200">
+                <div className="text-stone-500 font-semibold">Harvest Yield / Dress-Out</div>
+                <div className="font-bold text-base text-[#1C241E] mt-0.5">
+                  {stats.totalDressedGrams
+                    ? `${formatWeight(stats.totalDressedGrams, settings?.weightUnit)} (${stats.avgDressOutPercent}%)`
+                    : `${stats.butcheredCount} harvested`}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 
-        {/* Kindling Recorder if not yet kindled */}
+        {/* Kindling / Birth Recorder if not yet born */}
         {!litter.kindleDate && (
           <form onSubmit={recordKindling} className="p-4 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] flex flex-wrap items-end gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#1B4332] mb-1">Kindle Date</label>
+              <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+                {isCavy ? 'Birth Date' : 'Kindle Date'}
+              </label>
               <input
                 type="date"
                 value={kindleDate}

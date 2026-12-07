@@ -234,6 +234,26 @@ export interface Task {
   createdAt: string;
   rabbitName?: string | null;
   litterCode?: string | null;
+  rabbitSpecies?: Species | null;
+  litterSpecies?: Species | null;
+}
+
+export interface TaskCompletionData {
+  action: 'palpation' | 'nest_box' | 'kindle' | 'wean' | 'litter_log' | 'weight' | 'health';
+  date?: string;
+  notes?: string;
+  // Palpation
+  palpationResult?: 'positive' | 'negative';
+  // Kindling / Birth
+  bornAlive?: number;
+  bornDead?: number;
+  // Weight
+  weightGrams?: number;
+  // Health
+  recordType?: HealthRecordType;
+  medication?: string;
+  dosage?: string;
+  withdrawalDays?: number;
 }
 
 export interface HealthRecord {

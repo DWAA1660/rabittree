@@ -8,6 +8,7 @@ import {
 import { formatCurrency, getSpeciesTerms, type Litter, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { CompleteTaskModal, getTaskCompletionKind } from '../components/CompleteTaskModal';
 
 interface DashboardData {
   kpis: {
@@ -55,6 +56,7 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [pendingTask, setPendingTask] = useState<string | null>(null);
+  const [completingTask, setCompletingTask] = useState<Task | null>(null);
   const now = new Date();
   const today = now.toLocaleDateString('sv-SE');
   const terms = getSpeciesTerms(settings?.speciesMode);
@@ -72,11 +74,15 @@ export function DashboardPage() {
 
   useEffect(() => { void load(); }, []);
 
-  async function completeTask(taskId: string) {
+  async function completeTask(task: Task) {
+    if (getTaskCompletionKind(task) !== null) {
+      setCompletingTask(task);
+      return;
+    }
     setError('');
-    setPendingTask(taskId);
+    setPendingTask(task.id);
     try {
-      await apiFetch(`/tasks/${taskId}`, { method: 'PUT', body: JSON.stringify({ status: 'completed' }) });
+      await apiFetch(`/tasks/${task.id}`, { method: 'PUT', body: JSON.stringify({ status: 'completed' }) });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not complete this task.');
@@ -167,7 +173,7 @@ export function DashboardPage() {
                     {data.upcomingTasks.map((task) => (
                       <li key={task.id} className="overview-task">
                         <button type="button" className="overview-task-check" disabled={pendingTask !== null}
-                          aria-label={`Complete ${task.title}`} onClick={() => void completeTask(task.id)}><Circle size={21} /></button>
+                          aria-label={`Complete ${task.title}`} onClick={() => void completeTask(task)}><Circle size={21} /></button>
                         <div className="min-w-0">
                           <div className="overview-row-title">{task.title}</div>
                           {task.notes && <div className="overview-row-detail truncate" title={task.notes}>{task.notes}</div>}
@@ -230,6 +236,17 @@ export function DashboardPage() {
             </section>
           </div>
         </>
+      )}
+
+      {completingTask && (
+        <CompleteTaskModal
+          task={completingTask}
+          onClose={() => setCompletingTask(null)}
+          onCompleted={() => {
+            setCompletingTask(null);
+            void load();
+          }}
+        />
       )}
     </div>
   );

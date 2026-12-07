@@ -206,6 +206,8 @@ export function mapTask(row: any): Task {
     createdAt: row.created_at,
     rabbitName: row.rabbit_name ?? null,
     litterCode: row.litter_code ?? null,
+    rabbitSpecies: row.rabbit_species ?? null,
+    litterSpecies: row.litter_species ?? null,
   };
 }
 

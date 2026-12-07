@@ -3,6 +3,7 @@ import { Calendar, CheckCircle2, Circle, Copy, Pencil, Plus, Repeat, Trash2, X }
 import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { CompleteTaskModal, getTaskCompletionKind } from '../components/CompleteTaskModal';
 
 export function TasksPage() {
   const { settings } = useAuth();
@@ -20,6 +21,7 @@ export function TasksPage() {
     notes: '',
   });
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [completingTask, setCompletingTask] = useState<Task | null>(null);
   const [editingChain, setEditingChain] = useState<{
     id: string | null;
     name: string;
@@ -52,6 +54,10 @@ export function TasksPage() {
   }
 
   async function toggleTask(t: Task) {
+    if (t.status !== 'completed' && getTaskCompletionKind(t) !== null) {
+      setCompletingTask(t);
+      return;
+    }
     await apiFetch(`/tasks/${t.id}`, {
       method: 'PUT',
       body: JSON.stringify({ status: t.status === 'completed' ? 'pending' : 'completed' }),
@@ -422,6 +428,17 @@ export function TasksPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {completingTask && (
+        <CompleteTaskModal
+          task={completingTask}
+          onClose={() => setCompletingTask(null)}
+          onCompleted={() => {
+            setCompletingTask(null);
+            load();
+          }}
+        />
       )}
     </div>
   );

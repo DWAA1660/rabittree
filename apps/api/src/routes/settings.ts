@@ -219,7 +219,7 @@ export function createSettingsRouter(db: DB): Router {
     `).get(uid) as any).c;
 
     const upcomingTasks = db.prepare(`
-      SELECT t.*, r.name as rabbit_name, l.code as litter_code
+      SELECT t.*, r.name as rabbit_name, r.species as rabbit_species, l.code as litter_code, l.species as litter_species
       FROM tasks t
       LEFT JOIN rabbits r ON r.id = t.rabbit_id
       LEFT JOIN litters l ON l.id = t.litter_id

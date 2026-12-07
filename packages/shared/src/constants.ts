@@ -238,11 +238,12 @@ export const DEFAULT_BREED_CHAINS: Array<{
   },
   {
     name: 'ARBA Cavy Breed Chain (68-Day Gestation)',
-    description: 'Standard guinea pig / cavy schedule with 68-day gestation and Day-21 boar pup separation',
+    description: 'Standard guinea pig / cavy schedule — placed in boar cage 1–2 days, 68-day gestation, no palpation or nest box, Day-21 boar pup separation',
     isDefault: false,
     steps: [
-      { dayOffset: 35, title: 'Mid-gestation weight & Vitamin C check', category: 'breeding', notes: 'Weigh sow and ensure extra Vitamin C & alfalfa/hay support.' },
-      { dayOffset: 63, title: 'Prepare clean birthing pen (Day 63)', category: 'breeding', notes: 'Cavies do not use nest boxes; ensure fresh flat bedding and remove boar if not back-breeding.' },
+      { dayOffset: 2, title: "Remove sow from boar's cage", category: 'breeding', notes: 'Cavies do not have fall-offs or palpation — return sow to her own cage after 1–2 days (or leave longer for harem pairing).' },
+      { dayOffset: 35, title: 'Mid-gestation weight & Vitamin C check', category: 'breeding', notes: 'Weigh sow to confirm steady pregnancy gain and ensure extra Vitamin C & alfalfa/hay support.' },
+      { dayOffset: 63, title: 'Prepare clean birthing pen (Day 63)', category: 'breeding', notes: 'Cavies do not use nest boxes; ensure fresh flat bedding and keep boar separated so sow is not re-bred immediately at birth.' },
       { dayOffset: 68, title: 'Expected farrowing / birth date (Day 68)', category: 'breeding', notes: 'Count pups born alive/dead, weigh each pup in ounces (typical 2.5–4 oz), check sexes.' },
       { dayOffset: 75, title: '1-week pup weight & ear tag prep', category: 'litter', notes: 'Verify steady weight gain and check coat/rosettes.' },
       { dayOffset: 89, title: 'CRITICAL: Separate boar pups (21 days / 3 weeks)', category: 'litter', notes: 'Boar pups become fertile around 21 days (or 250g / 9 oz). Move boar pups out of sow cage immediately!' },
