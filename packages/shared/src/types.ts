@@ -573,6 +573,9 @@ export interface DeliveryRoute {
   stops: RouteStop[];
   totalSpots: number;
   bookedSpots: number;
+  acceptedSpecies?: 'rabbits' | 'cavies' | 'both';
+  rabbitSpots?: number;
+  cavySpots?: number;
   feePerHoleCents: number | null;
   isPublic: boolean;
   status: RouteStatus;

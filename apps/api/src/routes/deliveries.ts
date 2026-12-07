@@ -246,6 +246,9 @@ function mapRoute(row: any): DeliveryRoute {
     stops,
     totalSpots: Number(row.total_spots || 0),
     bookedSpots: Number(row.booked_spots || 0),
+    acceptedSpecies: (row.accepted_species || 'both') as 'rabbits' | 'cavies' | 'both',
+    rabbitSpots: Number(row.rabbit_spots || 0),
+    cavySpots: Number(row.cavy_spots || 0),
     feePerHoleCents: row.fee_per_hole_cents !== null && row.fee_per_hole_cents !== undefined ? Number(row.fee_per_hole_cents) : null,
     isPublic: Boolean(row.is_public),
     status: row.status,
@@ -651,13 +654,25 @@ export function createDeliveriesRouter(db: DB): Router {
     const destinationLat = b.destinationLat !== undefined && b.destinationLat !== null && b.destinationLat !== '' ? Number(b.destinationLat) : null;
     const destinationLon = b.destinationLon !== undefined && b.destinationLon !== null && b.destinationLon !== '' ? Number(b.destinationLon) : null;
 
+    const acceptedSpecies = ['rabbits', 'cavies', 'both'].includes(b.acceptedSpecies)
+      ? b.acceptedSpecies
+      : 'both';
+    const rawRabbitSpots = b.rabbitSpots !== undefined && b.rabbitSpots !== '' ? Math.max(0, Number(b.rabbitSpots)) : null;
+    const rawCavySpots = b.cavySpots !== undefined && b.cavySpots !== '' ? Math.max(0, Number(b.cavySpots)) : null;
+    const rabbitSpots = acceptedSpecies === 'cavies' ? 0 : (rawRabbitSpots ?? Number(b.totalSpots ?? 6));
+    const cavySpots = acceptedSpecies === 'rabbits' ? 0 : (rawCavySpots ?? (acceptedSpecies === 'cavies' ? Number(b.totalSpots ?? 6) : 0));
+    const computedTotalSpots =
+      rawRabbitSpots !== null || rawCavySpots !== null
+        ? Math.max(1, rabbitSpots + cavySpots)
+        : Number(b.totalSpots ?? 6);
+
     db.prepare(`
       INSERT INTO delivery_routes (
         id, user_id, title, route_type, departure_date, return_date,
         origin, origin_lat, origin_lon, destination, destination_lat, destination_lon,
-        stops_json, total_spots, booked_spots,
+        stops_json, total_spots, booked_spots, accepted_species, rabbit_spots, cavy_spots,
         fee_per_hole_cents, is_public, status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       uid,
@@ -672,8 +687,11 @@ export function createDeliveriesRouter(db: DB): Router {
       Number.isFinite(destinationLat as number) ? destinationLat : null,
       Number.isFinite(destinationLon as number) ? destinationLon : null,
       JSON.stringify(stops),
-      Number(b.totalSpots ?? 6),
+      computedTotalSpots,
       Number(b.bookedSpots ?? 0),
+      acceptedSpecies,
+      rabbitSpots,
+      cavySpots,
       b.feePerHoleCents !== undefined && b.feePerHoleCents !== null ? Number(b.feePerHoleCents) : null,
       b.isPublic === undefined ? 1 : b.isPublic ? 1 : 0,
       b.status || 'open',
@@ -723,11 +741,33 @@ export function createDeliveriesRouter(db: DB): Router {
     const nextDestLat = b.destinationLat !== undefined ? (b.destinationLat === null || b.destinationLat === '' ? null : Number(b.destinationLat)) : existing.destination_lat;
     const nextDestLon = b.destinationLon !== undefined ? (b.destinationLon === null || b.destinationLon === '' ? null : Number(b.destinationLon)) : existing.destination_lon;
 
+    const nextAcceptedSpecies = ['rabbits', 'cavies', 'both'].includes(b.acceptedSpecies)
+      ? b.acceptedSpecies
+      : (existing.accepted_species || 'both');
+    const nextRabbitSpots =
+      nextAcceptedSpecies === 'cavies'
+        ? 0
+        : b.rabbitSpots !== undefined
+          ? Math.max(0, Number(b.rabbitSpots))
+          : Number(existing.rabbit_spots || 0);
+    const nextCavySpots =
+      nextAcceptedSpecies === 'rabbits'
+        ? 0
+        : b.cavySpots !== undefined
+          ? Math.max(0, Number(b.cavySpots))
+          : Number(existing.cavy_spots || 0);
+    const nextTotalSpots =
+      b.rabbitSpots !== undefined || b.cavySpots !== undefined
+        ? Math.max(1, nextRabbitSpots + nextCavySpots)
+        : b.totalSpots !== undefined
+          ? Number(b.totalSpots)
+          : existing.total_spots;
+
     db.prepare(`
       UPDATE delivery_routes SET
         title = ?, route_type = ?, departure_date = ?, return_date = ?,
         origin = ?, origin_lat = ?, origin_lon = ?, destination = ?, destination_lat = ?, destination_lon = ?,
-        stops_json = ?, total_spots = ?, booked_spots = ?,
+        stops_json = ?, total_spots = ?, booked_spots = ?, accepted_species = ?, rabbit_spots = ?, cavy_spots = ?,
         fee_per_hole_cents = ?, is_public = ?, status = ?, notes = ?
       WHERE id = ? AND user_id = ?
     `).run(
@@ -742,8 +782,11 @@ export function createDeliveriesRouter(db: DB): Router {
       nextDestLat !== null && Number.isFinite(nextDestLat) ? nextDestLat : null,
       nextDestLon !== null && Number.isFinite(nextDestLon) ? nextDestLon : null,
       Array.isArray(b.stops) ? JSON.stringify(b.stops) : existing.stops_json,
-      b.totalSpots !== undefined ? Number(b.totalSpots) : existing.total_spots,
+      nextTotalSpots,
       b.bookedSpots !== undefined ? Number(b.bookedSpots) : existing.booked_spots,
+      nextAcceptedSpecies,
+      nextRabbitSpots,
+      nextCavySpots,
       b.feePerHoleCents !== undefined ? b.feePerHoleCents : existing.fee_per_hole_cents,
       b.isPublic === undefined ? existing.is_public : b.isPublic ? 1 : 0,
       b.status ?? existing.status,

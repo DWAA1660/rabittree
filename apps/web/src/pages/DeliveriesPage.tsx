@@ -196,6 +196,9 @@ export function DeliveriesPage() {
     destinationLat: null as number | null,
     destinationLon: null as number | null,
     totalSpots: 6,
+    acceptedSpecies: 'both' as 'rabbits' | 'cavies' | 'both',
+    rabbitSpots: 6,
+    cavySpots: 2,
     feeDollars: '25',
     isPublic: true,
     notes: '',
@@ -394,6 +397,9 @@ export function DeliveriesPage() {
       destinationLat: null,
       destinationLon: null,
       totalSpots: 6,
+      acceptedSpecies: 'both',
+      rabbitSpots: 6,
+      cavySpots: 2,
       feeDollars: '25',
       isPublic: true,
       notes: '',
@@ -434,6 +440,9 @@ export function DeliveriesPage() {
       destinationLat: rt.destinationLat ?? null,
       destinationLon: rt.destinationLon ?? null,
       totalSpots: rt.totalSpots,
+      acceptedSpecies: rt.acceptedSpecies || 'both',
+      rabbitSpots: rt.rabbitSpots !== undefined && (rt.rabbitSpots > 0 || (rt.cavySpots || 0) > 0) ? rt.rabbitSpots : rt.totalSpots,
+      cavySpots: rt.cavySpots ?? 0,
       feeDollars: rt.feePerHoleCents ? String(rt.feePerHoleCents / 100) : '',
       isPublic: rt.isPublic,
       notes: rt.notes,
@@ -546,7 +555,15 @@ export function DeliveriesPage() {
       destination: routeForm.destination,
       destinationLat: routeForm.destinationLat,
       destinationLon: routeForm.destinationLon,
-      totalSpots: Number(routeForm.totalSpots),
+      totalSpots:
+        routeForm.acceptedSpecies === 'rabbits'
+          ? Math.max(1, Number(routeForm.rabbitSpots || 0))
+          : routeForm.acceptedSpecies === 'cavies'
+            ? Math.max(1, Number(routeForm.cavySpots || 0))
+            : Math.max(1, Number(routeForm.rabbitSpots || 0) + Number(routeForm.cavySpots || 0)),
+      acceptedSpecies: routeForm.acceptedSpecies,
+      rabbitSpots: routeForm.acceptedSpecies === 'cavies' ? 0 : Math.max(0, Number(routeForm.rabbitSpots || 0)),
+      cavySpots: routeForm.acceptedSpecies === 'rabbits' ? 0 : Math.max(0, Number(routeForm.cavySpots || 0)),
       feePerHoleCents: routeForm.feeDollars ? Math.round(Number(routeForm.feeDollars) * 100) : null,
       isPublic: routeForm.isPublic,
       notes: routeForm.notes,
@@ -1225,7 +1242,13 @@ export function DeliveriesPage() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h3 className="font-bold text-base text-[#1C241E] truncate">{rt.title}</h3>
                           <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            {openSpots} open {openSpots === 1 ? 'hole' : 'holes'}
+                            {rt.acceptedSpecies === 'rabbits'
+                              ? `🐇 ${rt.rabbitSpots || openSpots} rabbit holes`
+                              : rt.acceptedSpecies === 'cavies'
+                                ? `🐹 ${rt.cavySpots || openSpots} cavy holes`
+                                : (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0
+                                  ? `🐇 ${rt.rabbitSpots || 0} • 🐹 ${rt.cavySpots || 0} holes`
+                                  : `${openSpots} open ${openSpots === 1 ? 'hole' : 'holes'}`}
                           </span>
                         </div>
                         <div className="text-xs text-stone-500 mt-0.5 truncate">
@@ -1292,6 +1315,15 @@ export function DeliveriesPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2.5 py-1 rounded-full bg-[#EDF6F0] text-[#1B4332] font-bold">
                     {openSpots} of {rt.totalSpots} {rt.totalSpots === 1 ? 'hole' : 'holes'} open
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-bold">
+                    {rt.acceptedSpecies === 'rabbits'
+                      ? `🐇 Rabbits Only (${rt.rabbitSpots || rt.totalSpots} holes)`
+                      : rt.acceptedSpecies === 'cavies'
+                        ? `🐹 Cavies Only (${rt.cavySpots || rt.totalSpots} holes)`
+                        : (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0
+                          ? `🐇 ${rt.rabbitSpots || 0} Rabbit Holes • 🐹 ${rt.cavySpots || 0} Cavy Holes`
+                          : '🐇🐹 Rabbits & Cavies'}
                   </span>
                   <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-bold">
                     {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / hole` : 'Free / Show Meetup'}
@@ -1977,30 +2009,82 @@ export function DeliveriesPage() {
                 }}
               />
 
-              <div className="grid grid-cols-2 gap-2.5">
+              {/* Animals Accepted & Separate Rabbit / Cavy Holes */}
+              <div className="space-y-2.5 rounded-2xl bg-[#F9F8F4] border border-[#E5E2D8] p-3.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Carrier spaces</label>
-                  <input
-                    type="number"
-                    aria-label="Carrier spaces"
-                    min="1"
-                    max="60"
-                    value={routeForm.totalSpots}
-                    onChange={(e) => setRouteForm({ ...routeForm, totalSpots: Number(e.target.value) })}
-                    className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
-                  />
+                  <label className="block text-[11px] font-bold text-stone-700 mb-1.5">
+                    Animals Accepted on This Route *
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'rabbits', label: '🐇 Rabbits Only' },
+                      { id: 'cavies', label: '🐹 Cavies Only' },
+                      { id: 'both', label: '🐇🐹 Both' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setRouteForm((f) => ({
+                            ...f,
+                            acceptedSpecies: opt.id as 'rabbits' | 'cavies' | 'both',
+                            rabbitSpots: opt.id === 'cavies' ? 0 : Math.max(1, f.rabbitSpots || 4),
+                            cavySpots: opt.id === 'rabbits' ? 0 : Math.max(1, f.cavySpots || 2),
+                          }))
+                        }
+                        className={`py-2 px-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                          routeForm.acceptedSpecies === opt.id
+                            ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                            : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Fee per carrier space</label>
-                  <input
-                    type="number"
-                    min="0"
-                    aria-label="Fee per carrier space"
-                    step="0.01"
-                    value={routeForm.feeDollars}
-                    onChange={(e) => setRouteForm({ ...routeForm, feeDollars: e.target.value })}
-                    className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
-                  />
+
+                <div className="grid sm:grid-cols-3 gap-2.5">
+                  {routeForm.acceptedSpecies !== 'cavies' && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600 mb-1">🐇 Rabbit Holes Open</label>
+                      <input
+                        type="number"
+                        aria-label="Rabbit holes open"
+                        min="0"
+                        max="60"
+                        value={routeForm.rabbitSpots}
+                        onChange={(e) => setRouteForm({ ...routeForm, rabbitSpots: Number(e.target.value) })}
+                        className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+                      />
+                    </div>
+                  )}
+                  {routeForm.acceptedSpecies !== 'rabbits' && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600 mb-1">🐹 Cavy Holes Open</label>
+                      <input
+                        type="number"
+                        aria-label="Cavy holes open"
+                        min="0"
+                        max="60"
+                        value={routeForm.cavySpots}
+                        onChange={(e) => setRouteForm({ ...routeForm, cavySpots: Number(e.target.value) })}
+                        className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-600 mb-1">Fee per Hole ($)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      aria-label="Fee per carrier space"
+                      step="0.01"
+                      value={routeForm.feeDollars}
+                      onChange={(e) => setRouteForm({ ...routeForm, feeDollars: e.target.value })}
+                      className="w-full px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-sm"
+                    />
+                  </div>
                 </div>
               </div>
 

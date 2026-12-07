@@ -654,6 +654,9 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('upcoming_shows', 'end_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('upcoming_shows', 'photo_url', 'TEXT');
   ensureColumn('delivery_routes', 'map_image_url', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('delivery_routes', 'accepted_species', "TEXT NOT NULL DEFAULT 'both'");
+  ensureColumn('delivery_routes', 'rabbit_spots', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('delivery_routes', 'cavy_spots', 'INTEGER NOT NULL DEFAULT 0');
 
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_rt_number ON rabbitry_settings(rabbitree_number);');
 

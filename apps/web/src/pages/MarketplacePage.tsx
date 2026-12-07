@@ -79,6 +79,32 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   // Available Routes Modal & Quick Listing Inquiry Modal
   const [routesModalListing, setRoutesModalListing] = useState<MarketplaceListing | null>(null);
   const [messageModalTarget, setMessageModalTarget] = useState<MarketplaceMessageTarget | null>(null);
+  const [messagedIds, setMessagedIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!user?.id) {
+      setMessagedIds({});
+      return;
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(`rabbittree_messaged_listings_${user.id}`) || '{}');
+      setMessagedIds(saved && typeof saved === 'object' ? saved : {});
+    } catch {
+      setMessagedIds({});
+    }
+  }, [user?.id]);
+
+  function markListingMessaged(rabbitId: string) {
+    setMessagedIds((prev) => {
+      const next = { ...prev, [rabbitId]: true };
+      if (user?.id) {
+        try {
+          localStorage.setItem(`rabbittree_messaged_listings_${user.id}`, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+  }
 
   // Quick List / Edit Sale Listing Modal
   const [showListModal, setShowListModal] = useState(false);
@@ -793,9 +819,21 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                               availableRoutesCount: r.availableRoutesCount,
                             })
                           }
-                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+                          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                            messagedIds[r.id]
+                              ? 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800'
+                              : 'bg-[#1B4332] hover:bg-[#2D6A4F] text-white'
+                          }`}
                         >
-                          <MessageSquare className="w-3.5 h-3.5" /> Message Seller
+                          {messagedIds[r.id] ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Message Sent
+                            </>
+                          ) : (
+                            <>
+                              <MessageSquare className="w-3.5 h-3.5" /> Message Seller
+                            </>
+                          )}
                         </button>
                       ) : (
                         <Link
@@ -1016,6 +1054,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
         <MarketplaceMessageModal
           target={messageModalTarget}
           onClose={() => setMessageModalTarget(null)}
+          onSent={markListingMessaged}
         />
       )}
     </div>

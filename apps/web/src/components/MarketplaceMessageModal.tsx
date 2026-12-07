@@ -25,9 +25,10 @@ export interface MarketplaceMessageTarget {
 interface MarketplaceMessageModalProps {
   target: MarketplaceMessageTarget;
   onClose: () => void;
+  onSent?: (rabbitId: string) => void;
 }
 
-export function MarketplaceMessageModal({ target, onClose }: MarketplaceMessageModalProps) {
+export function MarketplaceMessageModal({ target, onClose, onSent }: MarketplaceMessageModalProps) {
   const defaultMsg = target.initialMessage || `Hi! Is ${target.rabbitName} still available?`;
   const [body, setBody] = useState(defaultMsg);
   const [sending, setSending] = useState(false);
@@ -58,6 +59,7 @@ export function MarketplaceMessageModal({ target, onClose }: MarketplaceMessageM
         }),
       });
       setSent(true);
+      onSent?.(target.rabbitId);
       triggerNotificationsRefresh();
     } catch (err: any) {
       setError(err.message || 'Could not send message');
@@ -122,9 +124,9 @@ export function MarketplaceMessageModal({ target, onClose }: MarketplaceMessageM
           <div className="py-4 text-center space-y-3">
             <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
             <div>
-              <div className="font-bold text-sm text-[#1C241E]">Message Sent With Listing Attached!</div>
+              <div className="font-bold text-sm text-[#1C241E]">Message Sent!</div>
               <p className="text-xs text-stone-600 mt-1">
-                {target.sellerName} will get a notification right away with <strong>{target.rabbitName}</strong>&apos;s listing card attached.
+                Your message about <strong>{target.rabbitName}</strong> has been sent to {target.sellerName}.
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2 pt-1">
