@@ -230,10 +230,10 @@ export function RouteLoopMap({
     });
     mapRef.current = map;
 
-    // OpenStreetMap tile layer as the live map UI
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    // Reliable road-map tile layer (avoids OSM volunteer-server 403 blocks)
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 18,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
+      attribution: 'Tiles &copy; Esri &mdash; OpenStreetMap contributors',
     }).addTo(map);
 
     const layerGroup = L.featureGroup().addTo(map);
