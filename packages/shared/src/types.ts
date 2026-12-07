@@ -543,8 +543,10 @@ export interface RouteReservation {
   rabbitId?: string | null;
   driverApproval?: 'pending' | 'approved' | 'declined';
   sellerApproval?: 'not_required' | 'pending' | 'approved' | 'declined';
+  workflowStage?: 'seller_review' | 'transporter_review' | 'buyer_confirm_dropoff' | 'confirmed' | 'declined' | 'cancelled';
+  proposedDropoffCity?: string;
   declineReason?: string;
-  declinedBy?: 'driver' | 'seller' | null;
+  declinedBy?: 'driver' | 'seller' | 'buyer' | null;
   status: 'pending' | 'approved' | 'declined' | 'cancelled';
   notes: string;
   createdAt: string;

@@ -278,7 +278,7 @@ export function AvailableRoutesModal({
 
                   {isSignedIn && !isOwner && (
                     <div className="rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] px-3 py-2 text-[11px] text-[#1B4332]">
-                      <strong>Dual Approval:</strong> Requesting a hole sends your request to both the <strong>transporter</strong> and <strong>{sellerName}</strong> — both must accept to continue.
+                      <strong>How it works:</strong> 1) Request goes to <strong>{sellerName}</strong> first to set pickup near them &amp; accept → 2) Then goes to the <strong>transporter</strong> to accept or tweak your drop-off → 3) If tweaked, you approve the new drop-off.
                     </div>
                   )}
 

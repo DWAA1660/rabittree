@@ -283,8 +283,10 @@ function mapReservation(row: any): RouteReservation {
     rabbitId: row.rabbit_id || null,
     driverApproval: (row.driver_approval || (row.status === 'approved' ? 'approved' : row.status === 'declined' ? 'declined' : 'pending')) as 'pending' | 'approved' | 'declined',
     sellerApproval: (row.seller_approval || 'not_required') as 'not_required' | 'pending' | 'approved' | 'declined',
+    workflowStage: (row.workflow_stage || (row.status === 'approved' ? 'confirmed' : row.status === 'declined' ? 'declined' : row.status === 'cancelled' ? 'cancelled' : row.seller_approval === 'pending' ? 'seller_review' : 'transporter_review')) as RouteReservation['workflowStage'],
+    proposedDropoffCity: row.proposed_dropoff_city || '',
     declineReason: row.decline_reason || '',
-    declinedBy: (row.declined_by || null) as 'driver' | 'seller' | null,
+    declinedBy: (row.declined_by || null) as 'driver' | 'seller' | 'buyer' | null,
     status: row.status,
     notes: row.notes || '',
     createdAt: row.created_at,
@@ -852,6 +854,7 @@ export function createDeliveriesRouter(db: DB): Router {
       LEFT JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
       LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
       WHERE r.user_id = ?
+        AND (rr.workflow_stage IS NULL OR rr.workflow_stage != 'seller_review')
       ORDER BY CASE rr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.departure_date ASC, rr.created_at DESC
     `).all(uid) as any[];
 
@@ -892,6 +895,48 @@ export function createDeliveriesRouter(db: DB): Router {
       LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
       WHERE rr.seller_user_id = ?
       ORDER BY CASE rr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.departure_date ASC, rr.created_at DESC
+    `).all(uid) as any[];
+
+    res.json(
+      rows.map((row) => ({
+        ...mapReservation(row),
+        routeTitle: row.route_title || '',
+        routeDepartureDate: row.route_departure_date || '',
+        routeReturnDate: row.route_return_date || null,
+        routeOrigin: row.route_origin || '',
+        routeDestination: row.route_destination || '',
+        routeStatus: row.route_status || 'open',
+        routeMaxDetourMiles: Number(row.route_max_detour_miles ?? 25),
+        driverRabbitryName: row.driver_rabbitry_name || '',
+      }))
+    );
+  });
+
+  // Buyer's Own Transport Requests (for tracking stage & approving transporter drop-off tweaks)
+  router.get('/deliveries/my-requests', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const rows = db.prepare(`
+      SELECT rr.*,
+        r.title as route_title,
+        r.departure_date as route_departure_date,
+        r.return_date as route_return_date,
+        r.origin as route_origin,
+        r.destination as route_destination,
+        r.status as route_status,
+        r.max_detour_miles as route_max_detour_miles,
+        ds.name as driver_rabbitry_name,
+        s.name as requester_rabbitry_name,
+        s.slug as requester_slug,
+        s.owner_name as requester_owner_name,
+        s.phone as requester_phone,
+        ss.name as seller_rabbitry_name
+      FROM route_reservations rr
+      JOIN delivery_routes r ON r.id = rr.route_id
+      JOIN rabbitry_settings ds ON ds.user_id = r.user_id
+      JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
+      WHERE rr.requester_user_id = ?
+      ORDER BY CASE WHEN rr.workflow_stage = 'buyer_confirm_dropoff' THEN 0 WHEN rr.status = 'pending' THEN 1 WHEN rr.status = 'approved' THEN 2 ELSE 3 END, rr.created_at DESC
     `).all(uid) as any[];
 
     res.json(
@@ -1065,19 +1110,20 @@ export function createDeliveriesRouter(db: DB): Router {
     }
     const needsSellerApproval = Boolean(sellerUserId && sellerUserId !== route.user_id && sellerUserId !== uid);
     const initialSellerApproval = needsSellerApproval ? 'pending' : 'not_required';
+    const initialWorkflowStage = needsSellerApproval ? 'seller_review' : 'transporter_review';
 
     const id = newId('res');
     const now = new Date().toISOString();
-    const stopDetails = pickupCity ? `Driver pickup: ${pickupCity}. Driver drop-off: ${stopCity}.` : `Requested stop: ${stopCity}.`;
+    const stopDetails = pickupCity ? `Pickup: ${pickupCity}. Desired drop-off: ${stopCity}.` : `Desired drop-off: ${stopCity}.`;
     const holeLabel = species === 'cavy' ? 'cavy hole(s)' : 'rabbit hole(s)';
-    const dmBody = `[Transport request — ${route.title}] ${spotsRequested} ${holeLabel}${rabbitSummary ? ` for ${rabbitSummary}` : ''}. ${stopDetails}${notes ? ` Note: ${notes}` : ''}${needsSellerApproval ? ' (Sent to both transporter & breeder for approval.)' : ''}`;
 
     db.transaction(() => {
       db.prepare(`
         INSERT INTO route_reservations (
           id, route_id, requester_user_id, seller_user_id, rabbit_id, stop_city, pickup_city,
-          spots_requested, species, rabbit_summary, driver_approval, seller_approval, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending', ?, ?, ?)
+          spots_requested, species, rabbit_summary, driver_approval, seller_approval, workflow_stage,
+          status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, 'pending', ?, ?, ?)
       `).run(
         id,
         route.id,
@@ -1090,20 +1136,25 @@ export function createDeliveriesRouter(db: DB): Router {
         species,
         rabbitSummary,
         initialSellerApproval,
+        initialWorkflowStage,
         notes,
         now,
         now
       );
-      db.prepare(`
-        INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(newId('msg'), uid, route.user_id, dmBody, now);
       if (needsSellerApproval && sellerUserId) {
-        const breederDm = `[Transport Approval Requested — ${route.title}] A buyer requested transport for ${rabbitSummary || 'your animal'} (${spotsRequested} ${holeLabel}). ${stopDetails} Both you and the transporter must accept in Transport → Transporter Dash to continue.`;
+        // Stage 1: Goes FIRST to the rabbit seller to set pickup near them and accept/deny
+        const breederDm = `[Step 1 — Seller Transport Request — ${route.title}] A buyer requested transport for ${rabbitSummary || 'your animal'} (${spotsRequested} ${holeLabel}). ${stopDetails}${notes ? ` Note: ${notes}` : ''} Open Transport → Transporter Dash to set your desired pickup location near you and accept or deny. Once accepted, it will be sent to the transporter.`;
         db.prepare(`
           INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
           VALUES (?, ?, ?, ?, ?)
         `).run(newId('msg'), uid, sellerUserId, breederDm, now);
+      } else {
+        // No separate seller — goes directly to the transporter
+        const dmBody = `[Transport request — ${route.title}] ${spotsRequested} ${holeLabel}${rabbitSummary ? ` for ${rabbitSummary}` : ''}. ${stopDetails}${notes ? ` Note: ${notes}` : ''}`;
+        db.prepare(`
+          INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(newId('msg'), uid, route.user_id, dmBody, now);
       }
     })();
 
@@ -1117,7 +1168,7 @@ export function createDeliveriesRouter(db: DB): Router {
     res.status(201).json(mapReservation(row));
   });
 
-  // Update reservation status (Driver & Breeder both approve/decline with required reason; Rider can cancel)
+  // Update reservation: staged workflow (Seller -> Transporter -> optional Buyer drop-off approval)
   router.put('/deliveries/reservations/:resId', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const existing = db.prepare('SELECT * FROM route_reservations WHERE id = ?').get(req.params.resId) as any;
@@ -1139,51 +1190,112 @@ export function createDeliveriesRouter(db: DB): Router {
       return;
     }
 
-    const requestedAction = String(req.body?.status || existing.status);
-    if (!['pending', 'approved', 'declined', 'cancelled'].includes(requestedAction)) {
+    const action = String(req.body?.action || '').trim();
+    const requestedStatus = String(req.body?.status || existing.status);
+    if (!action && !['pending', 'approved', 'declined', 'cancelled'].includes(requestedStatus)) {
       res.status(400).json({ error: 'Invalid reservation status' });
-      return;
-    }
-    if (!isDriver && !isSeller && requestedAction !== 'cancelled') {
-      res.status(403).json({ error: 'Only the transporter or breeder can approve or decline transport requests' });
       return;
     }
 
     const declineReason = String(req.body?.declineReason || '').trim();
-    if (requestedAction === 'declined' && !declineReason) {
-      res.status(400).json({ error: 'Please state a reason when denying a transport request.' });
-      return;
-    }
+    const proposedDropoffInput = String(req.body?.proposedDropoffCity || '').trim();
+    const updatedPickupInput = req.body?.pickupCity !== undefined ? String(req.body.pickupCity || '').trim() : null;
 
+    let nextPickupCity: string = existing.pickup_city || '';
+    let nextStopCity: string = existing.stop_city || '';
+    let nextProposedDropoff: string = existing.proposed_dropoff_city || '';
     let nextDriverApproval: string = existing.driver_approval || (existing.status === 'approved' ? 'approved' : existing.status === 'declined' ? 'declined' : 'pending');
     let nextSellerApproval: string = existing.seller_approval || 'not_required';
+    let nextWorkflowStage: string = existing.workflow_stage || (nextSellerApproval === 'pending' ? 'seller_review' : 'transporter_review');
     let nextDeclineReason: string = existing.decline_reason || '';
     let nextDeclinedBy: string | null = existing.declined_by || null;
     let nextStatus = existing.status as string;
 
-    if (requestedAction === 'cancelled') {
+    if (action === 'tweak_dropoff') {
+      if (!isDriver) {
+        res.status(403).json({ error: 'Only the transporter can suggest a drop-off tweak' });
+        return;
+      }
+      if (!proposedDropoffInput) {
+        res.status(400).json({ error: 'Please enter the suggested drop-off location near the buyer.' });
+        return;
+      }
+      nextProposedDropoff = proposedDropoffInput;
+      nextWorkflowStage = 'buyer_confirm_dropoff';
+      nextStatus = 'pending';
+    } else if (action === 'approve_dropoff') {
+      if (!isRequester) {
+        res.status(403).json({ error: 'Only the buyer can approve the tweaked drop-off location' });
+        return;
+      }
+      if (existing.workflow_stage !== 'buyer_confirm_dropoff' || !existing.proposed_dropoff_city) {
+        res.status(400).json({ error: 'There is no pending drop-off tweak to approve.' });
+        return;
+      }
+      nextStopCity = existing.proposed_dropoff_city;
+      nextProposedDropoff = '';
+      nextDriverApproval = 'approved';
+      nextWorkflowStage = 'confirmed';
+      nextStatus = 'approved';
+    } else if (requestedStatus === 'cancelled') {
+      if (!isRequester && !isDriver && !isSeller) {
+        res.status(403).json({ error: 'Not authorized to cancel' });
+        return;
+      }
       nextStatus = 'cancelled';
-    } else if (requestedAction === 'declined') {
+      nextWorkflowStage = 'cancelled';
+    } else if (requestedStatus === 'declined') {
+      if (!isDriver && !isSeller && !(isRequester && existing.workflow_stage === 'buyer_confirm_dropoff')) {
+        res.status(403).json({ error: 'Not authorized to decline this transport request' });
+        return;
+      }
+      if (!declineReason) {
+        res.status(400).json({ error: 'Please state a reason when denying a transport request.' });
+        return;
+      }
       if (isDriver) {
         nextDriverApproval = 'declined';
         nextDeclinedBy = 'driver';
       } else if (isSeller) {
         nextSellerApproval = 'declined';
         nextDeclinedBy = 'seller';
+      } else {
+        nextDeclinedBy = 'buyer';
       }
       nextDeclineReason = declineReason;
       nextStatus = 'declined';
-    } else if (requestedAction === 'approved') {
-      if (isDriver) nextDriverApproval = 'approved';
-      if (isSeller) nextSellerApproval = 'approved';
-      nextDeclineReason = '';
-      nextDeclinedBy = null;
-      const bothApproved =
-        nextDriverApproval === 'approved' &&
-        (nextSellerApproval === 'approved' || nextSellerApproval === 'not_required');
-      nextStatus = bothApproved ? 'approved' : 'pending';
-    } else {
-      nextStatus = 'pending';
+      nextWorkflowStage = 'declined';
+    } else if (requestedStatus === 'approved') {
+      if (!isDriver && !isSeller) {
+        res.status(403).json({ error: 'Only the seller or transporter can accept this request' });
+        return;
+      }
+      if (isSeller) {
+        if (updatedPickupInput) nextPickupCity = updatedPickupInput;
+        nextSellerApproval = 'approved';
+        nextDeclineReason = '';
+        nextDeclinedBy = null;
+        if (nextDriverApproval === 'approved') {
+          nextWorkflowStage = 'confirmed';
+          nextStatus = 'approved';
+        } else {
+          // Stage 2 -> Stage 3: Seller accepted! Now forward to the transporter for final review
+          nextWorkflowStage = 'transporter_review';
+          nextStatus = 'pending';
+        }
+      }
+      if (isDriver) {
+        if (nextSellerApproval === 'pending') {
+          res.status(400).json({ error: 'Waiting for the rabbit seller to accept and set pickup location first.' });
+          return;
+        }
+        nextDriverApproval = 'approved';
+        nextProposedDropoff = '';
+        nextDeclineReason = '';
+        nextDeclinedBy = null;
+        nextWorkflowStage = 'confirmed';
+        nextStatus = 'approved';
+      }
     }
 
     const resSpecies: 'rabbit' | 'cavy' = existing.species === 'cavy' ? 'cavy' : 'rabbit';
@@ -1207,11 +1319,24 @@ export function createDeliveriesRouter(db: DB): Router {
     db.transaction(() => {
       db.prepare(`
         UPDATE route_reservations
-        SET status = ?, driver_approval = ?, seller_approval = ?, decline_reason = ?, declined_by = ?, updated_at = ?
+        SET pickup_city = ?, stop_city = ?, proposed_dropoff_city = ?, status = ?,
+            driver_approval = ?, seller_approval = ?, workflow_stage = ?,
+            decline_reason = ?, declined_by = ?, updated_at = ?
         WHERE id = ?
-      `).run(nextStatus, nextDriverApproval, nextSellerApproval, nextDeclineReason, nextDeclinedBy, now, existing.id);
+      `).run(
+        nextPickupCity,
+        nextStopCity,
+        nextProposedDropoff,
+        nextStatus,
+        nextDriverApproval,
+        nextSellerApproval,
+        nextWorkflowStage,
+        nextDeclineReason,
+        nextDeclinedBy,
+        now,
+        existing.id
+      );
 
-      // Sync booked_spots + species-specific hole counter ONLY when overall status transitions to/from 'approved' (both accepted)
       if (existing.status !== 'approved' && nextStatus === 'approved') {
         db.prepare(`UPDATE delivery_routes SET booked_spots = booked_spots + ?, ${bookedSpeciesCol} = ${bookedSpeciesCol} + ? WHERE id = ?`)
           .run(existing.spots_requested, existing.spots_requested, route.id);
@@ -1220,36 +1345,43 @@ export function createDeliveriesRouter(db: DB): Router {
           .run(existing.spots_requested, existing.spots_requested, route.id);
       }
 
-      // Notify relevant parties via Direct Message
-      const stops = existing.pickup_city ? `from ${existing.pickup_city} to ${existing.stop_city}` : `at ${existing.stop_city}`;
-      const actorLabel = isDriver ? 'Transporter' : isSeller ? 'Breeder' : 'Buyer';
+      const stops = nextPickupCity ? `from ${nextPickupCity} to ${nextStopCity}` : `at ${nextStopCity}`;
+      const actorLabel = isDriver ? 'Transporter' : isSeller ? 'Seller' : 'Buyer';
       const insertDm = db.prepare(
         'INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)'
       );
 
-      if (requestedAction === 'declined') {
-        const msg = `[Route Update — ${route.title}] Transport request ${stops} was DENIED by ${actorLabel}. Reason: "${nextDeclineReason}"`;
+      if (action === 'tweak_dropoff') {
+        const msg = `[Drop-Off Tweak — ${route.title}] Transporter suggested a tweaked drop-off location near you: "${nextProposedDropoff}" (instead of "${existing.stop_city}"). Open Transport → Transporter Dash to approve or decline this new drop-off spot.`;
         insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
-        if (isDriver && existing.seller_user_id && existing.seller_user_id !== uid) {
+      } else if (action === 'approve_dropoff') {
+        const msg = `[Transport Confirmed — ${route.title}] Buyer approved the tweaked drop-off "${nextStopCity}"! Pickup: ${nextPickupCity} → Drop-off: ${nextStopCity}.`;
+        insertDm.run(newId('msg'), uid, route.user_id, msg, now);
+        if (existing.seller_user_id && existing.seller_user_id !== route.user_id) {
           insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
-        } else if (isSeller && route.user_id !== uid) {
-          insertDm.run(newId('msg'), uid, route.user_id, msg, now);
         }
-      } else if (requestedAction === 'approved') {
+      } else if (requestedStatus === 'declined') {
+        const msg = `[Route Update — ${route.title}] Transport request ${stops} was DENIED by ${actorLabel}. Reason: "${nextDeclineReason}"`;
+        if (!isRequester) insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
+        if (!isDriver) insertDm.run(newId('msg'), uid, route.user_id, msg, now);
+        if (!isSeller && existing.seller_user_id && existing.seller_user_id !== route.user_id) {
+          insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
+        }
+      } else if (requestedStatus === 'approved') {
         if (nextStatus === 'approved') {
-          const msg = `[Route Update — ${route.title}] APPROVED! Both transporter and breeder accepted transport for ${existing.spots_requested} ${resSpecies} hole(s) ${stops}. Ready to continue!`;
+          const msg = `[Transport Confirmed — ${route.title}] APPROVED! Transport for ${existing.spots_requested} ${resSpecies} hole(s) ${stops} is confirmed and ready.`;
           insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
           if (isDriver && existing.seller_user_id && existing.seller_user_id !== uid) {
             insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
-          } else if (isSeller && route.user_id !== uid) {
-            insertDm.run(newId('msg'), uid, route.user_id, msg, now);
           }
-        } else {
-          const waitingOn = nextDriverApproval !== 'approved' ? 'transporter' : 'breeder';
-          const msg = `[Route Update — ${route.title}] ${actorLabel} accepted your transport request ${stops}. Waiting on ${waitingOn} approval to confirm.`;
-          insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
+        } else if (isSeller && nextWorkflowStage === 'transporter_review') {
+          // Now send the final request to the Transporter!
+          const toDriver = `[Final Transport Request — ${route.title}] Seller accepted and set pickup at "${nextPickupCity}" for ${existing.spots_requested} ${resSpecies} hole(s) (${existing.rabbit_summary || 'Animal'}) → Desired drop-off: "${nextStopCity}". Accept, tweak drop-off near buyer, or deny in Transporter Dash.`;
+          insertDm.run(newId('msg'), existing.requester_user_id, route.user_id, toDriver, now);
+          const toBuyer = `[Step 2 — Sent to Transporter — ${route.title}] Seller accepted your request and set pickup at "${nextPickupCity}". Your request has now been sent to the transporter for final approval!`;
+          insertDm.run(newId('msg'), uid, existing.requester_user_id, toBuyer, now);
         }
-      } else if (requestedAction === 'cancelled' && existing.status !== 'cancelled') {
+      } else if (requestedStatus === 'cancelled' && existing.status !== 'cancelled') {
         const msg = `[Route Update — ${route.title}] Reservation for ${existing.spots_requested} carrier space(s) ${stops} was cancelled.`;
         insertDm.run(newId('msg'), uid, route.user_id, msg, now);
         if (existing.seller_user_id && existing.seller_user_id !== route.user_id) {

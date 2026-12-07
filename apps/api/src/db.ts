@@ -665,6 +665,8 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('route_reservations', 'rabbit_id', 'TEXT');
   ensureColumn('route_reservations', 'driver_approval', "TEXT NOT NULL DEFAULT 'pending'");
   ensureColumn('route_reservations', 'seller_approval', "TEXT NOT NULL DEFAULT 'not_required'");
+  ensureColumn('route_reservations', 'workflow_stage', "TEXT NOT NULL DEFAULT 'transporter_review'");
+  ensureColumn('route_reservations', 'proposed_dropoff_city', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('route_reservations', 'decline_reason', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('route_reservations', 'declined_by', 'TEXT');
 

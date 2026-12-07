@@ -163,9 +163,14 @@ export function DeliveriesPage() {
   const tab = requestedTab === 'routes' || requestedTab === 'pickups' || requestedTab === 'dash' ? requestedTab : 'trains';
   const [dashReservations, setDashReservations] = useState<TransporterDashboardReservation[]>([]);
   const [breederRequests, setBreederRequests] = useState<TransporterDashboardReservation[]>([]);
+  const [myBuyerRequests, setMyBuyerRequests] = useState<TransporterDashboardReservation[]>([]);
+  const [sellerPickupEdits, setSellerPickupEdits] = useState<Record<string, string>>({});
   const [denyingTarget, setDenyingTarget] = useState<{ resId: string; label: string } | null>(null);
   const [denyReason, setDenyReason] = useState('');
   const [denyError, setDenyError] = useState('');
+  const [tweakingTarget, setTweakingTarget] = useState<{ resId: string; label: string; currentDropoff: string } | null>(null);
+  const [tweakDropoffText, setTweakDropoffText] = useState('');
+  const [tweakError, setTweakError] = useState('');
   const [routeMapFile, setRouteMapFile] = useState<File | null>(null);
   const [routeMapPreview, setRouteMapPreview] = useState<string | null>(null);
   const [inspectingRoute, setInspectingRoute] = useState<DeliveryRoute | null>(null);
@@ -281,7 +286,7 @@ export function DeliveriesPage() {
   async function loadAll() {
     setPageError('');
     try {
-      const [pk, mr, cr, rabs, cnts, dashRes, breederRes] = await Promise.all([
+      const [pk, mr, cr, rabs, cnts, dashRes, breederRes, buyerRes] = await Promise.all([
         apiFetch<PickupHandoff[]>('/deliveries/pickups'),
         apiFetch<DeliveryRoute[]>('/deliveries/routes?scope=mine'),
         apiFetch<DeliveryRoute[]>(`/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`),
@@ -289,6 +294,7 @@ export function DeliveriesPage() {
         apiFetch<Contact[]>('/contacts'),
         apiFetch<TransporterDashboardReservation[]>('/deliveries/transporter-dashboard').catch(() => []),
         apiFetch<TransporterDashboardReservation[]>('/deliveries/breeder-requests').catch(() => []),
+        apiFetch<TransporterDashboardReservation[]>('/deliveries/my-requests').catch(() => []),
       ]);
       setPickups(pk);
       setMyRoutes(mr);
@@ -297,6 +303,7 @@ export function DeliveriesPage() {
       setContacts(cnts);
       setDashReservations(dashRes);
       setBreederRequests(breederRes);
+      setMyBuyerRequests(buyerRes);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : 'Transport records could not be loaded.');
     } finally {
@@ -690,20 +697,23 @@ export function DeliveriesPage() {
   }
 
   const [customStopText, setCustomStopText] = useState('');
+  const [customPickupText, setCustomPickupText] = useState('');
 
   async function handleReserveSpot(e: React.FormEvent) {
     e.preventDefault();
     if (!reservingRoute) return;
+    const usingCustomPickup = reserveForm.pickupCity === '__custom__';
     const usingCustomStop = reserveForm.stopCity === '__custom__';
-    const finalPickup = reserveForm.pickupCity.trim();
+    const finalPickup = usingCustomPickup ? customPickupText.trim() : reserveForm.pickupCity.trim();
     const finalStop = usingCustomStop ? customStopText.trim() : reserveForm.stopCity.trim();
 
     if (!finalPickup || !finalStop) {
-      setReserveError('Please choose a pickup stop and enter your drop-off stop.');
+      setReserveError('Please choose or enter both a pickup stop and your desired drop-off location.');
       return;
     }
 
     if (
+      !usingCustomPickup &&
       !usingCustomStop &&
       reserveCities.includes(finalPickup) &&
       reserveCities.indexOf(finalPickup) > reserveCities.lastIndexOf(finalStop) &&
@@ -715,6 +725,7 @@ export function DeliveriesPage() {
     setReserveError('');
     setSavingReservation(true);
     const targetRoute = reservingRoute;
+    const hadSeller = Boolean(reserveSellerUserId);
     try {
       await apiFetch(`/deliveries/routes/${targetRoute.id}/reservations`, {
         method: 'POST',
@@ -722,7 +733,7 @@ export function DeliveriesPage() {
           ...reserveForm,
           pickupCity: finalPickup,
           stopCity: usingCustomStop ? `Custom stop request: ${finalStop}` : finalStop,
-          isCustomStop: usingCustomStop,
+          isCustomStop: usingCustomPickup || usingCustomStop,
           sellerUserId: reserveSellerUserId,
           rabbitId: reserveRabbitId,
         }),
@@ -731,11 +742,13 @@ export function DeliveriesPage() {
       setPickupLocked(false);
       setReserveSellerUserId(null);
       setReserveRabbitId(null);
+      setCustomPickupText('');
       setCustomStopText('');
       await loadAll();
       await openRouteHub(targetRoute.id, 'riders');
-      // Automatically open 1-on-1 chat with the transporter right after submitting the delivery request
-      await loadInlineChat(targetRoute.userId, targetRoute.driverRabbitryName || 'Transporter');
+      if (!hadSeller) {
+        await loadInlineChat(targetRoute.userId, targetRoute.driverRabbitryName || 'Transporter');
+      }
     } catch (err) {
       setReserveError(err instanceof Error ? err.message : 'Could not request transport.');
     } finally {
@@ -746,13 +759,13 @@ export function DeliveriesPage() {
   async function handleReservationStatus(
     resId: string,
     status: RouteReservation['status'],
-    declineReason?: string
+    extra?: { declineReason?: string; pickupCity?: string; action?: 'tweak_dropoff' | 'approve_dropoff'; proposedDropoffCity?: string }
   ) {
     setHubError('');
     try {
       await apiFetch(`/deliveries/reservations/${resId}`, {
         method: 'PUT',
-        body: JSON.stringify({ status, ...(declineReason ? { declineReason } : {}) }),
+        body: JSON.stringify({ status, ...(extra || {}) }),
       });
       if (hubData) await openRouteHub(hubData.route.id, 'riders');
       await loadAll();
@@ -777,12 +790,38 @@ export function DeliveriesPage() {
       return;
     }
     setDenyError('');
-    const ok = await handleReservationStatus(denyingTarget.resId, 'declined', denyReason.trim());
+    const ok = await handleReservationStatus(denyingTarget.resId, 'declined', { declineReason: denyReason.trim() });
     if (ok) {
       setDenyingTarget(null);
       setDenyReason('');
     } else {
       setDenyError('Could not deny this request. Please try again.');
+    }
+  }
+
+  function openTweakDropoffModal(resId: string, label: string, currentDropoff: string) {
+    setTweakingTarget({ resId, label, currentDropoff });
+    setTweakDropoffText(currentDropoff);
+    setTweakError('');
+  }
+
+  async function handleConfirmTweakDropoff(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tweakingTarget) return;
+    if (!tweakDropoffText.trim()) {
+      setTweakError('Please enter the suggested drop-off location near the buyer.');
+      return;
+    }
+    setTweakError('');
+    const ok = await handleReservationStatus(tweakingTarget.resId, 'pending', {
+      action: 'tweak_dropoff',
+      proposedDropoffCity: tweakDropoffText.trim(),
+    });
+    if (ok) {
+      setTweakingTarget(null);
+      setTweakDropoffText('');
+    } else {
+      setTweakError('Could not send drop-off tweak. Please try again.');
     }
   }
 
@@ -1303,32 +1342,55 @@ export function DeliveriesPage() {
               </div>
             </div>
 
-            {breederRequests.length > 0 && (
-              <div className="bg-white rounded-2xl border border-indigo-200 overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-indigo-200 bg-indigo-50/70">
-                  <h2 className="font-bold text-sm text-indigo-950">
-                    Breeder Transport Approvals ({breederRequests.filter((r) => r.status === 'pending' && r.sellerApproval === 'pending').length} Waiting on You)
+            {/* Buyer's Own Transport Requests (shows stage + Transporter Drop-Off Tweak Approval!) */}
+            {myBuyerRequests.length > 0 && (
+              <div className="bg-white rounded-2xl border border-blue-200 overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-blue-200 bg-blue-50/70">
+                  <h2 className="font-bold text-sm text-blue-950">
+                    My Transport Requests ({myBuyerRequests.filter((r) => r.workflowStage === 'buyer_confirm_dropoff').length > 0
+                      ? `${myBuyerRequests.filter((r) => r.workflowStage === 'buyer_confirm_dropoff').length} Drop-Off Tweak Needs Your Approval`
+                      : `${myBuyerRequests.length} Total`})
                   </h2>
-                  <p className="text-[11px] text-indigo-800">
-                    Buyers requested transport for your animals — both you and the transporter must accept to continue.
+                  <p className="text-[11px] text-blue-800">
+                    Track your transport requests from Seller → Transporter → Confirmed.
                   </p>
                 </div>
                 <div className="divide-y divide-stone-100">
-                  {breederRequests.map((r) => {
+                  {myBuyerRequests.map((r) => {
                     const cleanDropoff = r.stopCity.replace(/^Custom stop request:\s*/i, '');
                     const cleanPickup = (r.pickupCity || '').replace(/^Custom stop request:\s*/i, '');
+                    const stageLabel =
+                      r.workflowStage === 'seller_review'
+                        ? 'Step 1: Waiting on Seller'
+                        : r.workflowStage === 'transporter_review'
+                          ? 'Step 2: Sent to Transporter'
+                          : r.workflowStage === 'buyer_confirm_dropoff'
+                            ? 'Action Needed: Approve Tweaked Drop-Off'
+                            : r.status === 'approved'
+                              ? '✓ Confirmed'
+                              : r.status === 'declined'
+                                ? '✕ Denied'
+                                : 'Cancelled';
                     return (
                       <div key={r.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F5]">
                         <div className="space-y-1.5 min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-sm text-[#1C241E]">
-                              Buyer: {r.requesterRabbitryName || r.requesterOwnerName || 'Member'}
+                              {r.routeTitle} ({r.routeDepartureDate})
                             </span>
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
+                            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                              r.workflowStage === 'buyer_confirm_dropoff'
+                                ? 'bg-amber-200 text-amber-950'
+                                : r.status === 'approved'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : r.status === 'declined'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-blue-100 text-blue-800'
+                            }`}>
+                              {stageLabel}
+                            </span>
+                            <span className="text-[11px] font-semibold text-stone-600">
                               {r.species === 'cavy' ? '🐹' : '🐇'} {r.rabbitSummary || 'Animal'}
-                            </span>
-                            <span className="text-[11px] text-stone-500">
-                              Transporter: <strong className="text-stone-700">{r.driverRabbitryName || 'Route Driver'}</strong> • {r.routeTitle} ({r.routeDepartureDate})
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1340,35 +1402,133 @@ export function DeliveriesPage() {
                               Drop-off: {cleanDropoff}
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className={`px-2 py-0.5 rounded-full font-bold ${
-                              r.driverApproval === 'approved' ? 'bg-emerald-100 text-emerald-800' : r.driverApproval === 'declined' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
-                            }`}>
-                              Transporter: {r.driverApproval === 'approved' ? '✓ Accepted' : r.driverApproval === 'declined' ? '✕ Denied' : '⏳ Pending'}
+                          {r.workflowStage === 'buyer_confirm_dropoff' && r.proposedDropoffCity && (
+                            <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-xs text-amber-950">
+                              <strong>Transporter suggested a drop-off near you:</strong>{' '}
+                              <span className="font-extrabold underline">{r.proposedDropoffCity}</span>
+                            </div>
+                          )}
+                          {r.status === 'declined' && r.declineReason && (
+                            <div className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                              <strong>Denied by {r.declinedBy === 'driver' ? 'Transporter' : r.declinedBy === 'seller' ? 'Seller' : 'Buyer'}:</strong> &ldquo;{r.declineReason}&rdquo;
+                            </div>
+                          )}
+                        </div>
+                        {r.workflowStage === 'buyer_confirm_dropoff' && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleReservationStatus(r.id, 'approved', { action: 'approve_dropoff' })}
+                              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                            >
+                              ✓ Approve New Drop-Off
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDenyModal(r.id, `Tweaked drop-off: ${r.proposedDropoffCity}`)}
+                              className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                            >
+                              ✕ Decline
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {breederRequests.length > 0 && (
+              <div className="bg-white rounded-2xl border border-indigo-200 overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-indigo-200 bg-indigo-50/70">
+                  <h2 className="font-bold text-sm text-indigo-950">
+                    Step 1 — Seller Transport Approvals ({breederRequests.filter((r) => r.status === 'pending' && r.sellerApproval === 'pending').length} Waiting on You)
+                  </h2>
+                  <p className="text-[11px] text-indigo-800">
+                    Set your desired pickup location near you and accept to send the final request to the transporter (or deny with a reason).
+                  </p>
+                </div>
+                <div className="divide-y divide-stone-100">
+                  {breederRequests.map((r) => {
+                    const cleanDropoff = r.stopCity.replace(/^Custom stop request:\s*/i, '');
+                    const cleanPickup = (r.pickupCity || '').replace(/^Custom stop request:\s*/i, '');
+                    const pickupDraft = sellerPickupEdits[r.id] ?? (cleanPickup || r.routeOrigin);
+                    const isWaitingOnSeller = r.status === 'pending' && r.sellerApproval === 'pending';
+                    return (
+                      <div key={r.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F5]">
+                        <div className="space-y-2 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-sm text-[#1C241E]">
+                              Buyer: {r.requesterRabbitryName || r.requesterOwnerName || 'Member'}
                             </span>
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
+                              {r.species === 'cavy' ? '🐹' : '🐇'} {r.rabbitSummary || 'Animal'}
+                            </span>
+                            <span className="text-[11px] text-stone-500">
+                              Transporter: <strong className="text-stone-700">{r.driverRabbitryName || 'Route Driver'}</strong> • {r.routeTitle} ({r.routeDepartureDate})
+                            </span>
+                          </div>
+                          {isWaitingOnSeller ? (
+                            <div className="grid sm:grid-cols-2 gap-2.5 bg-indigo-50/50 border border-indigo-200 rounded-xl p-2.5">
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-indigo-900 mb-1">
+                                  Your Desired Pickup Location (near you)
+                                </label>
+                                <input
+                                  value={pickupDraft}
+                                  onChange={(e) => setSellerPickupEdits((prev) => ({ ...prev, [r.id]: e.target.value }))}
+                                  placeholder="Enter pickup city / meeting spot near you..."
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-white text-xs font-semibold text-[#1C241E]"
+                                />
+                              </div>
+                              <div>
+                                <div className="text-[10px] font-bold uppercase text-stone-500 mb-1">Buyer&apos;s Desired Drop-Off</div>
+                                <div className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-200 text-xs font-semibold text-stone-800">
+                                  {cleanDropoff}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="px-2 py-0.5 rounded-md bg-stone-100 font-semibold text-stone-700">
+                                Pickup: {cleanPickup || r.routeOrigin}
+                              </span>
+                              <ArrowRight className="w-3.5 h-3.5 text-stone-400" />
+                              <span className="px-2 py-0.5 rounded-md bg-blue-50 font-semibold text-blue-900">
+                                Drop-off: {cleanDropoff}
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                             <span className={`px-2 py-0.5 rounded-full font-bold ${
                               r.sellerApproval === 'approved' ? 'bg-emerald-100 text-emerald-800' : r.sellerApproval === 'declined' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
                             }`}>
-                              Breeder (You): {r.sellerApproval === 'approved' ? '✓ Accepted' : r.sellerApproval === 'declined' ? '✕ Denied' : '⏳ Pending'}
+                              Seller (You): {r.sellerApproval === 'approved' ? '✓ Sent to Transporter' : r.sellerApproval === 'declined' ? '✕ Denied' : '⏳ Pending'}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full font-bold ${
+                              r.driverApproval === 'approved' ? 'bg-emerald-100 text-emerald-800' : r.driverApproval === 'declined' ? 'bg-rose-100 text-rose-800' : 'bg-stone-100 text-stone-700'
+                            }`}>
+                              Transporter: {r.driverApproval === 'approved' ? '✓ Confirmed' : r.driverApproval === 'declined' ? '✕ Denied' : r.workflowStage === 'buyer_confirm_dropoff' ? '📍 Tweaked Drop-Off' : '⏳ Waiting'}
                             </span>
                           </div>
                           {r.status === 'declined' && r.declineReason && (
                             <div className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
-                              <strong>Denied by {r.declinedBy === 'driver' ? 'Transporter' : 'Breeder'}:</strong> &ldquo;{r.declineReason}&rdquo;
+                              <strong>Denied by {r.declinedBy === 'driver' ? 'Transporter' : r.declinedBy === 'seller' ? 'Seller' : 'Buyer'}:</strong> &ldquo;{r.declineReason}&rdquo;
                             </div>
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {r.status !== 'declined' && r.sellerApproval !== 'approved' && (
+                          {isWaitingOnSeller && (
                             <button
                               type="button"
-                              onClick={() => handleReservationStatus(r.id, 'approved')}
+                              onClick={() => handleReservationStatus(r.id, 'approved', { pickupCity: pickupDraft.trim() || cleanPickup })}
                               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                             >
-                              ✓ Accept
+                              ✓ Accept &amp; Send to Transporter
                             </button>
                           )}
-                          {r.status !== 'declined' && (
+                          {r.status !== 'declined' && r.status !== 'approved' && (
                             <button
                               type="button"
                               onClick={() => openDenyModal(r.id, `${r.requesterRabbitryName || 'Buyer'} — ${r.rabbitSummary || 'Transport'}`)}
@@ -1468,9 +1628,14 @@ export function DeliveriesPage() {
                                   </span>
                                 )}
                               </div>
+                              {r.workflowStage === 'buyer_confirm_dropoff' && r.proposedDropoffCity && (
+                                <div className="text-xs bg-amber-50 border border-amber-300 text-amber-950 rounded-lg px-2.5 py-1.5">
+                                  <strong>Waiting on buyer approval</strong> for tweaked drop-off: <strong>{r.proposedDropoffCity}</strong>
+                                </div>
+                              )}
                             </div>
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              {r.driverApproval !== 'approved' && (
+                              {r.driverApproval !== 'approved' && r.workflowStage !== 'buyer_confirm_dropoff' && (
                                 <button
                                   type="button"
                                   onClick={() => handleReservationStatus(r.id, 'approved')}
@@ -1479,6 +1644,13 @@ export function DeliveriesPage() {
                                   ✓ Accept
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => openTweakDropoffModal(r.id, `${r.requesterRabbitryName || 'Buyer'} — ${r.rabbitSummary || 'Transport'}`, cleanDropoff)}
+                                className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                              >
+                                📍 Tweak Drop-Off
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => openDenyModal(r.id, `${r.requesterRabbitryName || 'Buyer'} — ${r.rabbitSummary || 'Transport'}`)}
@@ -1915,32 +2087,38 @@ export function DeliveriesPage() {
             )}
             <div className="transport-fields transport-stop-fields">
               <label>
-                <span className="inline-flex items-center gap-1">
-                  Driver pickup {pickupLocked && <Lock className="w-3.5 h-3.5 text-[#1B4332]" />}
-                </span>
+                <span>Driver pickup {pickupLocked && '(optional tweak)'}</span>
                 <small>
-                  {pickupLocked
-                    ? 'Locked to the seller’s pickup stop — buyers cannot change the pickup location.'
-                    : 'Choose one of the transporter’s listed stops for pickup.'}
+                  {reserveSellerUserId
+                    ? 'Pre-filled near the seller — you can tweak this pickup spot if wanted. The seller will confirm their desired pickup near them first.'
+                    : 'Choose a listed stop or tweak the pickup spot if needed.'}
                 </small>
-                {pickupLocked ? (
-                  <div className="mt-1 px-3 py-2.5 rounded-xl bg-stone-100 border border-stone-300 text-sm font-bold text-[#1C241E] flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5 text-stone-500 shrink-0" />
-                      {reserveForm.pickupCity}
-                    </span>
-                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-200 text-stone-700">
-                      Seller Pickup
-                    </span>
-                  </div>
-                ) : (
-                  <select required value={reserveForm.pickupCity} onChange={(event) => {
-                    setReserveForm({ ...reserveForm, pickupCity: event.target.value });
-                    setReserveError('');
-                  }}>
-                    <option value="">Choose listed pickup stop</option>
-                    {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
-                  </select>
+                <select required value={reserveCities.includes(reserveForm.pickupCity) || reserveForm.pickupCity === '__custom__' || !reserveForm.pickupCity ? reserveForm.pickupCity : '__custom__'} onChange={(event) => {
+                  const val = event.target.value;
+                  if (val === '__custom__') {
+                    setCustomPickupText(reserveForm.pickupCity === '__custom__' ? customPickupText : reserveForm.pickupCity);
+                  }
+                  setReserveForm({ ...reserveForm, pickupCity: val });
+                  setReserveError('');
+                }}>
+                  <option value="">Choose pickup stop</option>
+                  {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
+                  <option value="__custom__">+ Tweak pickup location...</option>
+                </select>
+                {(reserveForm.pickupCity === '__custom__' || (reserveForm.pickupCity && !reserveCities.includes(reserveForm.pickupCity))) && (
+                  <input
+                    required
+                    value={reserveForm.pickupCity === '__custom__' ? customPickupText : reserveForm.pickupCity}
+                    onChange={(e) => {
+                      if (reserveForm.pickupCity === '__custom__') {
+                        setCustomPickupText(e.target.value);
+                      } else {
+                        setReserveForm({ ...reserveForm, pickupCity: e.target.value });
+                      }
+                    }}
+                    placeholder="Enter tweaked pickup city or meeting spot..."
+                    className="mt-2"
+                  />
                 )}
               </label>
               <label>
@@ -2049,10 +2227,10 @@ export function DeliveriesPage() {
                 onChange={(event) => setReserveForm({ ...reserveForm, notes: event.target.value })} />
             </label>
             <div className="p-3 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] text-xs text-[#1B4332] leading-snug">
-              <strong>Dual Approval:</strong>{' '}
+              <strong>How this works:</strong>{' '}
               {reserveSellerUserId
-                ? 'This request will be sent to both the transporter and the breeder. Both must accept to continue (if either denies, they must state a reason). A chat with the transporter will open automatically.'
-                : 'Sending this request notifies the transporter and opens a live chat with them. If denied, they must state a reason.'}
+                ? '1) Request goes to the rabbit seller first to set their desired pickup near them & accept → 2) Then it goes to the transporter to accept or tweak your drop-off near you → 3) If tweaked, you approve the new drop-off.'
+                : 'Your request goes to the transporter, who can accept, tweak the drop-off near you for your approval, or deny with a reason.'}
             </div>
             {reserveError && <p role="alert" className="transport-error">{reserveError}</p>}
             <div className="transport-form-actions">
@@ -2286,15 +2464,50 @@ export function DeliveriesPage() {
                             </div>
                           )}
 
+                          {r.workflowStage === 'buyer_confirm_dropoff' && r.proposedDropoffCity && (
+                            <div className="text-xs bg-amber-50 border border-amber-300 text-amber-950 rounded-lg px-2.5 py-2 space-y-1.5">
+                              <div>
+                                <strong>Transporter proposed a tweaked drop-off:</strong> <strong>{r.proposedDropoffCity}</strong>
+                              </div>
+                              {!hubData.isDriver && r.requesterUserId === user?.id && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReservationStatus(r.id, 'approved', { action: 'approve_dropoff' })}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    ✓ Approve New Drop-Off
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openDenyModal(r.id, `Tweaked drop-off: ${r.proposedDropoffCity}`)}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                                  >
+                                    ✕ Decline
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             {hubData.isDriver ? (
                               <>
-                                {r.driverApproval !== 'approved' && r.status !== 'declined' && (
+                                {r.driverApproval !== 'approved' && r.status !== 'declined' && r.workflowStage !== 'buyer_confirm_dropoff' && (
                                   <button
                                     onClick={() => handleReservationStatus(r.id, 'approved')}
                                     className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                                   >
                                     ✓ Accept
+                                  </button>
+                                )}
+                                {r.status !== 'declined' && r.status !== 'approved' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openTweakDropoffModal(r.id, `${r.requesterRabbitryName || 'Buyer'} — ${r.rabbitSummary || 'Transport'}`, cleanDropoff)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                                  >
+                                    📍 Tweak Drop-Off
                                   </button>
                                 )}
                                 {r.status !== 'declined' && (
@@ -3003,6 +3216,56 @@ export function DeliveriesPage() {
           onClose={() => setTransferPickup(null)}
           onCreated={() => loadAll()}
         />
+      )}
+
+      {/* MODAL: TRANSPORTER TWEAKS DROP-OFF NEAR BUYER (SENDS TO BUYER FOR APPROVAL) */}
+      {tweakingTarget && (
+        <TransportDialog
+          title="Tweak Drop-Off Location Near Buyer"
+          description={tweakingTarget.label}
+          onClose={() => {
+            setTweakingTarget(null);
+            setTweakDropoffText('');
+            setTweakError('');
+          }}
+        >
+          <form onSubmit={handleConfirmTweakDropoff} className="transport-form">
+            <div className="text-xs text-stone-600 bg-stone-50 border border-stone-200 rounded-xl px-3 py-2">
+              Buyer&apos;s original drop-off: <strong>{tweakingTarget.currentDropoff}</strong>
+            </div>
+            <label>
+              <span>Suggested drop-off location near buyer *</span>
+              <small>This will be sent to the buyer for their approval before confirming the hole.</small>
+              <input
+                required
+                autoFocus
+                value={tweakDropoffText}
+                onChange={(e) => {
+                  setTweakDropoffText(e.target.value);
+                  setTweakError('');
+                }}
+                placeholder="e.g. Exit 269 Truck Stop, Fort Collins, CO"
+              />
+            </label>
+            {tweakError && <p role="alert" className="transport-error">{tweakError}</p>}
+            <div className="transport-form-actions">
+              <button
+                type="button"
+                className="workspace-button"
+                onClick={() => {
+                  setTweakingTarget(null);
+                  setTweakDropoffText('');
+                  setTweakError('');
+                }}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer">
+                Send to Buyer for Approval
+              </button>
+            </div>
+          </form>
+        </TransportDialog>
       )}
 
       {/* MODAL: REQUIRED REASON WHEN DENYING A TRANSPORT REQUEST */}
