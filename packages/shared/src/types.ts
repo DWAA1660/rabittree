@@ -579,6 +579,7 @@ export interface DeliveryRoute {
   cavySpots?: number;
   bookedRabbitSpots?: number;
   bookedCavySpots?: number;
+  maxDetourMiles?: number;
   feePerHoleCents: number | null;
   isPublic: boolean;
   status: RouteStatus;
@@ -637,6 +638,7 @@ export interface AvailableRouteSummary {
   driverSlug: string;
   openSpots: number;
   totalSpots: number;
+  maxDetourMiles?: number;
   feePerHoleCents: number | null;
   nearestStopCity: string;
   nearestStopSpot: string;

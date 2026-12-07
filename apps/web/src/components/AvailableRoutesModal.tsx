@@ -39,6 +39,7 @@ interface AvailableRoutesModalProps {
   currency?: string;
   isSignedIn: boolean;
   isOwner: boolean;
+  hasDiscussedWithSeller?: boolean;
   onClose: () => void;
   onMessageSeller?: () => void;
 }
@@ -58,6 +59,7 @@ export function AvailableRoutesModal({
   currency = 'USD',
   isSignedIn,
   isOwner,
+  hasDiscussedWithSeller = false,
   onClose,
   onMessageSeller,
 }: AvailableRoutesModalProps) {
@@ -179,6 +181,13 @@ export function AvailableRoutesModal({
                             {rt.direction === 'return' ? ' (Return leg)' : ''}
                           </span>
                         )}
+                        {rt.maxDetourMiles !== undefined && rt.maxDetourMiles !== null && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">
+                            {rt.maxDetourMiles > 0
+                              ? `±${rt.maxDetourMiles} mi off-route detour`
+                              : 'On-route stops only'}
+                          </span>
+                        )}
                       </div>
                       <h3 className="font-bold text-sm text-[#1C241E] mt-1">{rt.title}</h3>
                       <div className="text-xs text-stone-600 mt-0.5">
@@ -265,16 +274,47 @@ export function AvailableRoutesModal({
                     </div>
                   )}
 
+                  {isSignedIn && !isOwner && !hasDiscussedWithSeller && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        <strong>Step 1:</strong> Discuss this animal &amp; pickup with <strong>{sellerName}</strong> before sending a delivery request.
+                      </span>
+                    </div>
+                  )}
+
                   <div className="pt-1 flex flex-wrap gap-2">
                     {isSignedIn ? (
                       <>
-                        <Link
-                          to={reserveUrl}
-                          onClick={onClose}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" /> Request a Hole
-                        </Link>
+                        {!isOwner && !hasDiscussedWithSeller ? (
+                          onMessageSeller ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onMessageSeller();
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" /> Message Breeder First
+                            </button>
+                          ) : (
+                            <Link
+                              to={msgUrl}
+                              onClick={onClose}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" /> Message Breeder First
+                            </Link>
+                          )
+                        ) : (
+                          <Link
+                            to={reserveUrl}
+                            onClick={onClose}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> Request a Hole
+                          </Link>
+                        )}
                         <Link
                           to={`/community?tab=messages&message=${encodeURIComponent(rt.driverUserId)}&draft=${encodeURIComponent(`Hi! I'm interested in scheduling a hole on "${rt.title}" (${rt.departureDate}) for ${rabbitName} from ${sellerName} (${sellerLocation}).`)}`}
                           onClick={onClose}

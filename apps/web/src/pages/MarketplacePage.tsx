@@ -951,6 +951,30 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
               {/* Delivery Route Meet Distance & Verified Pickup Town */}
               <div className="rounded-xl bg-[#EDF6F0]/60 border border-[#B7E4C7] p-3 space-y-2.5">
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-stone-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Number(listRouteMeetMiles) === 0}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setListRouteMeetMiles('0');
+                      } else {
+                        setListRouteMeetMiles(String(settings?.maxRouteMeetMiles && settings.maxRouteMeetMiles > 0 ? settings.maxRouteMeetMiles : 50));
+                      }
+                    }}
+                    className="mt-0.5 rounded accent-[#1B4332]"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-[#1C241E]">
+                      Local Pickup Only (disable transport routes)
+                    </div>
+                    <div className="text-[11px] text-stone-500">
+                      Turn this on if you only offer local pickup for this animal and do not want transport routes shown.
+                    </div>
+                  </div>
+                </label>
+
+                {Number(listRouteMeetMiles) > 0 && (
                 <div>
                   <label className="block text-xs font-bold text-[#1B4332] mb-1 flex items-center gap-1">
                     <Navigation className="w-3.5 h-3.5" /> Max Miles You&apos;ll Drive to Meet a Delivery Route
@@ -965,10 +989,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       placeholder="e.g. 50"
                       className="w-28 px-3 py-1.5 rounded-xl border border-stone-300 bg-white text-sm font-semibold"
                     />
-                    <span className="text-xs text-stone-600">miles (0 = local pickup only)</span>
+                    <span className="text-xs text-stone-600">miles</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5 mt-2">
-                    {ROUTE_MILE_PRESETS.map((p) => (
+                    {ROUTE_MILE_PRESETS.filter((p) => p.miles > 0).map((p) => (
                       <button
                         key={p.miles}
                         type="button"
@@ -984,6 +1008,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     ))}
                   </div>
                 </div>
+                )}
 
                 <div>
                   <label className="block text-[11px] font-bold text-stone-700 mb-1">
@@ -1100,6 +1125,26 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           currency={routesModalListing.currency}
           isSignedIn={Boolean(user)}
           isOwner={Boolean(user && user.id === routesModalListing.userId)}
+          hasDiscussedWithSeller={Boolean(messagedIds[routesModalListing.id])}
+          onMessageSeller={() => {
+            const r = routesModalListing;
+            setRoutesModalListing(null);
+            setMessageModalTarget({
+              rabbitId: r.id,
+              rabbitName: `${r.prefix ? `${r.prefix} ` : ''}${r.name}`,
+              species: r.species,
+              breed: r.breed,
+              variety: r.variety,
+              sex: r.sex,
+              priceCents: r.priceCents,
+              currency: r.currency,
+              photoUrl: r.photoUrl,
+              sellerUserId: r.userId,
+              sellerName: r.rabbitryName,
+              sellerLocation: r.rabbitryLocation,
+              availableRoutesCount: r.availableRoutesCount,
+            });
+          }}
           onClose={() => setRoutesModalListing(null)}
         />
       )}

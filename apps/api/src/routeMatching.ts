@@ -49,6 +49,7 @@ export interface ActivePublicRoute {
   cavySpots?: number;
   bookedRabbitSpots?: number;
   bookedCavySpots?: number;
+  maxDetourMiles?: number;
   feePerHoleCents: number | null;
   status: RouteStatus;
   notes: string;
@@ -214,6 +215,10 @@ export function hydrateRouteRow(row: any): ActivePublicRoute {
     cavySpots: Number(row.cavy_spots || 0),
     bookedRabbitSpots: Number(row.booked_rabbit_spots || 0),
     bookedCavySpots: Number(row.booked_cavy_spots || 0),
+    maxDetourMiles:
+      row.max_detour_miles !== null && row.max_detour_miles !== undefined
+        ? Number(row.max_detour_miles)
+        : 25,
     feePerHoleCents:
       row.fee_per_hole_cents !== null && row.fee_per_hole_cents !== undefined
         ? Number(row.fee_per_hole_cents)
@@ -392,15 +397,16 @@ export function getSellerBoardingOptions(
     ];
   }
 
-  // 3. Auto-radius matching: disabled when seller sets routeMeetMiles = 0
+  // 3. Auto-radius matching: disabled when seller sets routeMeetMiles = 0 (Local Pickup Only)
   if (seller.maxMeetMiles <= 0) {
     return [];
   }
 
+  const effectiveSellerRadius = seller.maxMeetMiles + Math.max(0, route.maxDetourMiles ?? 0);
   const options: SellerBoardingOption[] = [];
   for (const wp of waypoints) {
     const dist = computeWaypointDistance(seller.lat, seller.lon, sellerCityToken, wp);
-    if (dist !== null && dist <= seller.maxMeetMiles) {
+    if (dist !== null && dist <= effectiveSellerRadius) {
       options.push({
         stopIndex: wp.index,
         city: wp.city,
@@ -472,6 +478,7 @@ export function matchAvailableRoutesForListing(
         driverSlug: rt.driverSlug,
         openSpots: rt.openSpots,
         totalSpots: rt.totalSpots,
+        maxDetourMiles: rt.maxDetourMiles,
         feePerHoleCents: rt.feePerHoleCents,
         nearestStopCity: best.city,
         nearestStopSpot: best.spot,
@@ -495,11 +502,12 @@ export function matchAvailableRoutesForListing(
       continue;
     }
 
-    // Two-sided direction-aware matching: find buyer stops within buyerMaxMiles
+    // Two-sided direction-aware matching: find buyer stops within buyerMaxMiles + transporter detour radius
+    const effectiveBuyerRadius = buyerMaxMiles + Math.max(0, rt.maxDetourMiles ?? 0);
     const buyerOptions: Array<{ wp: RouteWaypoint; dist: number }> = [];
     for (const wp of rt.waypoints) {
       const dist = computeWaypointDistance(buyer!.lat, buyer!.lon, buyerCityToken, wp);
-      if (dist !== null && dist <= buyerMaxMiles) {
+      if (dist !== null && dist <= effectiveBuyerRadius) {
         buyerOptions.push({ wp, dist });
       }
     }
@@ -560,6 +568,7 @@ export function matchAvailableRoutesForListing(
       driverSlug: rt.driverSlug,
       openSpots: rt.openSpots,
       totalSpots: rt.totalSpots,
+      maxDetourMiles: rt.maxDetourMiles,
       feePerHoleCents: rt.feePerHoleCents,
       nearestStopCity: bestPair.sellerOpt.city,
       nearestStopSpot: bestPair.sellerOpt.spot,

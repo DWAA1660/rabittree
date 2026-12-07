@@ -251,6 +251,7 @@ function mapRoute(row: any): DeliveryRoute {
     cavySpots: Number(row.cavy_spots || 0),
     bookedRabbitSpots: Number(row.booked_rabbit_spots || 0),
     bookedCavySpots: Number(row.booked_cavy_spots || 0),
+    maxDetourMiles: row.max_detour_miles !== undefined && row.max_detour_miles !== null ? Number(row.max_detour_miles) : 25,
     feePerHoleCents: row.fee_per_hole_cents !== null && row.fee_per_hole_cents !== undefined ? Number(row.fee_per_hole_cents) : null,
     isPublic: Boolean(row.is_public),
     status: row.status,
@@ -669,13 +670,18 @@ export function createDeliveriesRouter(db: DB): Router {
         ? Math.max(1, rabbitSpots + cavySpots)
         : Number(b.totalSpots ?? 6);
 
+    const maxDetourMiles =
+      b.maxDetourMiles !== undefined && b.maxDetourMiles !== ''
+        ? Math.max(0, Math.min(300, Math.round(Number(b.maxDetourMiles))))
+        : 25;
+
     db.prepare(`
       INSERT INTO delivery_routes (
         id, user_id, title, route_type, departure_date, return_date,
         origin, origin_lat, origin_lon, destination, destination_lat, destination_lon,
-        stops_json, total_spots, booked_spots, accepted_species, rabbit_spots, cavy_spots,
+        stops_json, total_spots, booked_spots, accepted_species, rabbit_spots, cavy_spots, max_detour_miles,
         fee_per_hole_cents, is_public, status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       uid,
@@ -695,6 +701,7 @@ export function createDeliveriesRouter(db: DB): Router {
       acceptedSpecies,
       rabbitSpots,
       cavySpots,
+      maxDetourMiles,
       b.feePerHoleCents !== undefined && b.feePerHoleCents !== null ? Number(b.feePerHoleCents) : null,
       b.isPublic === undefined ? 1 : b.isPublic ? 1 : 0,
       b.status || 'open',
@@ -766,11 +773,16 @@ export function createDeliveriesRouter(db: DB): Router {
           ? Number(b.totalSpots)
           : existing.total_spots;
 
+    const nextMaxDetourMiles =
+      b.maxDetourMiles !== undefined && b.maxDetourMiles !== ''
+        ? Math.max(0, Math.min(300, Math.round(Number(b.maxDetourMiles))))
+        : Number(existing.max_detour_miles ?? 25);
+
     db.prepare(`
       UPDATE delivery_routes SET
         title = ?, route_type = ?, departure_date = ?, return_date = ?,
         origin = ?, origin_lat = ?, origin_lon = ?, destination = ?, destination_lat = ?, destination_lon = ?,
-        stops_json = ?, total_spots = ?, booked_spots = ?, accepted_species = ?, rabbit_spots = ?, cavy_spots = ?,
+        stops_json = ?, total_spots = ?, booked_spots = ?, accepted_species = ?, rabbit_spots = ?, cavy_spots = ?, max_detour_miles = ?,
         fee_per_hole_cents = ?, is_public = ?, status = ?, notes = ?
       WHERE id = ? AND user_id = ?
     `).run(
@@ -790,6 +802,7 @@ export function createDeliveriesRouter(db: DB): Router {
       nextAcceptedSpecies,
       nextRabbitSpots,
       nextCavySpots,
+      nextMaxDetourMiles,
       b.feePerHoleCents !== undefined ? b.feePerHoleCents : existing.fee_per_hole_cents,
       b.isPublic === undefined ? existing.is_public : b.isPublic ? 1 : 0,
       b.status ?? existing.status,
@@ -810,6 +823,39 @@ export function createDeliveriesRouter(db: DB): Router {
       return;
     }
     res.json({ ok: true });
+  });
+
+  // Transporter Dashboard: unified view of all incoming hole requests & accepted pickup/drop-off manifest across the driver's routes
+  router.get('/deliveries/transporter-dashboard', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const rows = db.prepare(`
+      SELECT rr.*,
+        r.title as route_title,
+        r.departure_date as route_departure_date,
+        r.return_date as route_return_date,
+        r.origin as route_origin,
+        r.destination as route_destination,
+        s.name as requester_rabbitry_name,
+        s.slug as requester_slug,
+        s.owner_name as requester_owner_name,
+        s.phone as requester_phone
+      FROM route_reservations rr
+      JOIN delivery_routes r ON r.id = rr.route_id
+      LEFT JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      WHERE r.user_id = ?
+      ORDER BY CASE rr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.departure_date ASC, rr.created_at DESC
+    `).all(uid) as any[];
+
+    res.json(
+      rows.map((row) => ({
+        ...mapReservation(row),
+        routeTitle: row.route_title || '',
+        routeDepartureDate: row.route_departure_date || '',
+        routeReturnDate: row.route_return_date || null,
+        routeOrigin: row.route_origin || '',
+        routeDestination: row.route_destination || '',
+      }))
+    );
   });
 
   // --- ROUTE RESERVATIONS, ANNOUNCEMENTS & RIDER HUB ---
