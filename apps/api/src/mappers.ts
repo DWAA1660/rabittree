@@ -5,6 +5,7 @@ import type {
   Kit,
   KitWeightLog,
   Litter,
+  PelletLog,
   Rabbit,
   RabbitrySettings,
   ShowRecord,
@@ -75,6 +76,8 @@ export function mapRabbit(row: any): Rabbit {
     isPedigreePublic: row.is_pedigree_public === undefined ? true : Boolean(row.is_pedigree_public),
     routeMeetMiles:
       row.route_meet_miles !== null && row.route_meet_miles !== undefined ? Number(row.route_meet_miles) : null,
+    dailyPelletOz:
+      row.daily_pellet_oz !== null && row.daily_pellet_oz !== undefined ? Number(row.daily_pellet_oz) : null,
     photoUrl: row.photo_url,
     notes: row.notes,
     shareToken: row.share_token,
@@ -93,6 +96,18 @@ export function mapWeightLog(row: any): WeightLog {
     weightGrams: row.weight_grams,
     recordedAt: row.recorded_at,
     notes: row.notes,
+  };
+}
+
+export function mapPelletLog(row: any): PelletLog {
+  return {
+    id: row.id,
+    rabbitId: row.rabbit_id,
+    amount: Number(row.amount),
+    unit: row.unit === 'cups' || row.unit === 'g' ? row.unit : 'oz',
+    amountOz: Number(row.amount_oz),
+    recordedAt: row.recorded_at,
+    notes: row.notes || '',
   };
 }
 

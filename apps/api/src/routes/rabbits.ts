@@ -17,7 +17,7 @@ import {
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
-import { mapHealth, mapLitter, mapRabbit, mapShow, mapWeightLog } from '../mappers.js';
+import { mapHealth, mapLitter, mapPelletLog, mapRabbit, mapShow, mapWeightLog } from '../mappers.js';
 import { hydrateRouteRow } from '../routeMatching.js';
 
 function loadUserRabbitMap(db: DB, userId: string): Map<string, Rabbit> {
@@ -395,6 +395,10 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
 
     const rabbit = mapRabbit(row);
     const weights = db.prepare('SELECT * FROM weight_logs WHERE rabbit_id = ? ORDER BY recorded_at ASC').all(rabbit.id).map(mapWeightLog);
+    const pelletLogs = db
+      .prepare('SELECT * FROM pellet_logs WHERE rabbit_id = ? AND user_id = ? ORDER BY recorded_at ASC, created_at ASC')
+      .all(rabbit.id, uid)
+      .map(mapPelletLog);
     const litters = db.prepare(`
       SELECT l.*,
         (SELECT COUNT(*) FROM kits k WHERE k.litter_id = l.id) as kits_count
@@ -434,6 +438,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     res.json({
       rabbit,
       weights,
+      pelletLogs,
       litters,
       health,
       shows,
@@ -469,7 +474,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
         prefix = ?, name = ?, species = ?, breeder_name = ?, tattoo = ?, registration_number = ?, gc_number = ?,
         sex = ?, breed = ?, variety = ?, genotype = ?, dob = ?, acquired_date = ?,
         weight_grams = ?, cage = ?, status = ?, origin = ?, sire_id = ?, dam_id = ?,
-        price_cents = ?, is_public_for_sale = ?, is_pedigree_public = ?, route_meet_miles = ?, notes = ?, updated_at = ?
+        price_cents = ?, is_public_for_sale = ?, is_pedigree_public = ?, route_meet_miles = ?, daily_pellet_oz = ?, notes = ?, updated_at = ?
       WHERE id = ? AND user_id = ?
     `).run(
       d.prefix ?? existing.prefix,
@@ -495,6 +500,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       d.isPublicForSale === undefined ? existing.is_public_for_sale : d.isPublicForSale ? 1 : 0,
       d.isPedigreePublic === undefined ? (existing.is_pedigree_public ?? 1) : d.isPedigreePublic ? 1 : 0,
       d.routeMeetMiles !== undefined ? d.routeMeetMiles : existing.route_meet_miles,
+      d.dailyPelletOz !== undefined ? d.dailyPelletOz : existing.daily_pellet_oz,
       d.notes ?? existing.notes,
       now,
       req.params.id,
@@ -746,6 +752,55 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       return;
     }
     db.prepare('DELETE FROM weight_logs WHERE id = ? AND rabbit_id = ?').run(req.params.weightId, req.params.id);
+    res.json({ ok: true });
+  });
+
+  // Add pellet intake log
+  router.post('/rabbits/:id/pellets', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    const amount = Number(req.body?.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 5000) {
+      res.status(400).json({ error: 'amount must be a positive number' });
+      return;
+    }
+    const unit = req.body?.unit === 'cups' || req.body?.unit === 'g' ? req.body.unit : 'oz';
+    // Convert to oz for unified daily average comparison (1 cup rabbit pellets ≈ 4.5 oz; 1 oz = 28.3495 g)
+    const amountOz =
+      unit === 'cups'
+        ? Number((amount * 4.5).toFixed(2))
+        : unit === 'g'
+          ? Number((amount / 28.349523125).toFixed(2))
+          : Number(amount.toFixed(2));
+    const recordedAt = String(req.body?.recordedAt || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const notes = String(req.body?.notes || '').trim().slice(0, 300);
+    const id = newId('plt');
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO pellet_logs (id, rabbit_id, user_id, amount, unit, amount_oz, recorded_at, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, req.params.id, req.userId, amount, unit, amountOz, recordedAt, notes, now);
+
+    const row = db.prepare('SELECT * FROM pellet_logs WHERE id = ?').get(id);
+    res.status(201).json(mapPelletLog(row));
+  });
+
+  // Delete pellet intake log
+  router.delete('/rabbits/:id/pellets/:pelletId', (req: AuthRequest, res) => {
+    const rab = db.prepare('SELECT id FROM rabbits WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    if (!rab) {
+      res.status(404).json({ error: 'Rabbit not found' });
+      return;
+    }
+    db.prepare('DELETE FROM pellet_logs WHERE id = ? AND rabbit_id = ? AND user_id = ?').run(
+      req.params.pelletId,
+      req.params.id,
+      req.userId
+    );
     res.json({ ok: true });
   });
 

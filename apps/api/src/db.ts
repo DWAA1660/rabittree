@@ -594,6 +594,19 @@ export function runMigrations(db: DB, dbPath?: string): void {
       created_at TEXT NOT NULL,
       PRIMARY KEY (show_id, user_id)
     );
+
+    CREATE TABLE IF NOT EXISTS pellet_logs (
+      id TEXT PRIMARY KEY,
+      rabbit_id TEXT NOT NULL REFERENCES rabbits(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      amount REAL NOT NULL,
+      unit TEXT NOT NULL DEFAULT 'oz',
+      amount_oz REAL NOT NULL,
+      recorded_at TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pellet_logs_rabbit ON pellet_logs(rabbit_id, recorded_at ASC, created_at ASC);
   `);
 
   // Safe additive column migrations for existing databases
@@ -613,6 +626,7 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('rabbits', 'is_pedigree_public', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('rabbits', 'breeder_name', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('rabbits', 'route_meet_miles', 'INTEGER');
+  ensureColumn('rabbits', 'daily_pellet_oz', 'REAL');
   ensureColumn('rabbits', 'species', "TEXT NOT NULL DEFAULT 'rabbit'");
   ensureColumn('litters', 'species', "TEXT NOT NULL DEFAULT 'rabbit'");
   ensureColumn('pedigree_transfers', 'photos_count', 'INTEGER NOT NULL DEFAULT 0');

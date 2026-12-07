@@ -108,6 +108,7 @@ export interface Rabbit {
   isPublicForSale: boolean;
   isPedigreePublic: boolean;
   routeMeetMiles?: number | null;
+  dailyPelletOz?: number | null;
   photoUrl: string | null;
   notes: string;
   shareToken: string;
@@ -123,6 +124,18 @@ export interface WeightLog {
   id: string;
   rabbitId: string;
   weightGrams: number;
+  recordedAt: string;
+  notes: string;
+}
+
+export type PelletUnit = 'oz' | 'cups' | 'g';
+
+export interface PelletLog {
+  id: string;
+  rabbitId: string;
+  amount: number;
+  unit: PelletUnit;
+  amountOz: number;
   recordedAt: string;
   notes: string;
 }

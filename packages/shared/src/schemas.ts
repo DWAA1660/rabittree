@@ -43,6 +43,7 @@ export const rabbitCreateSchema = z.object({
   isPublicForSale: z.boolean().optional().default(false),
   isPedigreePublic: z.boolean().optional().default(true),
   routeMeetMiles: z.number().int().min(0).max(2000).nullable().optional(),
+  dailyPelletOz: z.number().min(0).max(100).nullable().optional(),
   notes: z.string().max(4000).optional().default(''),
 });
 

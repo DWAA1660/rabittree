@@ -40,6 +40,8 @@ import {
   type Litter,
   type PedigreeAnalysis,
   type PedigreeNode,
+  type PelletLog,
+  type PelletUnit,
   type Rabbit,
   type RabbitPhoto,
   type ShowRecord,
@@ -57,6 +59,7 @@ import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 interface RabbitDetailPayload {
   rabbit: Rabbit;
   weights: WeightLog[];
+  pelletLogs?: PelletLog[];
   litters: Litter[];
   health: HealthRecord[];
   shows: ShowRecord[];
@@ -82,6 +85,14 @@ export function RabbitDetailPage() {
   const [weightDate, setWeightDate] = useState(new Date().toISOString().slice(0, 10));
   const [weightNote, setWeightNote] = useState('');
   const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
+
+  // Pellet intake state
+  const [pelletTargetOz, setPelletTargetOz] = useState('');
+  const [savingPelletTarget, setSavingPelletTarget] = useState(false);
+  const [pelletAmount, setPelletAmount] = useState('');
+  const [pelletUnit, setPelletUnit] = useState<PelletUnit>('oz');
+  const [pelletDate, setPelletDate] = useState(new Date().toISOString().slice(0, 10));
+  const [pelletNote, setPelletNote] = useState('');
 
   // Full Edit Rabbit modal state
   const [allRabbits, setAllRabbits] = useState<Rabbit[]>([]);
@@ -113,6 +124,11 @@ export function RabbitDetailPage() {
       apiFetch<Rabbit[]>('/rabbits?includeExternal=true'),
     ]);
     setData(detail);
+    setPelletTargetOz(
+      detail.rabbit.dailyPelletOz !== null && detail.rabbit.dailyPelletOz !== undefined
+        ? String(detail.rabbit.dailyPelletOz)
+        : ''
+    );
     setPedigree(ped);
     setAllRabbits(allList);
     const qrUrl = `${window.location.origin}/rabbits/${detail.rabbit.id}`;
@@ -256,6 +272,51 @@ export function RabbitDetailPage() {
     load();
   }
 
+  async function saveDailyPelletTarget(overrideOz?: number | null) {
+    if (!id) return;
+    setSavingPelletTarget(true);
+    try {
+      const value =
+        overrideOz !== undefined
+          ? overrideOz
+          : pelletTargetOz.trim() === ''
+            ? null
+            : Math.max(0, Math.min(100, Number(pelletTargetOz)));
+      await apiFetch(`/rabbits/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ dailyPelletOz: value }),
+      });
+      load();
+    } finally {
+      setSavingPelletTarget(false);
+    }
+  }
+
+  async function handleLogPellets(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id) return;
+    const amt = Number(pelletAmount);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    await apiFetch(`/rabbits/${id}/pellets`, {
+      method: 'POST',
+      body: JSON.stringify({
+        amount: amt,
+        unit: pelletUnit,
+        recordedAt: pelletDate,
+        notes: pelletNote,
+      }),
+    });
+    setPelletAmount('');
+    setPelletNote('');
+    load();
+  }
+
+  async function deletePelletLog(pelletId: string) {
+    if (!id) return;
+    await apiFetch(`/rabbits/${id}/pellets/${pelletId}`, { method: 'DELETE' });
+    load();
+  }
+
   async function handleAddAncestor(e: React.FormEvent) {
     e.preventDefault();
     if (!ancestorTarget) return;
@@ -308,7 +369,7 @@ export function RabbitDetailPage() {
     return <div className="py-12 text-center text-stone-500 text-sm">Loading rabbit profile...</div>;
   }
 
-  const { rabbit, weights, litters, health, shows, offspring, photos = [], financials } = data;
+  const { rabbit, weights, pelletLogs = [], litters, health, shows, offspring, photos = [], financials } = data;
   const fullName = `${rabbit.prefix ? `${rabbit.prefix} ` : ''}${rabbit.name}`;
 
   const weightChartData = weights.map((w) => ({
@@ -316,6 +377,41 @@ export function RabbitDetailPage() {
     lbs: Number((w.weightGrams / 453.59237).toFixed(2)),
     grams: Math.round(w.weightGrams),
   }));
+
+  // Compute weight change & growth/loss velocity (oz/day & oz/week)
+  const weightTrend = (() => {
+    if (weights.length < 2) return null;
+    const prev = weights[weights.length - 2];
+    const curr = weights[weights.length - 1];
+    const first = weights[0];
+    const msPerDay = 86400000;
+    const recentDays = Math.max(1, Math.round((new Date(curr.recordedAt).getTime() - new Date(prev.recordedAt).getTime()) / msPerDay));
+    const recentDeltaGrams = curr.weightGrams - prev.weightGrams;
+    const recentDeltaOz = recentDeltaGrams / 28.349523125;
+    const recentOzPerDay = recentDeltaOz / recentDays;
+    const recentOzPerWeek = recentOzPerDay * 7;
+
+    const totalDays = Math.max(1, Math.round((new Date(curr.recordedAt).getTime() - new Date(first.recordedAt).getTime()) / msPerDay));
+    const totalDeltaOz = (curr.weightGrams - first.weightGrams) / 28.349523125;
+    const overallOzPerDay = totalDeltaOz / totalDays;
+
+    return {
+      recentDays,
+      recentDeltaOz,
+      recentOzPerDay,
+      recentOzPerWeek,
+      totalDays,
+      totalDeltaOz,
+      overallOzPerDay,
+    };
+  })();
+
+  const pelletAvgOz = (() => {
+    if (pelletLogs.length === 0) return null;
+    const recent = pelletLogs.slice(-7);
+    const sum = recent.reduce((acc, p) => acc + p.amountOz, 0);
+    return Number((sum / recent.length).toFixed(2));
+  })();
 
   return (
     <div className="space-y-6">
@@ -537,6 +633,305 @@ export function RabbitDetailPage() {
                 </button>
               </div>
             )}
+          </div>
+
+          {/* Weight Tracking & Growth Rate Chart + Pellet Intake Tracker */}
+          <div className="lg:col-span-3 grid lg:grid-cols-2 gap-4">
+            {/* Weight Tracking & Growth Rate Card */}
+            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-1.5">
+                    <Scale className="w-4 h-4 text-[#1B4332]" /> Weight Tracking &amp; Growth Rate
+                  </h2>
+                  <p className="text-xs text-stone-500">
+                    Current: <strong className="text-stone-800">{formatWeight(rabbit.weightGrams, settings?.weightUnit)}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('weights')}
+                  className="text-xs font-bold text-[#1B4332] hover:underline cursor-pointer"
+                >
+                  Full Weight History →
+                </button>
+              </div>
+
+              {weightTrend ? (
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100">
+                    <div className="text-[10px] font-semibold uppercase text-stone-500">Latest Change</div>
+                    <div
+                      className={`font-bold text-sm mt-0.5 ${
+                        weightTrend.recentDeltaOz > 0.05
+                          ? 'text-emerald-700'
+                          : weightTrend.recentDeltaOz < -0.05
+                            ? 'text-red-600'
+                            : 'text-stone-700'
+                      }`}
+                    >
+                      {weightTrend.recentDeltaOz >= 0 ? '+' : ''}
+                      {weightTrend.recentDeltaOz.toFixed(1)} oz
+                    </div>
+                    <div className="text-[10px] text-stone-500">over {weightTrend.recentDays}d</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100">
+                    <div className="text-[10px] font-semibold uppercase text-stone-500">Pace (Daily)</div>
+                    <div
+                      className={`font-bold text-sm mt-0.5 ${
+                        weightTrend.recentOzPerDay > 0.01
+                          ? 'text-emerald-700'
+                          : weightTrend.recentOzPerDay < -0.01
+                            ? 'text-red-600'
+                            : 'text-stone-700'
+                      }`}
+                    >
+                      {weightTrend.recentOzPerDay >= 0 ? '+' : ''}
+                      {weightTrend.recentOzPerDay.toFixed(2)} oz/d
+                    </div>
+                    <div className="text-[10px] text-stone-500">
+                      {weightTrend.recentOzPerWeek >= 0 ? '+' : ''}
+                      {weightTrend.recentOzPerWeek.toFixed(1)} oz/wk
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100">
+                    <div className="text-[10px] font-semibold uppercase text-stone-500">Overall Avg</div>
+                    <div
+                      className={`font-bold text-sm mt-0.5 ${
+                        weightTrend.overallOzPerDay > 0.01
+                          ? 'text-emerald-700'
+                          : weightTrend.overallOzPerDay < -0.01
+                            ? 'text-red-600'
+                            : 'text-stone-700'
+                      }`}
+                    >
+                      {weightTrend.overallOzPerDay >= 0 ? '+' : ''}
+                      {weightTrend.overallOzPerDay.toFixed(2)} oz/d
+                    </div>
+                    <div className="text-[10px] text-stone-500">
+                      {weightTrend.totalDeltaOz >= 0 ? '+' : ''}
+                      {weightTrend.totalDeltaOz.toFixed(1)} oz ({weightTrend.totalDays}d)
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-stone-500 bg-stone-50 rounded-xl px-3 py-2">
+                  Log at least 2 weigh-ins to see daily &amp; weekly weight gain/loss rate.
+                </div>
+              )}
+
+              {weightChartData.length > 0 ? (
+                <div className="h-44">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={weightChartData} margin={{ top: 6, right: 12, left: -16, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E5E2D8" />
+                      <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                      <YAxis tick={{ fontSize: 10 }} unit=" lb" domain={['auto', 'auto']} />
+                      <Tooltip
+                        formatter={(value: any) => [`${value} lbs`, 'Weight']}
+                        contentStyle={{ fontSize: 12, borderRadius: 10 }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="lbs"
+                        stroke="#1B4332"
+                        strokeWidth={2.5}
+                        dot={{ r: 3.5, fill: '#1B4332' }}
+                        activeDot={{ r: 5 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <div className="h-32 flex items-center justify-center rounded-xl border border-dashed border-stone-200 text-xs text-stone-400">
+                  No weigh-ins recorded yet. Log a weight below to start tracking growth.
+                </div>
+              )}
+
+              <form onSubmit={handleLogWeight} className="grid grid-cols-12 gap-2 pt-2 border-t border-stone-100">
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="lbs"
+                  value={weightLbs}
+                  onChange={(e) => setWeightLbs(e.target.value)}
+                  className="col-span-3 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  max="15.9"
+                  step="0.1"
+                  placeholder="oz"
+                  value={weightOz}
+                  onChange={(e) => setWeightOz(e.target.value)}
+                  className="col-span-3 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
+                />
+                <input
+                  type="date"
+                  value={weightDate}
+                  onChange={(e) => setWeightDate(e.target.value)}
+                  className="col-span-4 px-2 py-1.5 rounded-xl border border-stone-300 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="col-span-2 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+                >
+                  Log
+                </button>
+              </form>
+            </div>
+
+            {/* Pellet Intake Tracker Card */}
+            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-bold text-base text-[#1C241E]">Pellet Intake</h2>
+                  <p className="text-xs text-stone-500">
+                    Daily ration target &amp; logged feedings for {rabbit.name}
+                  </p>
+                </div>
+                {pelletAvgOz !== null && (
+                  <span className="px-2.5 py-1 rounded-full bg-[#EDF6F0] text-[#1B4332] text-xs font-bold">
+                    Avg: {pelletAvgOz} oz/day
+                  </span>
+                )}
+              </div>
+
+              {/* Daily Ration Target */}
+              <div className="p-3 rounded-xl bg-stone-50 border border-stone-100 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-stone-700">Daily Pellet Ration (oz/day)</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[2, 4, 6, 8].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setPelletTargetOz(String(preset));
+                          saveDailyPelletTarget(preset);
+                        }}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                          rabbit.dailyPelletOz === preset
+                            ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                            : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                        }`}
+                      >
+                        {preset} oz
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.25"
+                    placeholder="e.g. 4.5"
+                    value={pelletTargetOz}
+                    onChange={(e) => setPelletTargetOz(e.target.value)}
+                    className="w-28 px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white text-xs"
+                  />
+                  <span className="text-xs text-stone-500">
+                    oz/day
+                    {pelletTargetOz && Number(pelletTargetOz) > 0
+                      ? ` (~${(Number(pelletTargetOz) / 4.5).toFixed(2)} cups)`
+                      : ''}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={savingPelletTarget}
+                    onClick={() => saveDailyPelletTarget()}
+                    className="ml-auto px-3 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {savingPelletTarget ? 'Saving...' : 'Save Target'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Log Pellet Feeding Form */}
+              <form onSubmit={handleLogPellets} className="space-y-2">
+                <div className="grid grid-cols-12 gap-2">
+                  <input
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    required
+                    placeholder="Amount"
+                    value={pelletAmount}
+                    onChange={(e) => setPelletAmount(e.target.value)}
+                    className="col-span-3 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
+                  />
+                  <select
+                    value={pelletUnit}
+                    onChange={(e) => setPelletUnit(e.target.value as PelletUnit)}
+                    className="col-span-3 px-2 py-1.5 rounded-xl border border-stone-300 text-xs bg-white"
+                  >
+                    <option value="oz">oz</option>
+                    <option value="cups">cups</option>
+                    <option value="g">grams</option>
+                  </select>
+                  <input
+                    type="date"
+                    value={pelletDate}
+                    onChange={(e) => setPelletDate(e.target.value)}
+                    className="col-span-4 px-2 py-1.5 rounded-xl border border-stone-300 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="col-span-2 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Log
+                  </button>
+                </div>
+                <input
+                  placeholder="Optional note (e.g. finished all, left 1/4, switched to 18% protein)..."
+                  value={pelletNote}
+                  onChange={(e) => setPelletNote(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
+                />
+              </form>
+
+              {/* Recent Pellet Intake Logs */}
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pt-1">
+                {pelletLogs.length === 0 ? (
+                  <p className="text-xs text-stone-400 text-center py-4">
+                    No pellet feedings logged yet.
+                  </p>
+                ) : (
+                  [...pelletLogs]
+                    .reverse()
+                    .slice(0, 8)
+                    .map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-stone-50 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-stone-800">
+                            {p.amount} {p.unit}
+                          </span>
+                          {p.unit !== 'oz' && (
+                            <span className="text-stone-400 ml-1">({p.amountOz} oz)</span>
+                          )}
+                          <span className="text-stone-500 ml-2">{p.recordedAt}</span>
+                          {p.notes && <span className="text-stone-500 ml-2 italic truncate">· {p.notes}</span>}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => deletePelletLog(p.id)}
+                          className="p-1 rounded hover:bg-red-50 text-stone-400 hover:text-red-600 cursor-pointer shrink-0"
+                          title="Delete entry"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
