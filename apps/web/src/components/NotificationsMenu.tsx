@@ -27,12 +27,11 @@ function timeAgo(iso: string): string {
 }
 
 interface NotificationsMenuProps {
-  variant?: 'desktop' | 'mobile';
   onCountChange?: (count: number) => void;
   onCountsChange?: (counts: { total: number; messages: number }) => void;
 }
 
-export function NotificationsMenu({ variant = 'desktop', onCountChange, onCountsChange }: NotificationsMenuProps) {
+export function NotificationsMenu({ onCountChange, onCountsChange }: NotificationsMenuProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<NotificationsPayload>({
@@ -81,10 +80,17 @@ export function NotificationsMenu({ variant = 'desktop', onCountChange, onCounts
         setOpen(false);
       }
     }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
     if (open) {
       document.addEventListener('mousedown', handleOutside);
+      document.addEventListener('keydown', handleEscape);
     }
-    return () => document.removeEventListener('mousedown', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, [open]);
 
   async function handleMarkAllRead() {
@@ -144,61 +150,25 @@ export function NotificationsMenu({ variant = 'desktop', onCountChange, onCounts
     );
   }
 
-  const badgeText = data.unreadCount > 99 ? '99+' : String(data.unreadCount);
-
   return (
     <div ref={containerRef} className="relative">
-      {variant === 'mobile' ? (
-        <button
-          type="button"
-          onClick={() => {
-            const next = !open;
-            setOpen(next);
-            if (next) fetchNotifications();
-          }}
-          className="relative p-2 rounded-lg bg-white/10 hover:bg-white/15 text-white cursor-pointer"
-          aria-label="Notifications"
-        >
-          <Bell className="w-5 h-5" />
-          {data.unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow">
-              {badgeText}
-            </span>
-          )}
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={() => {
-            const next = !open;
-            setOpen(next);
-            if (next) fetchNotifications();
-          }}
-          className={`relative inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border shadow-2xs cursor-pointer transition ${
-            data.unreadCount > 0
-              ? 'bg-[#EDF6F0] border-[#B7E4C7] text-[#1B4332] hover:bg-[#D8F3DC]'
-              : 'bg-white border-[#E5E2D8] text-stone-700 hover:border-[#1B4332] hover:text-[#1B4332]'
-          }`}
-          aria-label="Notifications"
-        >
-          <Bell className="w-3.5 h-3.5" />
-          <span>Notifications</span>
-          {data.unreadCount > 0 && (
-            <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center">
-              {badgeText}
-            </span>
-          )}
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(!open);
+          if (!open) fetchNotifications();
+        }}
+        className="workspace-icon-button"
+        aria-label={data.unreadCount ? `Notifications, ${data.unreadCount} new` : 'Notifications'}
+        aria-expanded={open}
+        title="Notifications"
+      >
+        <Bell size={19} />
+        {data.unreadCount > 0 && <span className="workspace-unread-dot" />}
+      </button>
 
       {open && (
-        <div
-          className={`z-50 mt-2 bg-white rounded-2xl border border-[#E5E2D8] shadow-xl overflow-hidden text-[#1C241E] ${
-            variant === 'mobile'
-              ? 'fixed right-3 left-3 top-14 max-w-md ml-auto'
-              : 'absolute right-0 w-[380px] max-w-[92vw]'
-          }`}
-        >
+        <div className="workspace-notifications z-50 bg-white rounded-2xl border border-[#E5E2D8] shadow-xl overflow-hidden text-[#1C241E]">
           <div className="px-4 py-3 bg-[#FAF9F5] border-b border-stone-200 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Bell className="w-4 h-4 text-[#1B4332]" />

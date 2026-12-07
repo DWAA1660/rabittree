@@ -381,7 +381,7 @@ export function ShowsPage() {
       {/* Header + Main CTA */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Rabbit Shows &amp; GC Legs</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Shows &amp; Legs</h1>
           <p className="text-sm text-stone-600">
             Find nearby upcoming ARBA &amp; specialty shows by distance, RSVP to plan with fellow breeders, and track Grand Champion legs.
           </p>

@@ -660,10 +660,10 @@ export function createCommunityRouter(db: DB): Router {
         kind: 'reservation',
         title: `Route Spot Request (${rr.spots_requested} hole${rr.spots_requested === 1 ? '' : 's'})`,
         subtitle: `${rr.requester_name || 'Breeder'} • ${rr.route_title}`,
-        body: `${rr.stop_city ? `Stop: ${rr.stop_city}. ` : ''}${rr.rabbit_summary || rr.notes || 'Wants to reserve space on your route.'}`,
+        body: `${rr.pickup_city ? `Driver pickup: ${rr.pickup_city}. Driver drop-off: ${rr.stop_city}. ` : rr.stop_city ? `Requested stop: ${rr.stop_city}. ` : ''}${rr.rabbit_summary || rr.notes || 'Wants to reserve space on your route.'}`,
         unread: true,
         avatarUrl: rr.requester_avatar_url || null,
-        actionUrl: '/deliveries?tab=routes',
+        actionUrl: `/deliveries?tab=routes&hub=${encodeURIComponent(rr.route_id)}`,
         createdAt: rr.created_at,
       });
     }

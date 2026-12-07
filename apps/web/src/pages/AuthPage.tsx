@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { SpeciesMode } from '@rabbittree/shared';
 import { useAuth } from '../context/AuthContext';
 
 export function AuthPage() {
   const { login, register } = useAuth();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextPath = searchParams.get('next') || '/';
   const [mode, setMode] = useState<'register' | 'login'>(
     searchParams.get('mode') === 'login' ? 'login' : 'register'
   );
@@ -40,7 +38,6 @@ export function AuthPage() {
           seedDemo: speciesMode === 'cavies' ? false : seedDemo,
         });
       }
-      navigate(nextPath.startsWith('/') ? nextPath : '/', { replace: true });
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
     } finally {
@@ -49,27 +46,25 @@ export function AuthPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F6F5F0] flex flex-col justify-center items-center px-4 py-10">
-      <div className="w-full max-w-md">
+    <div className="auth-layout">
+      <div className="auth-panel w-full max-w-md">
         <div className="mb-4 flex items-center justify-between text-xs font-semibold text-stone-600">
           <Link to="/home" className="inline-flex items-center gap-1 hover:text-[#1B4332]">
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to Feature Showcase
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to RabbitTree
           </Link>
           <Link to="/help" className="hover:text-[#1B4332]">
-            Help &amp; Guides
+            Help Center
           </Link>
         </div>
         <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#1B4332] text-[#D8F3DC] text-2xl shadow-md mb-3">
-            🐇
-          </div>
-          <h1 className="text-2xl font-bold text-[#1C241E] tracking-tight">RabbitTree</h1>
-          <p className="text-sm text-stone-600 mt-1">
-            Modern Rabbitry &amp; Caviary Management for Web, iOS &amp; Android
+          <img src="/logo.png" alt="RabbitTree" width="112" height="112" className="mx-auto mb-3 rounded-2xl shadow-xs" />
+          <h1 className="auth-title">{mode === 'register' ? 'Start your rabbitry' : 'Welcome back'}</h1>
+          <p className="text-sm text-stone-600 mt-2">
+            {mode === 'register' ? 'Create your RabbitTree workspace.' : 'Sign in to your RabbitTree workspace.'}
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] shadow-sm p-6">
+        <div className="auth-card">
           <div className="grid grid-cols-2 bg-stone-100 p-1 rounded-xl mb-5">
             <button
               type="button"

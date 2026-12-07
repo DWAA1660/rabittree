@@ -5,4 +5,5 @@ export * from './pedigree.js';
 export * from './pedigreeThemes.js';
 export * from './schemas.js';
 export * from './ocrParser.js';
+export * from './ocrLayout.js';
 export * from './features.js';

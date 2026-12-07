@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
 import { HomePage } from './pages/HomePage';
@@ -28,51 +28,29 @@ import { PublicRabbitryPage } from './pages/PublicRabbitryPage';
 import { PublicRoutePage } from './pages/PublicRoutePage';
 import { TransferClaimPage } from './pages/TransferClaimPage';
 
-function RootRoute() {
+function WorkspaceRoute() {
   const { user, loading } = useAuth();
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#F6F5F0] flex items-center justify-center text-stone-500 text-sm">
-        Loading RabbitTree...
-      </div>
-    );
-  }
-  if (!user) return <HomePage />;
-  return <Layout />;
-}
+  const { pathname, search } = useLocation();
 
-function ProtectedShell() {
-  const { user, loading } = useAuth();
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#F6F5F0] flex items-center justify-center text-stone-500 text-sm">
-        Loading RabbitTree...
-      </div>
-    );
-  }
-  if (!user) return <Navigate to="/auth" replace />;
-  return <Layout />;
+  if (loading) return <div className="workspace-loading" role="status">Loading RabbitTree…</div>;
+  if (user) return <Layout />;
+  if (pathname === '/') return <HomePage />;
+  if (pathname === '/marketplace') return <MarketplacePage standalone />;
+  if (pathname.startsWith('/routes/')) return <PublicRoutePage standalone />;
+
+  return <Navigate to={`/auth?mode=login&next=${encodeURIComponent(pathname + search)}`} replace />;
 }
 
 function AuthRoute() {
   const { user, loading } = useAuth();
+  const [params] = useSearchParams();
   if (loading) return null;
-  if (user) return <Navigate to="/" replace />;
+  if (user) {
+    const next = params.get('next') || '/';
+    const localDestination = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && !/^\/auth(?:[/?#]|$)/.test(next);
+    return <Navigate to={localDestination ? next : '/'} replace />;
+  }
   return <AuthPage />;
-}
-
-function MarketplaceShell() {
-  const { user, loading } = useAuth();
-  if (loading) return null;
-  if (!user) return <MarketplacePage standalone />;
-  return <Layout />;
-}
-
-function PublicRouteShell() {
-  const { user, loading } = useAuth();
-  if (loading) return null;
-  if (!user) return <PublicRoutePage standalone />;
-  return <Layout />;
 }
 
 export function App() {
@@ -89,23 +67,10 @@ export function App() {
           <Route path="/rt/:rtNumber" element={<PublicRabbitryPage />} />
           <Route path="/transfer/:token" element={<TransferClaimPage />} />
 
-          {/* For-Sale Marketplace (standalone when logged out, inside app sidebar when signed in) */}
-          <Route path="/marketplace" element={<MarketplaceShell />}>
-            <Route index element={<MarketplacePage />} />
-          </Route>
-
-          {/* Public Shareable Delivery Route Shopping Page */}
-          <Route path="/routes/:id" element={<PublicRouteShell />}>
-            <Route index element={<PublicRoutePage />} />
-          </Route>
-
-          {/* Root: Interactive Home Page when signed out, Dashboard when signed in */}
-          <Route path="/" element={<RootRoute />}>
-            <Route index element={<DashboardPage />} />
-          </Route>
-
-          {/* Authenticated Rabbitry App */}
-          <Route element={<ProtectedShell />}>
+          <Route element={<WorkspaceRoute />}>
+            <Route path="/" element={<DashboardPage />} />
+            <Route path="/marketplace" element={<MarketplacePage />} />
+            <Route path="/routes/:id" element={<PublicRoutePage />} />
             <Route path="/community" element={<CommunityPage />} />
             <Route path="/messages" element={<CommunityPage defaultTab="messages" />} />
             <Route path="/rabbits" element={<RabbitsPage />} />

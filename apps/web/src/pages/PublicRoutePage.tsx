@@ -90,7 +90,7 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
     const rabName = `${r.prefix ? `${r.prefix} ` : ''}${r.name}`;
     const priceStr = r.priceCents ? ` (${formatCurrency(r.priceCents, r.currency)})` : '';
     const pickupPart = pickupCity ? ` for pickup at ${pickupCity}` : '';
-    return `Hi! I saw ${rabName}${priceStr} is available along "${route.title}" departing ${route.departureDate} (boarding at ${r.boardingStopCity}${pickupPart}). Is it still available?`;
+    return `Hi! I saw ${rabName}${priceStr} is available along "${route.title}" departing ${route.departureDate} (driver pickup from seller at ${r.boardingStopCity}${pickupPart}). Is it still available?`;
   }
 
   const route = data?.route;
@@ -213,7 +213,7 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
             {route.waypoints.length > 0 && (
               <div className="space-y-1.5">
                 <div className="text-[11px] font-bold text-[#D8F3DC]">
-                  Tap your pickup stop to filter rabbits that can ride to you:
+                  Choose where you’ll collect from the driver.
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -261,10 +261,11 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
           >
             <select
               value={pickupStopIndex}
+              aria-label="Your pickup from driver"
               onChange={(e) => setPickupStopIndex(e.target.value)}
               className="px-2.5 py-1.5 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold"
             >
-              <option value="">My Pickup Stop: Any Stop</option>
+              <option value="">Your pickup from driver: Any stop</option>
               {route.waypoints.map((wp) => (
                 <option key={wp.index} value={String(wp.index)}>
                   Pickup at: {wp.city}
@@ -337,7 +338,7 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
               Showing for-sale animals that can reach <strong>{selectedPickupWp.city}</strong>
               {route.isRoundTrip
                 ? ' (round-trip route — eligible in either direction).'
-                : ' (one-way route — boarding at or before your pickup stop).'}
+                : ' (the driver reaches the seller first).'}
             </div>
           )}
 
@@ -358,8 +359,14 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
               {data.listings.map((r) => {
                 const rabDisplayName = `${r.prefix ? `${r.prefix} ` : ''}${r.name}`;
                 const isMine = Boolean(user && r.userId === user.id);
-                const reserveStopCity = selectedPickupWp?.city || route.destination || route.origin;
-                const reserveUrl = `/deliveries?tab=trains&routeId=${encodeURIComponent(route.id)}&reserveStop=${encodeURIComponent(reserveStopCity)}&rabbit=${encodeURIComponent(rabDisplayName)}`;
+                const reserveQuery = new URLSearchParams({
+                  tab: 'trains',
+                  routeId: route.id,
+                  driverPickup: r.boardingStopCity,
+                  reserveStop: selectedPickupWp?.city || '',
+                  rabbit: rabDisplayName,
+                });
+                const reserveUrl = `/deliveries?${reserveQuery}`;
                 const msgUrl = `/community?tab=messages&message=${encodeURIComponent(r.userId)}&draft=${encodeURIComponent(buildMessageDraft(r, route, selectedPickupWp?.city || ''))}`;
 
                 return (
@@ -429,7 +436,7 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
                         <div className="rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] px-3 py-2 text-[11px] space-y-0.5">
                           <div className="flex flex-wrap items-center justify-between gap-1">
                             <span className="font-bold text-[#1B4332] inline-flex items-center gap-1">
-                              <MapPin className="w-3 h-3 shrink-0" /> Boards at {r.boardingStopCity}
+                              <MapPin className="w-3 h-3 shrink-0" /> Driver pickup from seller: {r.boardingStopCity}
                             </span>
                             {r.matchType === 'pinned' ? (
                               <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
@@ -467,12 +474,12 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
 
                       {user ? (
                         <>
-                          {route.openSpots > 0 && (
+                          {route.openSpots > 0 && user.id !== route.userId && (
                             <Link
                               to={reserveUrl}
                               className="flex-1 inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
                             >
-                              <ExternalLink className="w-3.5 h-3.5" /> Reserve Spot
+                              <ExternalLink className="w-3.5 h-3.5" /> Request transport
                             </Link>
                           )}
                           {!isMine && (
@@ -487,10 +494,10 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
                       ) : (
                         <>
                           <Link
-                            to="/auth?mode=register"
+                            to={`/auth?mode=login&next=${encodeURIComponent(reserveUrl)}`}
                             className="flex-1 inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
                           >
-                            Sign Up to Reserve
+                            Sign in to request transport
                           </Link>
                           <Link
                             to={`/r/${r.rabbitrySlug}`}

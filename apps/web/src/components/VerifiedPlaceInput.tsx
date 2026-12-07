@@ -12,6 +12,8 @@ interface GeoSuggestion {
 const VENUE_QUICK_CHIPS = ['Fairgrounds', 'Expo Center', 'Tractor Supply', 'Travel Stop', 'Walmart'];
 
 interface VerifiedPlaceInputProps {
+  id?: string;
+  allowManual?: boolean;
   kind: 'city' | 'address';
   value: string;
   verified: boolean;
@@ -25,6 +27,8 @@ interface VerifiedPlaceInputProps {
 }
 
 export function VerifiedPlaceInput({
+  id,
+  allowManual = false,
   kind,
   value,
   verified,
@@ -138,10 +142,21 @@ export function VerifiedPlaceInput({
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative" onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }} onKeyDown={(event) => {
+      if (open && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+      }
+    }}>
       <div className="relative">
         <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
+          id={id}
+          aria-label={id ? undefined : placeholder}
+          autoComplete="off"
           required={required}
           value={value}
           onChange={(e) => handleInputChange(e.target.value)}
@@ -169,9 +184,9 @@ export function VerifiedPlaceInput({
             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full">
               <CheckCircle2 className="w-3 h-3" /> Verified
             </span>
-          ) : value.trim().length > 0 ? (
+          ) : value.trim().length > 0 && !allowManual ? (
             <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded-full">
-              Click match
+              Select match
             </span>
           ) : null}
         </div>
@@ -206,6 +221,8 @@ export function VerifiedPlaceInput({
             <div className="px-3 py-2 text-[11px] text-stone-500">
               Type a street address, fairgrounds, expo center, park, or business name — or tap a quick search above.
             </div>
+          ) : suggestions.length === 0 && allowManual ? (
+            <p className="px-3 py-2.5 text-xs text-stone-600">Your typed meeting location will be saved.</p>
           ) : suggestions.length === 0 ? (
             <div className="px-3 py-2.5 text-xs text-stone-500">
               {kind === 'address' && near

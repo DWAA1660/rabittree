@@ -200,7 +200,7 @@ export function RabbitRoutePinsEditor({ rabbitId, onChanged }: RabbitRoutePinsEd
                     </div>
                     <div className="text-blue-800 font-semibold flex items-center gap-1">
                       <MapPin className="w-3 h-3 shrink-0" />
-                      Drop-off stop: {pin.boardingStopCity}
+                      Driver pickup from you: {pin.boardingStopCity}
                       {pin.boardingStopSpot ? ` (${pin.boardingStopSpot})` : ''}
                     </div>
                   </div>
@@ -227,7 +227,7 @@ export function RabbitRoutePinsEditor({ rabbitId, onChanged }: RabbitRoutePinsEd
             <div className="space-y-2 pt-0.5">
               <div>
                 <label className="block text-[10px] font-semibold text-stone-600 mb-1">
-                  1. Choose an Open Public Route
+                  Public route
                 </label>
                 <select
                   value={selectedRouteId}
@@ -250,7 +250,7 @@ export function RabbitRoutePinsEditor({ rabbitId, onChanged }: RabbitRoutePinsEd
               {selectedRoute && (
                 <div>
                   <label className="block text-[10px] font-semibold text-stone-600 mb-1">
-                    2. Required: Select Your Drop-Off / Boarding Stop *
+                    Driver pickup from you
                   </label>
                   <div className="flex gap-2">
                     <select
@@ -258,7 +258,7 @@ export function RabbitRoutePinsEditor({ rabbitId, onChanged }: RabbitRoutePinsEd
                       onChange={(e) => setSelectedStopIndex(e.target.value)}
                       className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white text-xs"
                     >
-                      <option value="">Choose exact boarding stop...</option>
+                      <option value="">Choose where you'll meet the driver</option>
                       {selectedWaypoints.map((wp) => (
                         <option key={`${selectedRoute.id}-${wp.index}`} value={String(wp.index)}>
                           {wp.kind === 'origin'

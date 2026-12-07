@@ -8,8 +8,6 @@ import {
   Dna,
   GitFork,
   ScanLine,
-  ShieldCheck,
-  Smartphone,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -205,13 +203,8 @@ export function HomePage() {
       <header className="sticky top-0 z-30 bg-[#F6F5F0]/90 backdrop-blur border-b border-[#E5E2D8]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
           <Link to="/home" className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#1B4332] text-[#D8F3DC] flex items-center justify-center text-base sm:text-lg shadow-xs shrink-0">
-              🐇
-            </span>
-            <div className="min-w-0">
-              <div className="font-bold text-sm sm:text-base leading-tight text-[#1C241E] truncate">RabbitTree</div>
-              <div className="hidden sm:block text-[10px] font-semibold text-stone-500">v{latestRelease.version} • Rabbitry Management</div>
-            </div>
+            <img src="/logo-mark.png" alt="" width="37" height="37" className="rounded-lg" />
+            <span className="font-bold tracking-tight text-lg">RabbitTree</span>
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-600">
@@ -228,7 +221,7 @@ export function HomePage() {
                 to="/"
                 className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs sm:text-sm font-semibold shadow-xs whitespace-nowrap"
               >
-                Open My Barn <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                Open workspace <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </Link>
             ) : (
               <>
@@ -252,56 +245,17 @@ export function HomePage() {
         </div>
       </header>
 
-      {/* Hero Section */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-[#1B4332] to-[#143326] text-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-20">
-          <div className="max-w-3xl space-y-5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] sm:text-xs font-semibold text-[#D8F3DC] max-w-full">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">v{latestRelease.version} — {latestRelease.title}</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.1]">
-              Modern rabbitry management — built for breeders, free to join.
-            </h1>
-
-            <p className="text-base sm:text-lg text-[#D8F3DC]/90 leading-relaxed">
-              RabbitTree brings every barn record together on <strong>Web, iOS, and Android</strong>.
-              Track breeders, scan paper pedigrees from photos, calculate Wright&apos;s COI &amp; coat color genetics, automate breed chains, print QR cage cards, log ARBA legs, and measure breeder ROI — all in one account.
-            </p>
-
-            <div className="flex flex-wrap gap-3 pt-2">
-              <Link
-                to={user ? '/' : '/auth?mode=register'}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#D8F3DC] hover:bg-white text-[#1B4332] font-bold text-sm shadow-md transition"
-              >
-                {user ? 'Open My Barn' : 'Create Your Free Rabbitry Account'}
-                <ArrowRight className="w-4 h-4" />
+      <section className="rabbit-hero landing-hero">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rabbit-hero-copy">
+            <h1>Everything your rabbitry needs.</h1>
+            <p>Manage your herd, plan litters, build pedigrees, and coordinate sales and transport in one place.</p>
+            <div className="overview-actions">
+              <Link to={user ? '/' : '/auth?mode=register'} className="workspace-button hero-primary">
+                {user ? 'Open my workspace' : 'Create a free account'} <ArrowRight size={17} />
               </Link>
-              <a
-                href="#interactive-demo"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm transition"
-              >
-                Try Live Feature Demos
-              </a>
-              <Link
-                to="/help"
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-white/5 hover:bg-white/10 text-[#D8F3DC] font-semibold text-sm transition"
-              >
-                <BookOpen className="w-4 h-4" /> Read Guides
-              </Link>
-            </div>
-
-            <div className="pt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs text-[#B7E4C7]">
-              <span className="inline-flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4" /> Works on Web, iOS &amp; Android + Offline Barn Mode
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4" /> Your Data Stays Yours • Full JSON &amp; CSV Exports
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <ScanLine className="w-4 h-4" /> Instant Photo Pedigree Scanner (OCR)
-              </span>
+              <a href="#interactive-demo" className="workspace-button hero-secondary">Try a live demo</a>
+              <Link to="/marketplace" className="workspace-button hero-secondary">Browse rabbits for sale</Link>
             </div>
           </div>
         </div>
@@ -716,7 +670,10 @@ export function HomePage() {
       <footer className="border-t border-[#E5E2D8] bg-white py-10 px-4">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="text-center sm:text-left">
-            <div className="font-bold text-base text-[#1C241E]">🐇 RabbitTree</div>
+            <div className="inline-flex items-center gap-2 font-bold text-base text-[#1C241E]">
+              <img src="/logo-mark.png" alt="" width="24" height="24" className="rounded-md" />
+              <span>RabbitTree</span>
+            </div>
             <p className="text-xs text-stone-500">
               Modern rabbitry management for Web, iOS &amp; Android — built for breeders and growing with every update.
             </p>
@@ -732,7 +689,7 @@ export function HomePage() {
               to={user ? '/' : '/auth?mode=register'}
               className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F]"
             >
-              {user ? 'Back to Dashboard' : 'Sign Up Free'}
+              {user ? 'Back to overview' : 'Sign Up Free'}
             </Link>
           </div>
         </div>

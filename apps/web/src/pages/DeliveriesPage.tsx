@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  AlertCircle,
+  ArrowRight,
   ArrowRightLeft,
   Calendar,
+  Home,
+  PackageCheck,
+  Route,
   Check,
   CheckCircle2,
   Clock,
@@ -27,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency,
+  HANDOFF_LABELS,
   type Contact,
   type DeliveryRoute,
   type DirectMessage,
@@ -43,12 +47,63 @@ import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { FlightDateRangePicker, FlightDateTimePicker } from '../components/FlightDateRangePicker';
 import { SellTransferModal } from '../components/SellTransferModal';
 
-const PICKUP_TYPE_META: Record<PickupType, { label: string; color: string }> = {
-  barn_pickup: { label: 'Barn Pickup', color: 'bg-emerald-100 text-emerald-800' },
-  show_pickup: { label: 'Show Meetup', color: 'bg-amber-100 text-amber-800' },
-  route_delivery: { label: 'Route Delivery', color: 'bg-blue-100 text-blue-800' },
-  incoming_pickup: { label: 'Incoming Purchase', color: 'bg-purple-100 text-purple-800' },
-};
+const PICKUP_TYPE_META = {
+  barn_pickup: { description: 'The buyer collects the animal from your barn.', location: 'Barn pickup address', icon: Home, color: 'sage' },
+  show_pickup: { description: 'You and the buyer meet at a show.', location: 'Show meeting location', icon: Users, color: 'wheat' },
+  route_delivery: { description: 'You take the animal to the buyer or transporter.', location: 'Delivery or drop-off address', icon: Truck, color: 'blue' },
+  incoming_pickup: { description: 'You collect an animal from a seller or transporter.', location: 'Your pickup address', icon: PackageCheck, color: 'violet' },
+} as const;
+
+const TRANSPORT_TABS = [
+  { value: 'pickups', label: 'Handoffs', icon: ArrowRightLeft },
+  { value: 'routes', label: 'My routes', icon: Route },
+  { value: 'trains', label: 'Find transport', icon: Search },
+] as const;
+
+function newPickupForm() {
+  return {
+    pickupType: 'barn_pickup' as PickupType,
+    routeId: '',
+    rabbitId: '',
+    contactId: '',
+    contactName: '',
+    contactPhone: '',
+    scheduledDate: new Date().toLocaleDateString('sv-SE'),
+    timeWindow: '',
+    location: '',
+    priceDollars: '',
+    depositDollars: '',
+    notes: '',
+  };
+}
+
+function TransportDialog({ title, description, children, onClose }: {
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const headingId = React.useId();
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+    return () => element?.close();
+  }, []);
+
+  return (
+    <dialog ref={dialog} className="transport-dialog" aria-labelledby={headingId} onCancel={onClose}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="transport-dialog-inner">
+        <div className="transport-dialog-heading">
+          <div><h2 id={headingId}>{title}</h2>{description && <p>{description}</p>}</div>
+          <button type="button" onClick={onClose} className="workspace-icon-button" aria-label="Close"><X size={20} /></button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
 
 const ROUTE_TYPE_LABELS: Record<DeliveryRoute['routeType'], string> = {
   delivery_run: 'Delivery Run',
@@ -89,11 +144,12 @@ interface RouteHubPayload {
 
 export function DeliveriesPage() {
   const { user, settings } = useAuth();
-  const [searchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab');
-  const [tab, setTab] = useState<'pickups' | 'routes' | 'trains'>(
-    initialTab === 'trains' || initialTab === 'routes' || initialTab === 'pickups' ? initialTab : 'pickups'
-  );
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const tab = requestedTab === 'routes' || requestedTab === 'trains' ? requestedTab : 'pickups';
+  const [loading, setLoading] = useState(true);
+  const [pageError, setPageError] = useState('');
+  const [handoffFilter, setHandoffFilter] = useState<'upcoming' | 'history' | 'all'>('upcoming');
   const [pickups, setPickups] = useState<PickupHandoff[]>([]);
   const [myRoutes, setMyRoutes] = useState<DeliveryRoute[]>([]);
   const [communityRoutes, setCommunityRoutes] = useState<DeliveryRoute[]>([]);
@@ -110,29 +166,22 @@ export function DeliveriesPage() {
   const [showNewPickup, setShowNewPickup] = useState(false);
   const [editingPickupId, setEditingPickupId] = useState<string | null>(null);
   const [pickupLocationVerified, setPickupLocationVerified] = useState(false);
-  const [pickupForm, setPickupForm] = useState({
-    pickupType: 'barn_pickup' as PickupType,
-    routeId: '',
-    rabbitId: '',
-    contactId: '',
-    contactName: '',
-    contactPhone: '',
-    scheduledDate: new Date().toISOString().slice(0, 10),
-    timeWindow: '10:00 AM – 11:00 AM',
-    location: '',
-    priceDollars: '',
-    depositDollars: '',
-    notes: '',
-  });
+  const [pickupForm, setPickupForm] = useState(newPickupForm);
+  const [pickupError, setPickupError] = useState('');
+  const [savingPickup, setSavingPickup] = useState(false);
+  const [updatingPickup, setUpdatingPickup] = useState<string | null>(null);
+  const isIncoming = pickupForm.pickupType === 'incoming_pickup';
+  const contactRole = isIncoming ? 'Seller or driver' : pickupForm.pickupType === 'route_delivery' ? 'Buyer or driver' : 'Buyer';
 
   // Route Modal (with Town & Address Verification + Date/Time ETAs)
   const [showNewRoute, setShowNewRoute] = useState(false);
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [routeError, setRouteError] = useState('');
+  const [savingRoute, setSavingRoute] = useState(false);
   const [routeForm, setRouteForm] = useState({
     title: '',
     routeType: 'show_run' as DeliveryRoute['routeType'],
-    departureDate: new Date().toISOString().slice(0, 10),
+    departureDate: new Date().toLocaleDateString('sv-SE'),
     returnDate: '',
     origin: '',
     originVerified: false,
@@ -157,7 +206,7 @@ export function DeliveriesPage() {
         addressVerified: false,
         lat: null,
         lon: null,
-        eta: `${new Date().toISOString().slice(0, 10)}T09:00`,
+        eta: `${new Date().toLocaleDateString('sv-SE')}T09:00`,
       },
     ] as RouteStopDraft[],
   });
@@ -166,10 +215,14 @@ export function DeliveriesPage() {
   const [reservingRoute, setReservingRoute] = useState<DeliveryRoute | null>(null);
   const [reserveForm, setReserveForm] = useState({
     stopCity: '',
+    pickupCity: '',
     spotsRequested: 1,
     rabbitSummary: '',
     notes: '',
   });
+
+  const [reserveError, setReserveError] = useState('');
+  const [savingReservation, setSavingReservation] = useState(false);
 
   // Route Hub Modal (Announcements + Rider Reservations + Individual Messages)
   const [hubData, setHubData] = useState<RouteHubPayload | null>(null);
@@ -181,7 +234,11 @@ export function DeliveriesPage() {
   const [chatMessages, setChatMessages] = useState<DirectMessage[]>([]);
   const [chatDraft, setChatDraft] = useState('');
   const [copiedRouteId, setCopiedRouteId] = useState<string | null>(null);
-  const autoOpenedReserveRef = useRef(false);
+  const [hubError, setHubError] = useState('');
+  const reserveCities = reservingRoute
+    ? Array.from(new Set([reservingRoute.origin, ...reservingRoute.stops.map((stop) => stop.city), reservingRoute.destination].filter(Boolean)))
+    : [];
+  const shouldLoadTrains = searchParams.get('q') || '';
 
   function copyRouteShareLink(routeId: string) {
     const url = `${window.location.origin}/routes/${routeId}`;
@@ -192,44 +249,99 @@ export function DeliveriesPage() {
   }
 
   async function loadAll() {
-    const [pk, mr, cr, rabs, cnts] = await Promise.all([
-      apiFetch<PickupHandoff[]>('/deliveries/pickups'),
-      apiFetch<DeliveryRoute[]>('/deliveries/routes?scope=mine'),
-      apiFetch<DeliveryRoute[]>(
-        `/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`
-      ),
-      apiFetch<Rabbit[]>('/rabbits'),
-      apiFetch<Contact[]>('/contacts'),
-    ]);
-    setPickups(pk);
-    setMyRoutes(mr);
-    setCommunityRoutes(cr);
-    setRabbits(rabs);
-    setContacts(cnts);
-
-    // Pre-fill and open the Reserve Spot modal when linked from Marketplace or /routes/:id
-    const targetRouteId = searchParams.get('routeId');
-    if (targetRouteId && !autoOpenedReserveRef.current) {
-      const target = cr.find((rt) => rt.id === targetRouteId);
-      if (target && target.userId !== user?.id) {
-        autoOpenedReserveRef.current = true;
-        const prefillStop = searchParams.get('reserveStop') || target.stops[0]?.city || target.destination;
-        const prefillRabbit = searchParams.get('rabbit') || '';
-        setTab('trains');
-        setReservingRoute(target);
-        setReserveForm({
-          stopCity: prefillStop,
-          spotsRequested: 1,
-          rabbitSummary: prefillRabbit,
-          notes: '',
-        });
-      }
+    setPageError('');
+    try {
+      const [pk, mr, cr, rabs, cnts] = await Promise.all([
+        apiFetch<PickupHandoff[]>('/deliveries/pickups'),
+        apiFetch<DeliveryRoute[]>('/deliveries/routes?scope=mine'),
+        apiFetch<DeliveryRoute[]>(`/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`),
+        apiFetch<Rabbit[]>('/rabbits'),
+        apiFetch<Contact[]>('/contacts'),
+      ]);
+      setPickups(pk);
+      setMyRoutes(mr);
+      setCommunityRoutes(cr);
+      setRabbits(rabs);
+      setContacts(cnts);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Transport records could not be loaded.');
+    } finally {
+      setLoading(false);
     }
   }
 
+  function openReservation(route: DeliveryRoute, prefill?: { pickupCity: string; stopCity: string; rabbitSummary: string }) {
+    setReserveError('');
+    setReservingRoute(route);
+    setReserveForm({
+      pickupCity: prefill?.pickupCity || '',
+      stopCity: prefill?.stopCity || '',
+      spotsRequested: 1,
+      rabbitSummary: prefill?.rabbitSummary || '',
+      notes: '',
+    });
+  }
+
+  function openNewPickup({ rabbitId = '', contactName = '', routeId = '', pickup }: {
+    rabbitId?: string;
+    contactName?: string;
+    routeId?: string;
+    pickup?: { location: string; date: string; time: string };
+  } = {}) {
+    const rabbit = rabbits.find((item) => item.id === rabbitId);
+    const initialForm = newPickupForm();
+    const linkedRoute = myRoutes.find((item) => item.id === routeId && item.bookedSpots < item.totalSpots);
+    setEditingPickupId(null);
+    setPickupError('');
+    setPickupLocationVerified(false);
+    setPickupForm({
+      ...initialForm,
+      rabbitId: rabbit?.id || '',
+      contactName,
+      routeId: linkedRoute?.id || '',
+      pickupType: pickup ? 'incoming_pickup' : linkedRoute ? 'route_delivery' : 'barn_pickup',
+      scheduledDate: pickup?.date || linkedRoute?.departureDate || initialForm.scheduledDate,
+      location: pickup?.location || '',
+      timeWindow: pickup?.time || '',
+      priceDollars: rabbit?.priceCents ? String(rabbit.priceCents / 100) : '',
+    });
+    setShowNewPickup(true);
+  }
+
+  useEffect(() => { void loadAll(); }, [shouldLoadTrains]);
+
   useEffect(() => {
-    loadAll();
-  }, []);
+    if (loading) return;
+    const next = new URLSearchParams(searchParams);
+    const routeId = next.get('routeId');
+    const hubId = next.get('hub');
+    if (next.get('newHandoff') === '1') {
+      openNewPickup({ rabbitId: next.get('rabbitId') || '', contactName: next.get('buyer') || '' });
+      ['newHandoff', 'rabbitId', 'buyer'].forEach((key) => next.delete(key));
+    } else if (routeId) {
+      const target = communityRoutes.find((route) => route.id === routeId) || myRoutes.find((route) => route.id === routeId);
+      if (target) {
+        if (target.userId === user?.id || ['pending', 'approved'].includes(target.myReservationStatus || '')) {
+          void openRouteHub(target.id, 'riders');
+        } else {
+          openReservation(target, {
+            pickupCity: next.get('driverPickup') || '',
+            stopCity: next.get('reserveStop') || '',
+            rabbitSummary: next.get('rabbit') || '',
+          });
+        }
+      } else {
+        setPageError('This route is no longer available. Choose another route below.');
+      }
+      ['routeId', 'driverPickup', 'reserveStop', 'rabbit'].forEach((key) => next.delete(key));
+    } else if (hubId) {
+      void openRouteHub(hubId, 'riders');
+      next.delete('hub');
+    } else {
+      return;
+    }
+    setSearchParams(next, { replace: true });
+  }, [loading, searchParams, communityRoutes, myRoutes, rabbits]);
 
   async function searchCommunityTrains(e: React.FormEvent) {
     e.preventDefault();
@@ -241,7 +353,8 @@ export function DeliveriesPage() {
 
   function openEditPickup(p: PickupHandoff) {
     setEditingPickupId(p.id);
-    setPickupLocationVerified(Boolean(p.location));
+    setPickupError('');
+    setPickupLocationVerified(false);
     setPickupForm({
       pickupType: p.pickupType,
       routeId: p.routeId || '',
@@ -260,7 +373,7 @@ export function DeliveriesPage() {
   }
 
   function openNewRouteModal() {
-    const defaultDate = new Date().toISOString().slice(0, 10);
+    const defaultDate = new Date().toLocaleDateString('sv-SE');
     setEditingRouteId(null);
     setRouteError('');
     setRouteForm({
@@ -362,26 +475,22 @@ export function DeliveriesPage() {
       depositCents: pickupForm.depositDollars ? Math.round(Number(pickupForm.depositDollars) * 100) : 0,
       notes: pickupForm.notes,
     };
-    if (editingPickupId) {
-      await apiFetch(`/deliveries/pickups/${editingPickupId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    } else {
-      await apiFetch('/deliveries/pickups', { method: 'POST', body: JSON.stringify(payload) });
+    setPickupError('');
+    setSavingPickup(true);
+    try {
+      await apiFetch(editingPickupId ? `/deliveries/pickups/${editingPickupId}` : '/deliveries/pickups', {
+        method: editingPickupId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      });
+      setShowNewPickup(false);
+      setHandoffFilter('all');
+      setSearchParams({ tab: 'pickups' });
+      await loadAll();
+    } catch (err) {
+      setPickupError(err instanceof Error ? err.message : 'Could not save this handoff.');
+    } finally {
+      setSavingPickup(false);
     }
-    setEditingPickupId(null);
-    setShowNewPickup(false);
-    setPickupLocationVerified(false);
-    setPickupForm((f) => ({
-      ...f,
-      rabbitId: '',
-      contactId: '',
-      contactName: '',
-      contactPhone: '',
-      location: '',
-      priceDollars: '',
-      depositDollars: '',
-      notes: '',
-    }));
-    loadAll();
   }
 
   async function handleCreateRoute(e: React.FormEvent) {
@@ -440,22 +549,33 @@ export function DeliveriesPage() {
       })),
     };
 
-    if (editingRouteId) {
-      await apiFetch(`/deliveries/routes/${editingRouteId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    } else {
-      await apiFetch('/deliveries/routes', { method: 'POST', body: JSON.stringify(payload) });
+    setSavingRoute(true);
+    try {
+      await apiFetch(editingRouteId ? `/deliveries/routes/${editingRouteId}` : '/deliveries/routes', {
+        method: editingRouteId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      });
+      setEditingRouteId(null);
+      setShowNewRoute(false);
+      setSearchParams({ tab: 'routes' });
+      await loadAll();
+    } catch (err) {
+      setRouteError(err instanceof Error ? err.message : 'Could not save this route.');
+    } finally {
+      setSavingRoute(false);
     }
-    setEditingRouteId(null);
-    setShowNewRoute(false);
-    loadAll();
   }
 
-  async function openRouteHub(routeId: string) {
+  async function openRouteHub(routeId: string, view: 'announcements' | 'riders' = 'announcements') {
     setAnnouncementStatus('');
     setActiveChatUserId(null);
-    const data = await apiFetch<RouteHubPayload>(`/deliveries/routes/${routeId}/hub`);
+    const data = await apiFetch<RouteHubPayload>(`/deliveries/routes/${routeId}/hub`).catch((err: unknown) => {
+      setPageError(err instanceof Error ? err.message : 'Could not open this route.');
+      return null;
+    });
+    if (!data) return;
     setHubData(data);
-    setHubTab('announcements');
+    setHubTab(view);
     // For riders, auto-load their 1-on-1 chat with the driver
     if (!data.isDriver) {
       loadInlineChat(data.route.userId, data.route.driverRabbitryName || 'Route Driver');
@@ -483,25 +603,36 @@ export function DeliveriesPage() {
   async function handleReserveSpot(e: React.FormEvent) {
     e.preventDefault();
     if (!reservingRoute) return;
-    await apiFetch(`/deliveries/routes/${reservingRoute.id}/reservations`, {
-      method: 'POST',
-      body: JSON.stringify(reserveForm),
-    });
-    const rId = reservingRoute.id;
-    setReservingRoute(null);
-    await loadAll();
-    openRouteHub(rId);
+    if (reserveCities.indexOf(reserveForm.pickupCity) > reserveCities.lastIndexOf(reserveForm.stopCity) && !reservingRoute.returnDate) {
+      setReserveError('On a one-way route, choose a drop-off at or after the driver pickup.');
+      return;
+    }
+    setReserveError('');
+    setSavingReservation(true);
+    try {
+      await apiFetch(`/deliveries/routes/${reservingRoute.id}/reservations`, {
+        method: 'POST',
+        body: JSON.stringify(reserveForm),
+      });
+      setReservingRoute(null);
+      await loadAll();
+      await openRouteHub(reservingRoute.id, 'riders');
+    } catch (err) {
+      setReserveError(err instanceof Error ? err.message : 'Could not request transport.');
+    } finally {
+      setSavingReservation(false);
+    }
   }
 
   async function handleReservationStatus(resId: string, status: RouteReservation['status']) {
-    await apiFetch(`/deliveries/reservations/${resId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ status }),
-    });
-    if (hubData) {
-      await openRouteHub(hubData.route.id);
+    setHubError('');
+    try {
+      await apiFetch(`/deliveries/reservations/${resId}`, { method: 'PUT', body: JSON.stringify({ status }) });
+      if (hubData) await openRouteHub(hubData.route.id, 'riders');
+      await loadAll();
+    } catch (err) {
+      setHubError(err instanceof Error ? err.message : 'Could not update the request.');
     }
-    loadAll();
   }
 
   async function handlePostAnnouncement(e: React.FormEvent) {
@@ -518,20 +649,36 @@ export function DeliveriesPage() {
     openRouteHub(hubData.route.id);
   }
 
-  async function updatePickup(id: string, patch: Record<string, any>) {
-    await apiFetch(`/deliveries/pickups/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
-    loadAll();
+  async function updatePickup(id: string, patch: Record<string, unknown>) {
+    setUpdatingPickup(id);
+    setPageError('');
+    try {
+      await apiFetch(`/deliveries/pickups/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+      await loadAll();
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Could not update this handoff.');
+    } finally {
+      setUpdatingPickup(null);
+    }
   }
 
   async function deletePickup(id: string) {
-    if (!confirm('Delete this scheduled pickup/delivery?')) return;
-    await apiFetch(`/deliveries/pickups/${id}`, { method: 'DELETE' });
-    loadAll();
+    if (!confirm('Delete this handoff?')) return;
+    try {
+      await apiFetch(`/deliveries/pickups/${id}`, { method: 'DELETE' });
+      await loadAll();
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Could not delete this handoff.');
+    }
   }
 
   async function updateRouteStatus(id: string, status: DeliveryRoute['status']) {
-    await apiFetch(`/deliveries/routes/${id}`, { method: 'PUT', body: JSON.stringify({ status }) });
-    loadAll();
+    try {
+      await apiFetch(`/deliveries/routes/${id}`, { method: 'PUT', body: JSON.stringify({ status }) });
+      await loadAll();
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Could not update this route.');
+    }
   }
 
   async function deleteRoute(id: string) {
@@ -541,144 +688,97 @@ export function DeliveriesPage() {
   }
 
   const upcomingPickups = pickups.filter((p) => ['scheduled', 'confirmed', 'in_transit'].includes(p.status));
+  const history = pickups.filter((p) => p.status === 'completed' || p.status === 'cancelled');
+  const visiblePickups = handoffFilter === 'all' ? pickups : handoffFilter === 'history' ? history : upcomingPickups;
   const totalBalanceDueCents = upcomingPickups
     .filter((p) => p.pickupType !== 'incoming_pickup')
     .reduce((acc, p) => acc + p.balanceDueCents, 0);
   const activeMyRoutes = myRoutes.filter((r) => ['planned', 'open', 'in_transit'].includes(r.status));
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="space-y-5">
+      <header className="transport-heading no-print">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Delivery Routes &amp; Pickups</h1>
-          <p className="text-sm text-stone-600">
-            Verified-address delivery routes with Date &amp; Time ETAs, spot reservations, broadcast announcements, and individual rider messaging.
-          </p>
+          <h1>Transport</h1>
+          <p>Schedule handoffs, plan your own route, or book space with a driver.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-xs font-semibold text-stone-700 cursor-pointer"
-          >
-            <Printer className="w-4 h-4 text-[#1B4332]" /> Print Trip Sheet
-          </button>
-          <button
-            onClick={openNewRouteModal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-xs font-bold text-[#1B4332] cursor-pointer"
-          >
-            <Truck className="w-4 h-4" /> Plan Route
-          </button>
-          <button
-            onClick={() => {
-              setEditingPickupId(null);
-              setPickupLocationVerified(false);
-              setShowNewPickup(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> Schedule Pickup
-          </button>
+        <div className="transport-actions">
+          <button type="button" onClick={() => window.print()} className="workspace-button" aria-label="Print trip sheet" title="Print trip sheet"><Printer size={17} /></button>
+          <button type="button" onClick={openNewRouteModal} className="workspace-button"><Route size={17} /> Plan route</button>
+          <button type="button" onClick={() => openNewPickup()} className="workspace-button workspace-button-primary"><Plus size={17} /> Schedule handoff</button>
         </div>
+      </header>
+
+      <div className="transport-stats no-print">
+        <div><span className="overview-icon sage"><ArrowRightLeft size={19} /></span><div><strong>{upcomingPickups.length}</strong><p>Upcoming handoffs</p></div></div>
+        <div><span className="overview-icon blue"><Route size={19} /></span><div><strong>{activeMyRoutes.length}</strong><p>My active routes</p></div></div>
+        <div><span className="overview-icon wheat"><DollarSign size={19} /></span><div><strong>{formatCurrency(totalBalanceDueCents, settings?.currency)}</strong><p>Buyer balances due</p></div></div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="no-print grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Upcoming Pickups</div>
-          <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{upcomingPickups.length}</div>
-        </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Balance Due</div>
-          <div className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1 truncate">
-            {formatCurrency(totalBalanceDueCents, settings?.currency)}
-          </div>
-        </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">My Active Routes</div>
-          <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{activeMyRoutes.length}</div>
-        </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Rabbit Trains</div>
-          <div className="text-xl sm:text-2xl font-bold text-[#1B4332] mt-1">{communityRoutes.length}</div>
-        </div>
-      </div>
+      <nav className="transport-tabs no-print" aria-label="Transport views">
+        {TRANSPORT_TABS.map(({ value, label, icon: Icon }) => (
+          <button type="button" key={value} aria-current={tab === value ? 'page' : undefined}
+            onClick={() => setSearchParams({ tab: value })}><Icon size={17} />{label}</button>
+        ))}
+      </nav>
 
-      {/* Tabs */}
-      <div className="no-print flex flex-wrap gap-1.5">
-        <button
-          onClick={() => setTab('pickups')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-            tab === 'pickups' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
-          }`}
-        >
-          Pickups &amp; Handoffs ({pickups.length})
-        </button>
-        <button
-          onClick={() => setTab('routes')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-            tab === 'routes' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
-          }`}
-        >
-          My Delivery Routes ({myRoutes.length})
-        </button>
-        <button
-          onClick={() => setTab('trains')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-            tab === 'trains' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
-          }`}
-        >
-          Community Rabbit Trains ({communityRoutes.length})
-        </button>
-      </div>
+      {pageError && <p role="alert" className="transport-error">{pageError}</p>}
+      {loading && <p role="status" className="text-sm text-stone-600">Loading transport records…</p>}
 
       {/* Printable Header */}
       <div className="hidden print:block border-b-2 border-[#1B4332] pb-2 mb-4">
-        <div className="text-lg font-bold">{settings?.name} — Delivery &amp; Pickup Trip Sheet</div>
-        <div className="text-xs text-stone-600">Printed {new Date().toISOString().slice(0, 10)}</div>
+        <div className="text-lg font-bold">{settings?.name} — Transport Trip Sheet</div>
+        <div className="text-xs text-stone-600">Printed {new Date().toLocaleDateString('sv-SE')}</div>
       </div>
 
       {/* TAB 1: PICKUPS & HANDOFFS */}
-      {tab === 'pickups' && (
+      {tab === 'pickups' && !loading && (
         <div className="space-y-3">
-          {pickups.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center space-y-2">
-              <Truck className="w-10 h-10 text-stone-300 mx-auto" />
-              <p className="font-semibold text-stone-700">No pickups or deliveries scheduled yet.</p>
-              <button
-                onClick={() => setShowNewPickup(true)}
-                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" /> Schedule First Pickup
-              </button>
+          <div className="transport-list-heading no-print">
+            <h2>Scheduled handoffs</h2>
+            <div className="transport-filters" aria-label="Filter handoffs">
+              {(['upcoming', 'history', 'all'] as const).map((filter) => (
+                <button key={filter} type="button" aria-pressed={handoffFilter === filter} onClick={() => setHandoffFilter(filter)}>
+                  {filter === 'upcoming' ? 'Upcoming' : filter === 'history' ? 'History' : 'All'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {visiblePickups.length === 0 ? (
+            <div className="transport-empty">
+              <span className="overview-icon sage"><Truck size={21} /></span>
+              <h3>{handoffFilter === 'history' ? 'No handoff history' : 'No handoffs scheduled'}</h3>
+              {handoffFilter !== 'history' && <p>Set a time and place to meet a buyer, seller, or driver.</p>}
+              {handoffFilter !== 'history' && <button type="button" className="workspace-button workspace-button-primary" onClick={() => openNewPickup()}><Plus size={17} /> Schedule handoff</button>}
             </div>
           ) : (
-            pickups.map((p) => {
+            visiblePickups.map((p) => {
               const typeMeta = PICKUP_TYPE_META[p.pickupType] || PICKUP_TYPE_META.barn_pickup;
-              const isDone = p.status === 'completed';
+              const isDone = p.status === 'completed' || p.status === 'cancelled';
+              const incoming = p.pickupType === 'incoming_pickup';
+              const HandoffIcon = typeMeta.icon;
 
               return (
                 <div
                   key={p.id}
-                  className={`print-break-inside-avoid bg-white rounded-2xl border p-5 space-y-3.5 ${
-                    isDone ? 'border-stone-200 opacity-75' : 'border-[#E5E2D8]'
-                  }`}
+                  className="transport-handoff print-break-inside-avoid"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="space-y-2 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${typeMeta.color}`}>
-                          {typeMeta.label}
-                        </span>
+                        <span className={`overview-icon ${typeMeta.color}`}><HandoffIcon size={18} /></span>
+                        <div>
+                          <div className="transport-type-label">{HANDOFF_LABELS[p.pickupType] || 'Handoff'}</div>
                         <span className="font-bold text-base text-[#1C241E]">
                           {p.rabbitName ? (
                             <Link to={`/rabbits/${p.rabbitId}`} className="hover:text-[#1B4332] hover:underline">
-                              🐇 {p.rabbitName} {p.rabbitTattoo ? `(#${p.rabbitTattoo})` : ''}
+                              {p.rabbitName} {p.rabbitTattoo ? `(#${p.rabbitTattoo})` : ''}
                             </Link>
                           ) : (
-                            'Scheduled Rabbit Handoff'
+                            p.contactName || 'Scheduled handoff'
                           )}
                         </span>
+                        </div>
                         <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                           {p.status.replace('_', ' ')}
                         </span>
@@ -686,14 +786,14 @@ export function DeliveriesPage() {
 
                       <div className="text-xs text-stone-600 flex flex-wrap items-center gap-x-4 gap-y-1">
                         <span className="inline-flex items-center gap-1 font-semibold text-stone-800">
-                          <Calendar className="w-3.5 h-3.5 text-[#1B4332]" /> {p.scheduledDate}
+                          <Calendar className="w-3.5 h-3.5 text-[#1B4332]" /> {new Date(`${p.scheduledDate}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                         </span>
                         {p.timeWindow && (
                           <span className="inline-flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5 text-stone-400" /> {p.timeWindow}
                           </span>
                         )}
-                        <span className="font-semibold">{p.contactName}</span>
+                        <span className="font-semibold">{incoming ? 'Seller or driver' : p.pickupType === 'route_delivery' ? 'Buyer or driver' : 'Buyer'}: {p.contactName}</span>
                         {p.contactPhone && (
                           <a href={`tel:${p.contactPhone}`} className="inline-flex items-center gap-1 text-[#1B4332] font-semibold hover:underline">
                             <Phone className="w-3 h-3" /> {p.contactPhone}
@@ -705,13 +805,13 @@ export function DeliveriesPage() {
                         <div className="text-xs text-stone-600 flex flex-wrap items-center gap-3">
                           {p.location && (
                             <span className="inline-flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-[#1B4332]" /> {p.location}
+                              <MapPin className="w-3.5 h-3.5 text-[#1B4332] shrink-0" /> <span className="break-words min-w-0"><strong>{typeMeta.location}</strong> · {p.location}</span>
                             </span>
                           )}
                           {p.routeTitle && (
-                            <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
-                              <Truck className="w-3.5 h-3.5" /> Route: {p.routeTitle}
-                            </span>
+                            <Link to="/deliveries?tab=routes" className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline">
+                              <Route className="w-3.5 h-3.5" /> {p.routeTitle}
+                            </Link>
                           )}
                         </div>
                       )}
@@ -719,15 +819,15 @@ export function DeliveriesPage() {
 
                     <div className="bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-2 w-full sm:w-auto sm:text-right sm:min-w-[165px]">
                       <div className="text-[11px] text-stone-500">
-                        Price: {formatCurrency(p.priceCents, settings?.currency)} • Dep:{' '}
+                        {incoming ? 'Purchase price' : 'Sale price'} {formatCurrency(p.priceCents, settings?.currency)} · Deposit{' '}
                         {formatCurrency(p.depositCents, settings?.currency)}
                       </div>
                       <div className="text-sm font-extrabold mt-0.5">
                         {p.paidInFull || p.balanceDueCents === 0 ? (
-                          <span className="text-emerald-700">Paid in Full</span>
+                          <span className="text-emerald-700">{p.priceCents ? 'Paid in full' : 'No payment entered'}</span>
                         ) : (
                           <span className="text-amber-700">
-                            Due at Pickup: {formatCurrency(p.balanceDueCents, settings?.currency)}
+                            {incoming ? 'You owe' : 'Buyer owes'} {formatCurrency(p.balanceDueCents, settings?.currency)}
                           </span>
                         )}
                       </div>
@@ -741,6 +841,7 @@ export function DeliveriesPage() {
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
+                          disabled={updatingPickup !== null}
                           checked={p.pedigreeReady}
                           onChange={(e) => updatePickup(p.id, { pedigreeReady: e.target.checked })}
                           className="accent-[#1B4332]"
@@ -750,6 +851,7 @@ export function DeliveriesPage() {
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
+                          disabled={updatingPickup !== null}
                           checked={p.tattooChecked}
                           onChange={(e) => updatePickup(p.id, { tattooChecked: e.target.checked })}
                           className="accent-[#1B4332]"
@@ -759,6 +861,7 @@ export function DeliveriesPage() {
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"
+                          disabled={updatingPickup !== null}
                           checked={p.carrierReady}
                           onChange={(e) => updatePickup(p.id, { carrierReady: e.target.checked })}
                           className="accent-[#1B4332]"
@@ -768,7 +871,7 @@ export function DeliveriesPage() {
                     </div>
 
                     <div className="no-print flex flex-wrap items-center gap-2">
-                      {p.rabbitId && p.pickupType !== 'incoming_pickup' && (
+                      {p.rabbitId && !incoming && p.status !== 'cancelled' && (
                         <button
                           onClick={() => {
                             const rab = rabbits.find((r) => r.id === p.rabbitId);
@@ -782,28 +885,29 @@ export function DeliveriesPage() {
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
                         >
-                          <ArrowRightLeft className="w-3.5 h-3.5" /> Transfer Pedigree
+                          <ArrowRightLeft className="w-3.5 h-3.5" /> Transfer pedigree
                         </button>
                       )}
                       {!isDone && (
                         <button
+                          disabled={updatingPickup !== null}
                           onClick={() => updatePickup(p.id, { completeAndRecordSale: true })}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Complete &amp; Record Sale
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {incoming ? 'Complete & record purchase' : 'Complete & record sale'}
                         </button>
                       )}
                       <button
                         onClick={() => openEditPickup(p)}
                         className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer"
-                        title="Edit pickup"
+                        aria-label="Edit handoff" title="Edit handoff"
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button
                         onClick={() => deletePickup(p.id)}
                         className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 cursor-pointer"
-                        title="Delete"
+                        aria-label="Delete handoff" title="Delete handoff"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -857,7 +961,7 @@ export function DeliveriesPage() {
                         {rt.feePerHoleCents ? (
                           <span className="inline-flex items-center gap-0.5 text-emerald-700 font-semibold">
                             <DollarSign className="w-3 h-3" />
-                            {formatCurrency(rt.feePerHoleCents, settings?.currency)} / hole
+                            {formatCurrency(rt.feePerHoleCents, settings?.currency)} / space
                           </span>
                         ) : (
                           <span>Free / Meetup</span>
@@ -891,11 +995,16 @@ export function DeliveriesPage() {
                           )}
                         </button>
                       )}
+                      {rt.bookedSpots < rt.totalSpots && ['planned', 'open', 'in_transit'].includes(rt.status) && (
+                        <button type="button" onClick={() => openNewPickup({ routeId: rt.id })} className="workspace-button">
+                          <Plus size={15} /> Add handoff
+                        </button>
+                      )}
                       <button
-                        onClick={() => openRouteHub(rt.id)}
+                        onClick={() => { setHubError(''); void openRouteHub(rt.id, 'riders'); }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
                       >
-                        <Megaphone className="w-3.5 h-3.5" /> Riders &amp; Announcements ({rt.reservationsCount || 0})
+                        <Megaphone className="w-3.5 h-3.5" /> Requests &amp; updates ({rt.reservationsCount || 0})
                       </button>
                       <select
                         value={rt.status}
@@ -958,7 +1067,7 @@ export function DeliveriesPage() {
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600 pt-1 border-t border-stone-100">
                     <div>
-                      Carrier Holes: <strong>{rt.bookedSpots}/{rt.totalSpots}</strong> booked ({openSpots} open) •{' '}
+                      Carrier spaces: <strong>{rt.bookedSpots}/{rt.totalSpots}</strong> booked ({openSpots} open) •{' '}
                       <strong>{rt.reservationsCount || 0}</strong> rider reservations
                     </div>
                     {rt.notes && <div className="italic text-stone-500">{rt.notes}</div>}
@@ -1070,37 +1179,30 @@ export function DeliveriesPage() {
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-stone-700">
-                        {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / hole` : 'Free / Show Meetup'}
+                        {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / space` : 'Free / Show Meetup'}
                       </span>
 
                       {isMine ? (
                         <button
-                          onClick={() => openRouteHub(rt.id)}
+                          onClick={() => { setHubError(''); void openRouteHub(rt.id, 'riders'); }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#EDF6F0] text-[#1B4332] text-xs font-bold cursor-pointer"
                         >
                           <Megaphone className="w-3.5 h-3.5" /> Manage Route ({rt.reservationsCount || 0})
                         </button>
                       ) : hasReserved ? (
                         <button
-                          onClick={() => openRouteHub(rt.id)}
+                          onClick={() => { setHubError(''); void openRouteHub(rt.id, 'riders'); }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
                         >
                           <MessageSquare className="w-3.5 h-3.5" /> Route Hub &amp; Messages ({rt.myReservationStatus})
                         </button>
                       ) : (
                         <button
-                          onClick={() => {
-                            setReservingRoute(rt);
-                            setReserveForm({
-                              stopCity: rt.stops[0]?.city || rt.destination,
-                              spotsRequested: 1,
-                              rabbitSummary: '',
-                              notes: '',
-                            });
-                          }}
+                          onClick={() => openReservation(rt)}
+                          disabled={rt.bookedSpots >= rt.totalSpots}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
                         >
-                          <Plus className="w-3.5 h-3.5" /> Reserve Spot
+                          <Plus className="w-3.5 h-3.5" /> {rt.bookedSpots >= rt.totalSpots ? 'Route full' : 'Request transport'}
                         </button>
                       )}
                       </div>
@@ -1113,80 +1215,55 @@ export function DeliveriesPage() {
         </div>
       )}
 
-      {/* MODAL: RESERVE SPOT ON RABBIT TRAIN */}
       {reservingRoute && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-bold text-base text-[#1C241E]">Reserve Spot on Rabbit Train</h2>
-                <p className="text-xs text-stone-500">{reservingRoute.title}</p>
-              </div>
-              <button onClick={() => setReservingRoute(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
-                <X className="w-5 h-5" />
+        <TransportDialog title="Request transport" description={reservingRoute.title} onClose={() => setReservingRoute(null)}>
+          <form onSubmit={handleReserveSpot} className="transport-form">
+            <div className="transport-fields transport-stop-fields">
+              <label>
+                <span>Driver pickup</span>
+                <small>Where the sender meets the driver.</small>
+                <select required value={reserveForm.pickupCity} onChange={(event) => {
+                  setReserveForm({ ...reserveForm, pickupCity: event.target.value });
+                  setReserveError('');
+                }}>
+                  <option value="">Choose pickup stop</option>
+                  {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Driver drop-off</span>
+                <small>Where the recipient meets the driver.</small>
+                <select required value={reserveForm.stopCity} onChange={(event) => {
+                  setReserveForm({ ...reserveForm, stopCity: event.target.value });
+                  setReserveError('');
+                }}>
+                  <option value="">Choose drop-off stop</option>
+                  {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="transport-fields">
+              <label><span>Carrier spaces</span>
+                <input type="number" min="1" max={Math.max(1, Math.min(20, reservingRoute.totalSpots - reservingRoute.bookedSpots))}
+                  value={reserveForm.spotsRequested} onChange={(event) => setReserveForm({ ...reserveForm, spotsRequested: Number(event.target.value) })} required />
+              </label>
+              <label><span>Animals traveling</span>
+                <input required placeholder="e.g. 1 Mini Rex" value={reserveForm.rabbitSummary} onChange={(event) => setReserveForm({ ...reserveForm, rabbitSummary: event.target.value })} />
+              </label>
+            </div>
+            <label><span>Notes for the driver</span>
+              <textarea rows={2} placeholder="Contact details or meeting instructions" value={reserveForm.notes}
+                onChange={(event) => setReserveForm({ ...reserveForm, notes: event.target.value })} />
+            </label>
+            {reserveError && <p role="alert" className="transport-error">{reserveError}</p>}
+            <div className="transport-form-actions">
+              <button type="button" className="workspace-button" onClick={() => setReservingRoute(null)}>Cancel</button>
+              <button type="submit" className="workspace-button workspace-button-primary" disabled={savingReservation || reservingRoute.bookedSpots >= reservingRoute.totalSpots}>
+                {savingReservation ? 'Sending…' : 'Send request'} <ArrowRight size={17} />
               </button>
             </div>
-            <form onSubmit={handleReserveSpot} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Pickup / Drop-off Stop</label>
-                <select
-                  value={reserveForm.stopCity}
-                  onChange={(e) => setReserveForm({ ...reserveForm, stopCity: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                >
-                  {reservingRoute.origin &&
-                    !reservingRoute.stops.some((s) => s.city.toLowerCase() === reservingRoute.origin.toLowerCase()) && (
-                      <option value={reservingRoute.origin}>{reservingRoute.origin} (Origin)</option>
-                    )}
-                  {reservingRoute.stops.map((s, i) => (
-                    <option key={i} value={s.city}>
-                      {s.city} {s.eta ? `(${formatDateTimeEta(s.eta)})` : ''}
-                    </option>
-                  ))}
-                  {!reservingRoute.stops.some((s) => s.city.toLowerCase() === reservingRoute.destination.toLowerCase()) && (
-                    <option value={reservingRoute.destination}>{reservingRoute.destination} (Final Destination)</option>
-                  )}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Carrier Holes Needed</label>
-                <input
-                  type="number"
-                  min="1"
-                  max={Math.max(1, reservingRoute.totalSpots - reservingRoute.bookedSpots)}
-                  value={reserveForm.spotsRequested}
-                  onChange={(e) => setReserveForm({ ...reserveForm, spotsRequested: Number(e.target.value) })}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbit(s) Traveling</label>
-                <input
-                  required
-                  placeholder="e.g. 1 Holland Lop Sr Buck + 1 Mini Rex Jr Doe"
-                  value={reserveForm.rabbitSummary}
-                  onChange={(e) => setReserveForm({ ...reserveForm, rabbitSummary: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-              </div>
-              <textarea
-                rows={2}
-                placeholder="Vehicle description, phone contact, or pickup notes..."
-                value={reserveForm.notes}
-                onChange={(e) => setReserveForm({ ...reserveForm, notes: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-              />
-              <div className="flex justify-end gap-2 pt-1">
-                <button type="button" onClick={() => setReservingRoute(null)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">
-                  Confirm Spot Request
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </TransportDialog>
       )}
 
       {/* MODAL: ROUTE HUB (BROADCAST ANNOUNCEMENTS + RESERVATIONS + INDIVIDUAL MESSAGING) */}
@@ -1196,11 +1273,11 @@ export function DeliveriesPage() {
             <div className="px-6 py-4 bg-[#1B4332] text-white rounded-t-2xl flex items-center justify-between">
               <div>
                 <div className="text-[11px] uppercase tracking-wider text-[#B7E4C7] font-bold">
-                  Route Communication Hub • {hubData.isDriver ? 'Driver View' : 'Reserved Rider View'}
+                  {hubData.isDriver ? 'Driver view' : 'Rider view'}
                 </div>
                 <h2 className="font-bold text-lg">{hubData.route.title}</h2>
                 <div className="text-xs text-[#D8F3DC]">
-                  {hubData.route.origin} → {hubData.route.destination} • {hubData.route.bookedSpots}/{hubData.route.totalSpots} holes booked
+                  {hubData.route.origin} → {hubData.route.destination} • {hubData.route.bookedSpots}/{hubData.route.totalSpots} spaces booked
                 </div>
               </div>
               <button onClick={() => setHubData(null)} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer">
@@ -1216,7 +1293,7 @@ export function DeliveriesPage() {
                   hubTab === 'announcements' ? 'bg-[#1B4332] text-white' : 'bg-white border border-stone-200 text-stone-700'
                 }`}
               >
-                <Megaphone className="w-3.5 h-3.5" /> Broadcast Announcements ({hubData.announcements.length})
+                <Megaphone className="w-3.5 h-3.5" /> Announcements ({hubData.announcements.length})
               </button>
               <button
                 onClick={() => setHubTab('riders')}
@@ -1226,12 +1303,13 @@ export function DeliveriesPage() {
               >
                 <Users className="w-3.5 h-3.5" />{' '}
                 {hubData.isDriver
-                  ? `Reserved Riders & 1-on-1 Chat (${hubData.reservations.length})`
-                  : 'My Spot & Direct Message Driver'}
+                  ? `Requests (${hubData.reservations.length})`
+                  : 'My request'}
               </button>
             </div>
 
-            <div className="p-6 space-y-5">
+            <div className="p-4 sm:p-6 space-y-5">
+              {hubError && <p role="alert" className="transport-error">{hubError}</p>}
               {/* Broadcast Announcements Tab */}
               {hubTab === 'announcements' && (
                 <div className="space-y-4">
@@ -1310,10 +1388,15 @@ export function DeliveriesPage() {
                               {r.status}
                             </span>
                           </div>
-                          <div className="text-xs text-stone-700">
-                            <strong>Stop:</strong> {r.stopCity} • <strong>{r.spotsRequested}</strong> hole(s)
-                            {r.rabbitSummary ? ` • ${r.rabbitSummary}` : ''}
+                          <div className="transport-request-stops">
+                            {r.pickupCity ? (
+                              <><div><strong>Driver pickup</strong><span>{r.pickupCity}</span></div>
+                              <div><strong>Driver drop-off</strong><span>{r.stopCity}</span></div></>
+                            ) : (
+                              <div><strong>Requested stop</strong><span>{r.stopCity}</span></div>
+                            )}
                           </div>
+                          <p className="text-xs text-stone-700">{r.spotsRequested} carrier {r.spotsRequested === 1 ? 'space' : 'spaces'}{r.rabbitSummary && ` · ${r.rabbitSummary}`}</p>
                           {r.notes && <div className="text-xs text-stone-500 italic">&ldquo;{r.notes}&rdquo;</div>}
 
                           <div className="flex flex-wrap gap-1.5 pt-1">
@@ -1344,6 +1427,25 @@ export function DeliveriesPage() {
                               </>
                             ) : (
                               <>
+                                {r.status === 'approved' && r.pickupCity && (
+                                  <button type="button" className="workspace-button" onClick={() => {
+                                    const route = hubData.route;
+                                    const dropOffStops = route.stops.filter((stop) => stop.city === r.stopCity);
+                                    const stop = dropOffStops.length === 1 ? dropOffStops[0] : undefined;
+                                    const orderedCities = [route.origin, ...route.stops.map((waypoint) => waypoint.city), route.destination];
+                                    const returnDate = orderedCities.indexOf(r.pickupCity) > orderedCities.lastIndexOf(r.stopCity) ? route.returnDate : null;
+                                    const [date, time] = stop?.eta.includes('T') ? stop.eta.split('T') : ['', stop?.eta || ''];
+                                    openNewPickup({
+                                      contactName: route.driverRabbitryName || route.driverOwnerName,
+                                      pickup: {
+                                        location: stop?.meetingSpot || r.stopCity,
+                                        date: returnDate || date || route.departureDate,
+                                        time: returnDate ? '' : time || '',
+                                      },
+                                    });
+                                    setHubData(null);
+                                  }}><Calendar size={15} /> Schedule my pickup</button>
+                                )}
                                 <button
                                   onClick={() =>
                                     loadInlineChat(hubData.route.userId, hubData.route.driverRabbitryName || 'Driver')
@@ -1422,222 +1524,131 @@ export function DeliveriesPage() {
         </div>
       )}
 
-      {/* MODAL: SCHEDULE / EDIT PICKUP */}
       {showNewPickup && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold text-lg text-[#1C241E]">
-                {editingPickupId ? 'Edit Pickup or Delivery' : 'Schedule Pickup or Delivery'}
-              </h2>
-              <button onClick={() => { setShowNewPickup(false); setEditingPickupId(null); }} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
-                <X className="w-5 h-5" />
+        <TransportDialog title={editingPickupId ? 'Edit handoff' : 'Schedule handoff'}
+          description="Choose who is collecting or delivering the animal." onClose={() => setShowNewPickup(false)}>
+          <form onSubmit={handleCreatePickup} className="transport-form">
+            <fieldset>
+              <legend>Handoff type</legend>
+              <div className="transport-type-grid">
+                {(Object.keys(PICKUP_TYPE_META) as PickupType[]).map((type) => {
+                  const { icon: Icon, color, description } = PICKUP_TYPE_META[type];
+                  return (
+                    <label key={type} className="transport-choice">
+                      <input type="radio" name="handoff-type" value={type} checked={pickupForm.pickupType === type}
+                        onChange={() => setPickupForm({ ...pickupForm, pickupType: type })} />
+                      <span className={`overview-icon ${color}`}><Icon size={16} /></span>
+                      <span><strong>{HANDOFF_LABELS[type]}</strong><small>{description}</small></span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <div className="transport-fields">
+              <label><span>Animal record <small>Optional</small></span>
+                <select value={pickupForm.rabbitId} onChange={(event) => {
+                  const id = event.target.value;
+                  const animal = rabbits.find((record) => record.id === id);
+                  setPickupForm((form) => ({
+                    ...form, rabbitId: id,
+                    priceDollars: animal?.priceCents && !form.priceDollars && !isIncoming ? String(animal.priceCents / 100) : form.priceDollars,
+                  }));
+                }}>
+                  <option value="">No linked animal</option>
+                  {rabbits.map((animal) => <option key={animal.id} value={animal.id}>{animal.name}{animal.tattoo ? ` (${animal.tattoo})` : ''}</option>)}
+                </select>
+              </label>
+              <label><span>My route <small>Optional</small></span>
+                <select value={pickupForm.routeId} onChange={(event) => setPickupForm({ ...pickupForm, routeId: event.target.value })}>
+                  <option value="">No linked route</option>
+                  {myRoutes.map((route) => <option key={route.id} value={route.id} disabled={route.id !== pickupForm.routeId && (route.bookedSpots >= route.totalSpots || ['completed', 'cancelled'].includes(route.status))}>
+                    {route.title} ({route.departureDate})
+                  </option>)}
+                </select>
+              </label>
+            </div>
+
+            {contacts.length > 0 && (
+              <label><span>Saved contact <small>Optional</small></span>
+                <select value={pickupForm.contactId} onChange={(event) => {
+                  const id = event.target.value;
+                  const contact = contacts.find((item) => item.id === id);
+                  setPickupForm((form) => ({ ...form, contactId: id, contactName: contact?.name || '', contactPhone: contact?.phone || '' }));
+                }}>
+                  <option value="">Enter contact manually</option>
+                  {contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.name}</option>)}
+                </select>
+              </label>
+            )}
+
+            <div className="transport-fields">
+              <label><span>{contactRole} name</span>
+                <input required value={pickupForm.contactName} onChange={(event) => setPickupForm({ ...pickupForm, contactName: event.target.value })} />
+              </label>
+              <label><span>{contactRole} phone <small>Optional</small></span>
+                <input type="tel" value={pickupForm.contactPhone} onChange={(event) => setPickupForm({ ...pickupForm, contactPhone: event.target.value })} />
+              </label>
+              <label><span>Date</span>
+                <input type="date" required value={pickupForm.scheduledDate} onChange={(event) => setPickupForm({ ...pickupForm, scheduledDate: event.target.value })} />
+              </label>
+              <label><span>Time window <small>Optional</small></span>
+                <input placeholder="e.g. 10–11 AM" value={pickupForm.timeWindow} onChange={(event) => setPickupForm({ ...pickupForm, timeWindow: event.target.value })} />
+              </label>
+            </div>
+
+            <div>
+              <label htmlFor="handoff-address">{PICKUP_TYPE_META[pickupForm.pickupType].location}</label>
+              <VerifiedPlaceInput id="handoff-address" kind="address" value={pickupForm.location} verified={pickupLocationVerified} allowManual
+                placeholder="Enter a street address or meeting spot" onChange={(result) => {
+                  setPickupForm((form) => ({ ...form, location: result.value }));
+                  setPickupLocationVerified(result.verified);
+                }} />
+            </div>
+
+            <div className="transport-fields">
+              <label><span>{isIncoming ? 'Purchase price' : 'Sale price'} <small>Optional</small></span>
+                <input type="number" step="0.01" min="0" inputMode="decimal" value={pickupForm.priceDollars}
+                  onChange={(event) => setPickupForm({ ...pickupForm, priceDollars: event.target.value })} />
+              </label>
+              <label><span>{isIncoming ? 'Deposit you paid' : 'Deposit received'} <small>Optional</small></span>
+                <input type="number" step="0.01" min="0" inputMode="decimal" value={pickupForm.depositDollars}
+                  onChange={(event) => setPickupForm({ ...pickupForm, depositDollars: event.target.value })} />
+              </label>
+            </div>
+            <label><span>Handoff notes <small>Optional</small></span>
+              <textarea rows={2} placeholder="Carrier, directions, or payment instructions" value={pickupForm.notes}
+                onChange={(event) => setPickupForm({ ...pickupForm, notes: event.target.value })} />
+            </label>
+            {pickupError && <p role="alert" className="transport-error">{pickupError}</p>}
+            <div className="transport-form-actions">
+              <button type="button" className="workspace-button" onClick={() => setShowNewPickup(false)}>Cancel</button>
+              <button type="submit" disabled={savingPickup} className="workspace-button workspace-button-primary">
+                {savingPickup ? 'Saving…' : editingPickupId ? 'Save changes' : 'Save handoff'}
               </button>
             </div>
-            <form onSubmit={handleCreatePickup} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Handoff Type</label>
-                  <select
-                    value={pickupForm.pickupType}
-                    onChange={(e) => setPickupForm({ ...pickupForm, pickupType: e.target.value as PickupType })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="barn_pickup">Barn Pickup (at my rabbitry)</option>
-                    <option value="show_pickup">ARBA Show Meetup</option>
-                    <option value="route_delivery">Delivery Route / Rabbit Train</option>
-                    <option value="incoming_pickup">Incoming Purchase (picking up)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Link to Route (optional)</label>
-                  <select
-                    value={pickupForm.routeId}
-                    onChange={(e) => setPickupForm({ ...pickupForm, routeId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">No route (standalone)</option>
-                    {myRoutes.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.title} ({r.departureDate})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbit</label>
-                  <select
-                    value={pickupForm.rabbitId}
-                    onChange={(e) => {
-                      const rid = e.target.value;
-                      const rab = rabbits.find((r) => r.id === rid);
-                      setPickupForm((f) => ({
-                        ...f,
-                        rabbitId: rid,
-                        priceDollars: rab?.priceCents && !f.priceDollars ? String(rab.priceCents / 100) : f.priceDollars,
-                      }));
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">Select rabbit (optional)</option>
-                    {rabbits.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} {r.tattoo ? `(${r.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Saved Contact</label>
-                  <select
-                    value={pickupForm.contactId}
-                    onChange={(e) => {
-                      const cid = e.target.value;
-                      const c = contacts.find((x) => x.id === cid);
-                      setPickupForm((f) => ({
-                        ...f,
-                        contactId: cid,
-                        contactName: c ? c.name : f.contactName,
-                        contactPhone: c ? c.phone : f.contactPhone,
-                      }));
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">Type manually below...</option>
-                    {contacts.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.contactType})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  required
-                  placeholder="Buyer / Seller Name *"
-                  value={pickupForm.contactName}
-                  onChange={(e) => setPickupForm({ ...pickupForm, contactName: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-                <input
-                  placeholder="Phone (for day-of texting)"
-                  value={pickupForm.contactPhone}
-                  onChange={(e) => setPickupForm({ ...pickupForm, contactPhone: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="date"
-                  required
-                  value={pickupForm.scheduledDate}
-                  onChange={(e) => setPickupForm({ ...pickupForm, scheduledDate: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-                <input
-                  placeholder="Time Window (e.g. 10–11 AM)"
-                  value={pickupForm.timeWindow}
-                  onChange={(e) => setPickupForm({ ...pickupForm, timeWindow: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Verified Pickup Address / Meeting Spot</label>
-                <VerifiedPlaceInput
-                  kind="address"
-                  value={pickupForm.location}
-                  verified={pickupLocationVerified}
-                  placeholder="Search & click address, fairgrounds, or truck stop..."
-                  onChange={(res) => {
-                    setPickupForm((f) => ({ ...f, location: res.value }));
-                    setPickupLocationVerified(res.verified);
-                  }}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="Total Price ($)"
-                  value={pickupForm.priceDollars}
-                  onChange={(e) => setPickupForm({ ...pickupForm, priceDollars: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="Deposit Paid ($)"
-                  value={pickupForm.depositDollars}
-                  onChange={(e) => setPickupForm({ ...pickupForm, depositDollars: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-              </div>
-
-              <textarea
-                rows={2}
-                placeholder="Notes (transition feed, carrier instructions, cash/Venmo balance)..."
-                value={pickupForm.notes}
-                onChange={(e) => setPickupForm({ ...pickupForm, notes: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-              />
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowNewPickup(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-sm cursor-pointer">
-                  Cancel
-                </button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-bold cursor-pointer">
-                  Save Pickup
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          </form>
+        </TransportDialog>
       )}
 
       {/* MODAL: PLAN / EDIT DELIVERY ROUTE WITH VERIFIED TOWNS, VERIFIED ADDRESSES & DATE/TIME ETAS */}
       {showNewRoute && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-bold text-lg text-[#1C241E]">
-                  {editingRouteId ? 'Edit Delivery Route' : 'Plan Delivery Route / Rabbit Train'}
-                </h2>
-                <p className="text-xs text-stone-500">
-                  Type to auto-search and click a suggestion to verify every town &amp; street address, and pick exact Date &amp; Time ETAs.
-                </p>
-              </div>
-              <button onClick={() => { setShowNewRoute(false); setEditingRouteId(null); }} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+        <TransportDialog title={editingRouteId ? 'Edit route' : 'Plan route'}
+          description="Set the route, stops, and carrier space available to riders."
+          onClose={() => setShowNewRoute(false)}>
 
-            {routeError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" /> {routeError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateRoute} className="space-y-3.5">
+            <form onSubmit={handleCreateRoute} className="transport-form">
               <div className="grid sm:grid-cols-3 gap-3">
                 <input
                   required
+                  aria-label="Route title"
                   placeholder="Route Title * (e.g. I-70 Spring Show Run)"
                   value={routeForm.title}
                   onChange={(e) => setRouteForm({ ...routeForm, title: e.target.value })}
                   className="sm:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
                 <select
+                  aria-label="Route type"
                   value={routeForm.routeType}
                   onChange={(e) => setRouteForm({ ...routeForm, routeType: e.target.value as any })}
                   className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
@@ -1650,8 +1661,9 @@ export function DeliveriesPage() {
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-stone-700 mb-1">Origin Town / City (Verify) *</label>
+                  <label className="block text-[11px] font-bold text-stone-700 mb-1" htmlFor="route-start-town">Start town</label>
                   <VerifiedPlaceInput
+                    id="route-start-town"
                     kind="city"
                     required
                     value={routeForm.origin}
@@ -1669,8 +1681,9 @@ export function DeliveriesPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-stone-700 mb-1">Destination Town / City (Verify) *</label>
+                  <label className="block text-[11px] font-bold text-stone-700 mb-1" htmlFor="route-destination-town">Destination town</label>
                   <VerifiedPlaceInput
+                    id="route-destination-town"
                     kind="city"
                     required
                     value={routeForm.destination}
@@ -1710,9 +1723,10 @@ export function DeliveriesPage() {
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Carrier Holes</label>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Carrier spaces</label>
                   <input
                     type="number"
+                    aria-label="Carrier spaces"
                     min="1"
                     max="60"
                     value={routeForm.totalSpots}
@@ -1721,11 +1735,12 @@ export function DeliveriesPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Fee / Hole ($)</label>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Fee per carrier space</label>
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    aria-label="Fee per carrier space"
+                    step="0.01"
                     value={routeForm.feeDollars}
                     onChange={(e) => setRouteForm({ ...routeForm, feeDollars: e.target.value })}
                     className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
@@ -1737,7 +1752,7 @@ export function DeliveriesPage() {
               <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-stone-700">
-                    Verified Stops (Town + Street Address + Date &amp; Time ETA)
+                    Route stops
                   </label>
                   <button
                     type="button"
@@ -1763,21 +1778,22 @@ export function DeliveriesPage() {
                     }
                     className="text-xs font-bold text-[#1B4332] hover:underline cursor-pointer"
                   >
-                    + Add Stop
+                    + Add stop
                   </button>
                 </div>
 
                 {routeForm.stops.map((st, idx) => (
                   <div key={st._key} className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold uppercase text-[#1B4332]">Stop #{idx + 1}</span>
+                      <span className="text-sm font-bold text-[#1B4332]">Stop {idx + 1}</span>
                       {routeForm.stops.length > 1 && (
                         <button
                           type="button"
                           onClick={() =>
                             setRouteForm((f) => ({ ...f, stops: f.stops.filter((item) => item._key !== st._key) }))
                           }
-                          className="text-stone-400 hover:text-red-500 cursor-pointer"
+                          aria-label={`Remove stop ${idx + 1}`}
+                          className="workspace-icon-button hover:text-red-600"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -1785,7 +1801,7 @@ export function DeliveriesPage() {
                     </div>
                     <div className="grid sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[10px] font-semibold text-stone-500 mb-1">Verified Town / City</label>
+                        <label className="block text-[10px] font-semibold text-stone-500 mb-1">Stop town</label>
                         <VerifiedPlaceInput
                           kind="city"
                           value={st.city}
@@ -1871,7 +1887,7 @@ export function DeliveriesPage() {
                   onChange={(e) => setRouteForm({ ...routeForm, isPublic: e.target.checked })}
                   className="accent-[#1B4332]"
                 />
-                Publish on Community Rabbit Trains board so breeders can reserve spots &amp; receive route announcements
+                Publish this route so breeders can request transport
               </label>
 
               <textarea
@@ -1882,17 +1898,15 @@ export function DeliveriesPage() {
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowNewRoute(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-sm cursor-pointer">
-                  Cancel
-                </button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-bold cursor-pointer">
-                  Save Verified Route
+              {routeError && <p role="alert" className="transport-error">{routeError}</p>}
+              <div className="transport-form-actions">
+                <button type="button" onClick={() => setShowNewRoute(false)} className="workspace-button">Cancel</button>
+                <button type="submit" disabled={savingRoute} className="workspace-button workspace-button-primary">
+                  {savingRoute ? 'Saving…' : editingRouteId ? 'Save changes' : 'Create route'}
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </TransportDialog>
       )}
 
       {transferPickup && (
@@ -1900,6 +1914,7 @@ export function DeliveriesPage() {
           rabbit={transferPickup.rabbit}
           defaultBuyerName={transferPickup.buyerName}
           defaultSalePriceCents={transferPickup.priceCents}
+          pedigreeOnly
           onClose={() => setTransferPickup(null)}
           onCreated={() => loadAll()}
         />

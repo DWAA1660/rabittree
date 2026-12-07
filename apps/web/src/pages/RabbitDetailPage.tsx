@@ -12,6 +12,7 @@ import {
   Lock,
   Pencil,
   Scale,
+  Truck,
   ScanLine,
   Trash2,
   X,
@@ -312,6 +313,9 @@ export function RabbitDetailPage() {
           >
             <Pencil className="w-3.5 h-3.5" /> Edit Rabbit
           </button>
+          <Link to={`/deliveries?newHandoff=1&rabbitId=${encodeURIComponent(rabbit.id)}`} className="workspace-button">
+            <Truck size={16} /> Schedule handoff
+          </Link>
           <button
             onClick={() => setShowTransferModal(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"

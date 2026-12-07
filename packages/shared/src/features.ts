@@ -82,7 +82,7 @@ export const RABBITTREE_FEATURES: FeatureCatalogItem[] = [
   },
   {
     id: 'delivery-routes-pickups',
-    title: 'Delivery Routes, Show Runs & Barn Pickups',
+    title: 'Transport, Routes & Handoffs',
     badge: 'Updated',
     category: 'Breeding & Barn',
     summary:
@@ -525,17 +525,17 @@ export const PAGE_HELP_GUIDES: PageHelpGuide[] = [
   },
   {
     routePattern: '/deliveries',
-    title: 'Delivery Routes, Rabbit Trains & Pickups',
+    title: 'Transport',
     shortDescription:
       'Coordinate barn pickups, ARBA show hand-offs, multi-stop delivery runs, and public community transport routes ("rabbit trains") in one place.',
     steps: [
-      'Use "Plan Route" to map multi-stop delivery runs or show trips: type a town or street address, click a matching suggestion to mark it Verified, and choose exact Date & Time ETAs for each stop.',
-      'On "Community Rabbit Trains", click "Reserve Spot" on any public route to pick your stop and carrier holes — once reserved, open the Route Hub to see driver announcements and message the driver directly.',
-      'Drivers can click "Riders & Announcements" on any of their routes to Approve/Decline spot requests, send Broadcast Announcements to every reserved rider, or chat 1-on-1 with individual riders.',
-      'Use "Pickups & Handoffs" to schedule barn pickups or show meetups with Deposit / Balance Due, Pedigree/Tattoo/Carrier checklists, and one-click Complete & Record Sale.',
+      'Use "Plan route" to set the start, destination, and stop times. Choose a search suggestion to verify each town and stop address.',
+      'Use "Find transport" to pick where the driver collects from the sender and drops off to the recipient. Open the request to see updates and message the driver.',
+      'Drivers can open "Requests & updates" on their routes to approve transport requests, message riders, or send announcements.',
+      'Use "Handoffs" for a buyer pickup, show meetup, drop-off, or incoming purchase. When the handoff is complete, record the sale or purchase in Finances.',
     ],
     tips: [
-      'Every scheduled pickup automatically creates a reminder on your Tasks list and syncs to your Apple/Google Calendar (.ics feed).',
+      'A scheduled handoff creates a reminder in Tasks and the calendar feed. New handoffs stay linked when you edit or complete them.',
       'Use the printable Trip Sheet button on any route to bring a clean paper manifest with stop times, buyer phone numbers, and balances due on the road.',
     ],
     glossary: [
@@ -757,8 +757,9 @@ export function getHelpGuideForPath(pathname: string): PageHelpGuide {
   if (pathname === '/' || pathname === '') {
     return PAGE_HELP_GUIDES[0];
   }
+  const helpPath = pathname === '/messages' ? '/community' : pathname.startsWith('/routes/') ? '/deliveries' : pathname;
   // Exact match first
-  const exact = PAGE_HELP_GUIDES.find((g) => g.routePattern === pathname);
+  const exact = PAGE_HELP_GUIDES.find((g) => g.routePattern === helpPath);
   if (exact) return exact;
   // Prefix match (e.g. /rabbits/rab_123 -> /rabbits/)
   const prefix = PAGE_HELP_GUIDES.find(

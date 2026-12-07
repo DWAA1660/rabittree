@@ -319,6 +319,14 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(pickupRes.status).toBe(201);
     expect(pickupRes.body.balanceDueCents).toBe(10000);
 
+    const scheduledTask = db.prepare('SELECT task_id FROM pickup_handoffs WHERE id = ?').get(pickupRes.body.id);
+    const reschedule = await request(app)
+      .put(`/api/v1/deliveries/pickups/${pickupRes.body.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ scheduledDate: '2026-12-21' });
+    expect(reschedule.status).toBe(200);
+    expect(db.prepare('SELECT due_date FROM tasks WHERE id = ?').get(scheduledTask.task_id).due_date).toBe('2026-12-21');
+
     const completeRes = await request(app)
       .put(`/api/v1/deliveries/pickups/${pickupRes.body.id}`)
       .set('Authorization', `Bearer ${token}`)
@@ -326,6 +334,7 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(completeRes.status).toBe(200);
     expect(completeRes.body.status).toBe('completed');
     expect(completeRes.body.balanceDueCents).toBe(0);
+    expect(db.prepare('SELECT status FROM tasks WHERE id = ?').get(scheduledTask.task_id).status).toBe('completed');
 
     // Public Rabbit Train board shows the open route
     const communityRoutes = await request(app)
@@ -443,16 +452,25 @@ describe('RabbitTree REST API — Everbreed Parity Integration Suite', () => {
     expect(riderReg.status).toBe(201);
     const riderToken = riderReg.body.token;
 
+    const backwardsReservation = await request(app)
+      .post(`/api/v1/deliveries/routes/${routeId}/reservations`)
+      .set('Authorization', `Bearer ${riderToken}`)
+      .send({ pickupCity: 'Cheyenne, Wyoming', stopCity: 'Boulder, Colorado' });
+    expect(backwardsReservation.status).toBe(400);
+
     const reserveRes = await request(app)
       .post(`/api/v1/deliveries/routes/${routeId}/reservations`)
       .set('Authorization', `Bearer ${riderToken}`)
       .send({
-        stopCity: 'Fort Collins, Colorado',
+        pickupCity: 'Fort Collins, Colorado',
+        stopCity: 'Cheyenne, Wyoming',
         spotsRequested: 2,
         rabbitSummary: '2 Mini Rex Juniors',
         notes: 'Will be in a green Subaru at the south lot',
       });
     expect(reserveRes.status).toBe(201);
+    expect(reserveRes.body.pickupCity).toBe('Fort Collins, Colorado');
+    expect(reserveRes.body.stopCity).toBe('Cheyenne, Wyoming');
     const reservationId = reserveRes.body.id;
 
     // Driver approves reservation -> bookedSpots increments by 2

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { createWorker } from 'tesseract.js';
+import { createWorker, PSM, type RecognizeResult, type Worker } from 'tesseract.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
@@ -25,9 +25,13 @@ import {
   ARBA_BREEDS,
   countDraftAncestors,
   createEmptyDraft,
+  detectBoxedPedigree,
   gramsToLbsOz,
   lbsOzToGrams,
+  readPedigreeCellWeight,
   type OcrLineInput,
+  type OcrPedigreeBox,
+  type OcrPedigreeCell,
   type OcrRabbitDraft,
   type PedigreeNode,
   type Rabbit,
@@ -113,93 +117,153 @@ function draftToPedigreeNode(
   };
 }
 
-async function preprocessImage(
-  file: Blob,
-  prepMode: PrepMode,
-  rotationDeg: number
-): Promise<{ dataUrl: string; width: number; height: number }> {
+function makeCanvas(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+  return canvas;
+}
+
+function drawCrop(source: HTMLCanvasElement, box: Omit<OcrPedigreeBox, 'position'>, scale: number): HTMLCanvasElement {
+  const width = box.x1 - box.x0;
+  const height = box.y1 - box.y0;
+  const crop = makeCanvas(width * scale, height * scale);
+  const ctx = crop.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, box.x0, box.y0, width, height, 0, 0, crop.width, crop.height);
+  return crop;
+}
+
+function enhanceContrast(canvas: HTMLCanvasElement, mode: PrepMode, strength: number) {
+  if (mode === 'original') return;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const pixels = img.data;
+  let threshold = 0;
+  if (mode === 'bw') {
+    let sum = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      sum += 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+    }
+    threshold = Math.max(95, Math.min(185, (sum / (pixels.length / 4)) * 0.88));
+  }
+
+  for (let i = 0; i < pixels.length; i += 4) {
+    const lum = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+    const value = mode === 'bw' ? (lum > threshold ? 255 : 0) : (lum - 128) * strength + 128;
+    pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function findPedigreeBoxes(canvas: HTMLCanvasElement): OcrPedigreeBox[] {
+  const scale = Math.min(1, 1200 / Math.max(canvas.width, canvas.height));
+  const sample = scale < 1
+    ? drawCrop(canvas, { x0: 0, y0: 0, x1: canvas.width, y1: canvas.height }, scale)
+    : canvas;
+  const pixels = sample.getContext('2d')!.getImageData(0, 0, sample.width, sample.height);
+  const scaleX = canvas.width / sample.width;
+  const scaleY = canvas.height / sample.height;
+
+  return detectBoxedPedigree(pixels).map((box) => ({
+    position: box.position,
+    x0: box.x0 * scaleX,
+    x1: box.x1 * scaleX,
+    y0: box.y0 * scaleY,
+    y1: box.y1 * scaleY,
+  }));
+}
+
+async function loadPedigreeImage(file: Blob, rotationDeg: number): Promise<HTMLCanvasElement> {
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = reject;
+      el.onerror = () => reject(new Error('Could not open this image. Try a JPG, PNG, or WebP.'));
       el.src = objectUrl;
     });
 
-    // Upscale small screenshots for sharper Tesseract OCR, cap very large photos at 2400px
-    const longest = Math.max(img.width, img.height);
-    let scale = 1;
-    if (longest < 1400) {
-      scale = Math.min(2.2, 1800 / Math.max(1, longest));
-    } else if (longest > 2400) {
-      scale = 2400 / longest;
-    }
-
-    const baseW = Math.round(img.width * scale);
-    const baseH = Math.round(img.height * scale);
-    const normRot = ((rotationDeg % 360) + 360) % 360;
-    const swap = normRot === 90 || normRot === 270;
-    const width = swap ? baseH : baseW;
-    const height = swap ? baseW : baseH;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    const scale = Math.min(1, 2600 / Math.max(img.width, img.height));
+    const width = img.width * scale;
+    const height = img.height * scale;
+    const rotation = ((rotationDeg % 360) + 360) % 360;
+    const swap = rotation === 90 || rotation === 270;
+    const canvas = makeCanvas(swap ? height : width, swap ? width : height);
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.drawImage(img, -width / 2, -height / 2, width, height);
 
-    ctx.save();
-    ctx.translate(width / 2, height / 2);
-    ctx.rotate((normRot * Math.PI) / 180);
-    ctx.drawImage(img, -baseW / 2, -baseH / 2, baseW, baseH);
-    ctx.restore();
-
-    if (prepMode !== 'original') {
-      const imgData = ctx.getImageData(0, 0, width, height);
-      const d = imgData.data;
-
-      if (prepMode === 'contrast') {
-        const contrast = 1.5;
-        for (let i = 0; i < d.length; i += 4) {
-          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          const boosted = Math.max(0, Math.min(255, (lum - 128) * contrast + 128));
-          d[i] = d[i + 1] = d[i + 2] = boosted;
-        }
-      } else if (prepMode === 'bw') {
-        // Compute mean luminance for smart thresholding on shadowed paper scans
-        let sum = 0;
-        const count = d.length / 4;
-        for (let i = 0; i < d.length; i += 4) {
-          sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        }
-        const threshold = Math.max(95, Math.min(185, (sum / count) * 0.88));
-        for (let i = 0; i < d.length; i += 4) {
-          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          const val = lum > threshold ? 255 : 0;
-          d[i] = d[i + 1] = d[i + 2] = val;
-        }
-      }
-
-      ctx.putImageData(imgData, 0, 0);
-    }
-
-    return {
-      dataUrl: canvas.toDataURL('image/png'),
-      width,
-      height,
-    };
+    // Restore the identity transform before drawing or reading OCR crops.
+    ctx.resetTransform();
+    return canvas;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+function formatBoxText(header: string, cells: OcrPedigreeCell[]): string {
+  return [header, ...cells.filter(({ text }) => text.trim()).map(({ position, text }) => (
+    `${position === 'root' ? 'Name' : position}: ${text.trim()}`
+  ))].filter(Boolean).join('\n\n');
+}
+
+async function readPedigreeBoxes(
+  worker: Worker,
+  page: HTMLCanvasElement,
+  boxes: OcrPedigreeBox[],
+  mode: PrepMode,
+  onBox: (read: number, total: number) => void
+): Promise<{ rawText: string; cells: OcrPedigreeCell[] }> {
+  const headerHeight = Math.min(...boxes.map((box) => box.y0)) - page.height * 0.012;
+  const total = boxes.length + Number(headerHeight > page.height * 0.05);
+  const cells: OcrPedigreeCell[] = [];
+  await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+  for (const box of boxes) {
+    // Keep the thin gray borders and branch connectors out of the text image.
+    const insetX = Math.max(1, (box.x1 - box.x0) * 0.013);
+    const insetY = Math.min((box.y1 - box.y0) * 0.08, page.height * 0.007);
+    const crop = drawCrop(page, {
+      x0: box.x0 + insetX,
+      y0: box.y0 + insetY,
+      x1: box.x1 - insetX,
+      y1: box.y1 - insetY,
+    }, Math.min(4, Math.max(1, 1000 / (box.x1 - box.x0))));
+    // Preserve anti-aliased small print. Whole-page contrast settings can erase thin strokes.
+    if (mode === 'bw') enhanceContrast(crop, mode, 1);
+    onBox(cells.length, total);
+    const result = await worker.recognize(crop);
+    let text = result.data.text.trim();
+    const weight = readPedigreeCellWeight(text);
+    if (mode === 'contrast' && weight?.hasNumber && weight.grams === null) {
+      // Try a second rendering only for an incomplete numeric weight. Keep the other fields from the first pass.
+      enhanceContrast(crop, mode, 1.12);
+      const retry = await worker.recognize(crop);
+      const clearerWeight = readPedigreeCellWeight(retry.data.text);
+      if (clearerWeight?.grams != null) text = text.replace(weight.line, clearerWeight.line);
+    }
+    cells.push({ position: box.position, text });
+  }
+
+  let header = '';
+  if (total > boxes.length) {
+    onBox(cells.length, total);
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    const crop = drawCrop(page, { x0: 0, y0: 0, x1: page.width, y1: headerHeight }, Math.max(1, 2000 / page.width));
+    header = (await worker.recognize(crop)).data.text.trim();
+  }
+  return { rawText: formatBoxText(header, cells), cells };
 }
 
 /**
  * Extract line segments from Tesseract output, splitting wide horizontal lines when words have
  * large column gaps so multi-column ARBA pedigrees don't glue Sire & Grandsire text together.
  */
-function extractSplitOcrLines(recognized: any, imageWidth: number): OcrLineInput[] {
+function extractSplitOcrLines(recognized: RecognizeResult, imageWidth: number): OcrLineInput[] {
   const results: OcrLineInput[] = [];
   const gapThreshold = Math.max(36, imageWidth * 0.042);
   const blocks = recognized?.data?.blocks || [];
@@ -207,9 +271,9 @@ function extractSplitOcrLines(recognized: any, imageWidth: number): OcrLineInput
   for (const block of blocks) {
     for (const para of block.paragraphs || []) {
       for (const line of para.lines || []) {
-        const words = (line.words || []).filter((w: any) => w.text?.trim() && w.bbox);
+        const words = (line.words || []).filter((w) => w.text?.trim() && w.bbox);
         if (words.length >= 2) {
-          let segWords: any[] = [words[0]];
+          let segWords = [words[0]];
           for (let i = 1; i < words.length; i++) {
             const prev = words[i - 1];
             const curr = words[i];
@@ -259,9 +323,11 @@ async function extractPdfPedigree(file: Blob): Promise<{
   height: number;
   nativeText: string;
   nativeLines: OcrLineInput[];
+  cells: OcrPedigreeCell[];
 }> {
   const buf = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const loadingTask = pdfjsLib.getDocument({ data: buf });
+  const pdf = await loadingTask.promise;
   const page = await pdf.getPage(1);
 
   const baseViewport = page.getViewport({ scale: 1 });
@@ -319,12 +385,28 @@ async function extractPdfPedigree(file: Blob): Promise<{
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Failed to render PDF page'))), 'image/png');
   });
 
+  const boxes = findPedigreeBoxes(canvas);
+  const cells = boxes.map((box) => ({
+    position: box.position,
+    text: nativeLines.filter(({ bbox }) => {
+      if (!bbox) return false;
+      const y = (bbox.y0 + bbox.y1) / 2;
+      return bbox.x0 >= box.x0 && bbox.x0 < box.x1 && y >= box.y0 && y < box.y1;
+    }).map(({ text }) => text).join('\n'),
+  }));
+  const header = cells.length
+    ? nativeLines.filter((line) => line.bbox!.y1 < Math.min(...boxes.map((box) => box.y0))).map(({ text }) => text).join('\n')
+    : '';
+  const hasBoxText = cells.filter(({ text }) => text).length >= 3;
+  await loadingTask.destroy();
+
   return {
     previewBlob,
     width: canvas.width,
     height: canvas.height,
-    nativeText: nativeLines.map((l) => l.text).join('\n'),
+    nativeText: hasBoxText ? formatBoxText(header, cells) : nativeLines.map((line) => line.text).join('\n'),
     nativeLines,
+    cells: hasBoxText ? cells : [],
   };
 }
 
@@ -370,6 +452,7 @@ export function OcrPhotoImport() {
   // Support Ctrl+V / Cmd+V screenshot paste anywhere on the OCR screen
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
+      if (scanning || importing) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const item of items) {
@@ -385,7 +468,7 @@ export function OcrPhotoImport() {
     }
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [prepMode]);
+  }, [prepMode, scanning, importing]);
 
   async function runOcrOnImageBlob(blob: Blob, mode: PrepMode, rotDeg: number) {
     setError('');
@@ -394,39 +477,59 @@ export function OcrPhotoImport() {
     setProgress(8);
     setStatusText('Upscaling & preparing image for OCR...');
 
+    let worker: Worker | undefined;
     try {
-      const processed = await preprocessImage(blob, mode, rotDeg);
-      setPreviewUrl(processed.dataUrl);
-      setStatusText('Running OCR engine...');
+      const page = await loadPedigreeImage(blob, rotDeg);
+      const boxes = findPedigreeBoxes(page);
+      setPreviewUrl(page.toDataURL('image/jpeg', 0.92));
+      setStatusText('Starting OCR…');
       setProgress(18);
 
-      const worker = await createWorker('eng', 1, {
-        logger: (m) => {
-          if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-            setProgress(Math.round(20 + m.progress * 65));
-            setStatusText(`Reading pedigree text (${Math.round(m.progress * 100)}%)...`);
+      let read = 0;
+      let total = 1;
+      worker = await createWorker('eng', 1, {
+        logger: (entry) => {
+          if (entry.status === 'recognizing text') {
+            setProgress((previous) => Math.max(previous, Math.round(20 + ((read + entry.progress) / total) * 65)));
           }
         },
       });
 
-      const recognized = await worker.recognize(processed.dataUrl);
-      await worker.terminate();
+      let scan: {
+        rawText: string;
+        cells?: OcrPedigreeCell[];
+        lines?: OcrLineInput[];
+        imageSize?: { width: number; height: number };
+        imageDataUrl?: string;
+      };
+      if (boxes.length) {
+        scan = await readPedigreeBoxes(worker, page, boxes, mode, (index, count) => {
+          read = index;
+          total = count;
+          setStatusText(index < boxes.length ? `Reading pedigree box ${index + 1} of ${boxes.length}…` : 'Reading the pedigree heading…');
+        });
+      } else {
+        const longest = Math.max(page.width, page.height);
+        const scale = longest < 1500 ? Math.min(2.5, 2000 / longest) : Math.min(1, 2400 / longest);
+        const fullPage = drawCrop(page, { x0: 0, y0: 0, x1: page.width, y1: page.height }, scale);
+        enhanceContrast(fullPage, mode, 1.5);
+        await worker.setParameters({ tessedit_pageseg_mode: fullPage.width > fullPage.height ? PSM.SPARSE_TEXT : PSM.AUTO });
+        setStatusText('Reading the full page…');
+        const result = await worker.recognize(fullPage, {}, { blocks: true });
+        scan = {
+          rawText: result.data.text,
+          lines: extractSplitOcrLines(result, fullPage.width),
+          imageSize: { width: fullPage.width, height: fullPage.height },
+          imageDataUrl: fullPage.toDataURL('image/jpeg', 0.9),
+        };
+      }
 
-      const text = recognized.data.text || '';
-      setRawText(text);
+      setRawText(scan.rawText);
       setProgress(90);
-      setStatusText('Extracting rabbit fields & ancestor tree...');
-
-      const lines = extractSplitOcrLines(recognized, processed.width);
-
+      setStatusText('Building the pedigree preview…');
       const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
         method: 'POST',
-        body: JSON.stringify({
-          rawText: text,
-          lines,
-          imageSize: { width: processed.width, height: processed.height },
-          imageDataUrl: processed.dataUrl,
-        }),
+        body: JSON.stringify(scan),
       });
 
       setDraft(parsed.pedigree);
@@ -441,6 +544,7 @@ export function OcrPhotoImport() {
     } catch (err: any) {
       setError(err.message || 'OCR scan failed. Try rotating the image, changing contrast mode, or pasting text.');
     } finally {
+      await worker?.terminate().catch(() => {});
       setScanning(false);
     }
   }
@@ -452,6 +556,11 @@ export function OcrPhotoImport() {
 
     setError('');
     setImportedBanner(null);
+    setDraft(null);
+    setMeta(null);
+    setRawText('');
+    setPreviewUrl(null);
+    setSourceBlob(null);
     setSourceName(name);
     setRotation(0);
 
@@ -510,6 +619,7 @@ export function OcrPhotoImport() {
             body: JSON.stringify({
               rawText: pdfResult.nativeText,
               lines: pdfResult.nativeLines,
+              cells: pdfResult.cells,
               imageSize: { width: pdfResult.width, height: pdfResult.height },
             }),
           });
@@ -538,6 +648,12 @@ export function OcrPhotoImport() {
     // 3. Any image format (JPG, PNG, WebP, GIF, BMP, TIFF, AVIF, SVG)
     setSourceBlob(file);
     await runOcrOnImageBlob(file, prepMode, 0);
+  }
+
+  function handleSelectedFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (file && !scanning && !importing) void handleAnyFile(file, file.name);
   }
 
   function handleRotateAndRescan(deltaDeg: number) {
@@ -616,9 +732,20 @@ export function OcrPhotoImport() {
 
   async function handleAutoImport(e: React.FormEvent) {
     e.preventDefault();
+    if (scanning || importing) return;
     if (!draft || (!targetRabbitId && !draft.name.trim())) {
       setError('Please enter the subject rabbit name before importing.');
       setSelectedPosition('root');
+      return;
+    }
+    const unnamed = allSlots.find(({ pos }) => {
+      if (pos === 'root') return false;
+      const node = getNodeByPosition(draft, pos);
+      return node && !node.name.trim() && (node.tattoo || node.sire || node.dam);
+    });
+    if (unnamed) {
+      setError(`Enter a name for ${POSITION_LABELS[unnamed.pos]} to keep its details and ancestors.`);
+      setSelectedPosition(unnamed.pos);
       return;
     }
     setImporting(true);
@@ -716,7 +843,7 @@ export function OcrPhotoImport() {
         onDrop={(e) => {
           e.preventDefault();
           const file = e.dataTransfer.files?.[0];
-          if (file) handleAnyFile(file, file.name);
+          if (file && !scanning && !importing) handleAnyFile(file, file.name);
         }}
         className="bg-white rounded-2xl border-2 border-dashed border-[#B7E4C7] hover:border-[#1B4332] transition p-6 text-center space-y-4"
       >
@@ -771,14 +898,14 @@ export function OcrPhotoImport() {
           accept="image/*"
           capture="environment"
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && handleAnyFile(e.target.files[0], e.target.files[0].name)}
+          onChange={handleSelectedFile}
         />
         <input
           ref={fileInputRef}
           type="file"
           accept="image/*,.pdf,.csv,.tsv,.json,.txt,.html,.htm,application/pdf,text/csv,application/json,text/plain,text/html"
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && handleAnyFile(e.target.files[0], e.target.files[0].name)}
+          onChange={handleSelectedFile}
         />
 
         <div className="flex flex-wrap items-center justify-center gap-4 pt-1 text-xs text-stone-600">
@@ -786,10 +913,11 @@ export function OcrPhotoImport() {
             <span className="font-semibold">OCR Scan Filter:</span>
             <select
               value={prepMode}
+              disabled={scanning || importing}
               onChange={(e) => handlePrepModeChange(e.target.value as PrepMode)}
               className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white text-xs font-medium"
             >
-              <option value="contrast">Auto Contrast (Best for most scans)</option>
+              <option value="contrast">Auto (Recommended)</option>
               <option value="bw">High-Contrast B&amp;W (Faded / shadowed paper)</option>
               <option value="original">Original Color (Crisp screenshots)</option>
             </select>
@@ -887,6 +1015,12 @@ export function OcrPhotoImport() {
                   )}
                 </div>
               </div>
+
+              {Boolean(meta?.warnings.length) && (
+                <ul className="space-y-1 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900" aria-label="Items to review">
+                  {meta?.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                </ul>
+              )}
 
               {editorView === 'tree' ? (
                 <PedigreeTree
@@ -1032,11 +1166,6 @@ export function OcrPhotoImport() {
                       Engine: <strong className="text-stone-700">{meta.engine}</strong> • Layout:{' '}
                       <strong className="text-stone-700">{meta.mode.replace('_', ' ')}</strong>
                     </div>
-                    {meta.warnings.map((w, i) => (
-                      <div key={i} className="text-amber-700">
-                        • {w}
-                      </div>
-                    ))}
                   </div>
                 )}
               </div>
@@ -1276,7 +1405,7 @@ export function OcrPhotoImport() {
 
                   <button
                     type="submit"
-                    disabled={importing}
+                    disabled={scanning || importing}
                     className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowRightLeft,
   Camera,
   Check,
@@ -524,7 +525,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
       {/* Header + Main Section Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry Social Community</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">{defaultTab === 'messages' ? 'Messages' : 'Community'}</h1>
           <p className="text-sm text-stone-600">
             Profiles, Breed Groups, barn updates, breeder connections, and messaging. Looking to buy or list rabbits? Visit the{' '}
             <Link to="/marketplace" className="font-bold text-[#1B4332] hover:underline">
@@ -1330,7 +1331,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
       {/* SECTION 3: DIRECT MESSAGES & PUBLIC PROFILE INQUIRIES */}
       {section === 'messages' && (
         <div className="space-y-4">
-          {/* Sub-switcher: Breeder DMs vs Public Profile Inquiries */}
+          {/* Sub-switcher: Direct messages vs Profile inquiries */}
           <div className="inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1">
             <button
               onClick={() => setMessagesBox('dms')}
@@ -1338,7 +1339,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                 messagesBox === 'dms' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
               }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" /> Breeder DMs
+              <MessageSquare className="w-3.5 h-3.5" /> Direct messages
               {dmUnread > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-[#1C241E] text-[10px] font-extrabold">
                   {dmUnread}
@@ -1351,7 +1352,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                 messagesBox === 'inquiries' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
               }`}
             >
-              <Inbox className="w-3.5 h-3.5" /> Public Profile Inquiries
+              <Inbox className="w-3.5 h-3.5" /> Profile inquiries
               {inquiryUnread > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-[#1C241E] text-[10px] font-extrabold">
                   {inquiryUnread}
@@ -1363,7 +1364,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
           {messagesBox === 'dms' ? (
             <div className="grid md:grid-cols-12 gap-4 bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden min-h-[460px]">
               {/* Threads List */}
-              <div className="md:col-span-4 border-r border-stone-200 divide-y divide-stone-100">
+              <div className={`md:col-span-4 md:border-r border-stone-200 divide-y divide-stone-100 ${activePartnerId ? 'hidden md:block' : ''}`}>
                 <div className="p-4 font-bold text-sm text-[#1C241E] bg-stone-50">Conversations</div>
                 {threads.length === 0 ? (
                   <div className="p-6 text-center text-xs text-stone-500">
@@ -1418,7 +1419,16 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
               </div>
 
               {/* Active Chat */}
-              <div className="md:col-span-8 flex flex-col">
+              <div className={`md:col-span-8 min-w-0 flex-col ${activePartnerId ? 'flex' : 'hidden md:flex'}`}>
+                {activePartnerId && (
+                  <button type="button" className="md:hidden self-start workspace-button m-3" onClick={() => {
+                    setActivePartnerId('');
+                    setActivePartner(null);
+                    setSearchParams({ tab: 'messages' });
+                  }}>
+                    <ArrowLeft size={16} /> Conversations
+                  </button>
+                )}
                 {activePartner ? (
                   <>
                     <div className="p-4 border-b border-stone-200 flex items-center gap-3 bg-stone-50">
@@ -1501,10 +1511,10 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                                 </>
                               )}
                               <Link
-                                to="/deliveries"
+                                to={`/deliveries?${new URLSearchParams({ newHandoff: '1', rabbitId: pinnedChatListing.id, buyer: activePartner.ownerName || activePartner.rabbitryName })}`}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-[11px] font-semibold"
                               >
-                                <Truck className="w-3 h-3" /> Pickup / Route
+                                <Truck className="w-3 h-3" /> Schedule handoff
                               </Link>
                               <Link
                                 to={`/rabbits/${pinnedChatListing.id}`}

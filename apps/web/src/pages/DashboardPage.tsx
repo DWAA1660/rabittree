@@ -1,22 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertTriangle,
-  Award,
-  Baby,
-  CalendarCheck,
-  CheckCircle2,
-  Circle,
-  DollarSign,
-  GitFork,
-  Grid,
-  Plus,
-  QrCode,
-  Rabbit as RabbitIcon,
-  ScanLine,
-  Truck,
+  AlertTriangle, ArrowRight, ArrowUpRight, Award, Baby, CalendarDays,
+  CheckCircle2, Circle, ClipboardList, DollarSign, GitFork, Grid, Plus,
+  QrCode, Rabbit, Route, ScanLine,
 } from 'lucide-react';
-import { formatCurrency, type Litter, type Task } from '@rabbittree/shared';
+import { formatCurrency, getSpeciesTerms, type Litter, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -48,297 +37,200 @@ interface DashboardData {
   }>;
 }
 
+const quickLinks = [
+  { to: '/deliveries', label: 'Transport', detail: 'Schedule a handoff or find a route', icon: Route, color: 'sage' },
+  { to: '/pedigrees', label: 'Pedigrees & Genetics', detail: 'Trace ancestry or test a pairing', icon: GitFork, color: 'violet' },
+  { to: '/barn', label: 'Cages & Feed', detail: 'Manage housing and supplies', icon: Grid, color: 'wheat' },
+  { to: '/ocr-import', label: 'Import Pedigrees', detail: 'Scan a photo or PDF', icon: ScanLine, color: 'blue' },
+  { to: '/cage-cards', label: 'Cage Cards & QR', detail: 'Scan a code or print cards', icon: QrCode, color: 'sage' },
+];
+
+function shortDate(date: string) {
+  return new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export function DashboardPage() {
   const { settings } = useAuth();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [pendingTask, setPendingTask] = useState<string | null>(null);
+  const now = new Date();
+  const today = now.toLocaleDateString('sv-SE');
+  const terms = getSpeciesTerms(settings?.speciesMode);
 
   async function load() {
+    setError('');
     try {
-      const res = await apiFetch<DashboardData>('/dashboard');
-      setData(res);
+      setData(await apiFetch<DashboardData>('/dashboard'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load your overview.');
     } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => {
-    load();
-  }, []);
+  useEffect(() => { void load(); }, []);
 
   async function completeTask(taskId: string) {
-    await apiFetch(`/tasks/${taskId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ status: 'completed' }),
-    });
-    load();
+    setError('');
+    setPendingTask(taskId);
+    try {
+      await apiFetch(`/tasks/${taskId}`, { method: 'PUT', body: JSON.stringify({ status: 'completed' }) });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not complete this task.');
+    } finally {
+      setPendingTask(null);
+    }
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-
-  if (loading || !data) {
-    return <div className="py-12 text-center text-stone-500 text-sm">Loading your barn...</div>;
-  }
-
-  const { kpis } = data;
-  const netMonth = kpis.monthIncomeCents - kpis.monthExpenseCents;
+  const kpis = data?.kpis;
+  const net = kpis ? kpis.totalIncomeCents - kpis.totalExpenseCents : 0;
+  const netMonth = kpis ? kpis.monthIncomeCents - kpis.monthExpenseCents : 0;
+  const stats = kpis ? [
+    { to: '/rabbits', label: 'Active herd', value: kpis.activeRabbits, detail: kpis.forSaleCount ? `${kpis.forSaleCount} listed for sale` : `${kpis.activeBucks} male · ${kpis.activeDoes} female`, icon: Rabbit, color: 'sage' },
+    { to: '/litters', label: 'Active litters', value: kpis.activeLitters, detail: `${kpis.growingKits} growing ${kpis.growingKits === 1 ? terms.offspringSingular.toLowerCase() : terms.offspringPlural.toLowerCase()}`, icon: Baby, color: 'wheat' },
+    { to: '/tasks', label: 'Tasks due', value: kpis.overdueTasks + kpis.dueTodayTasks, detail: `${kpis.dueTodayTasks} today · ${kpis.overdueTasks} overdue`, icon: ClipboardList, color: 'violet' },
+    { to: '/finances', label: 'Net income', value: formatCurrency(net, settings?.currency), detail: `${formatCurrency(netMonth, settings?.currency)} this month`, icon: DollarSign, color: 'blue' },
+  ] : [];
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold text-[#1C241E] tracking-tight truncate">
-            {settings?.name || 'My Barn'}
-          </h1>
-          <p className="text-xs sm:text-sm text-stone-600">
-            Daily barn overview, litters &amp; kits, schedules, and financial pulse.
-          </p>
-        </div>
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
-          <Link
-            to="/rabbits?new=1"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs sm:text-sm font-semibold shadow-xs"
-          >
-            <Plus className="w-4 h-4 shrink-0" /> Add Rabbit
-          </Link>
-          <Link
-            to="/litters"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] text-[#1B4332] text-xs sm:text-sm font-bold"
-          >
-            <Baby className="w-4 h-4 shrink-0" /> Litters ({kpis.activeLitters})
-          </Link>
-          <Link
-            to="/litters?new=1"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
-          >
-            <Baby className="w-4 h-4 text-[#1B4332] shrink-0" /> Breed Pair
-          </Link>
-          <Link
-            to="/ocr-import"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
-          >
-            <ScanLine className="w-4 h-4 text-[#1B4332] shrink-0" /> OCR / PDF
-          </Link>
-          <Link
-            to="/deliveries"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
-          >
-            <Truck className="w-4 h-4 text-[#1B4332] shrink-0" /> Routes
-          </Link>
-          <Link
-            to="/barn"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
-          >
-            <Grid className="w-4 h-4 text-[#1B4332] shrink-0" /> Cages &amp; Feed
-          </Link>
-          <Link
-            to="/cage-cards"
-            className="hidden sm:inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-[#1C241E] text-xs sm:text-sm font-semibold"
-          >
-            <QrCode className="w-4 h-4 text-[#1B4332] shrink-0" /> Scan / Cards
-          </Link>
-        </div>
+    <div className="overview">
+      <div className="overview-heading">
+        <h1 className="overview-title">{terms.programLabel} overview</h1>
+        <time dateTime={today} className="overview-date">
+          <CalendarDays size={16} /> {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+        </time>
       </div>
 
-      {/* Meat Withdrawal Alerts */}
-      {data.withdrawalAlerts.length > 0 && (
-        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-          <div className="text-sm">
-            <div className="font-semibold text-amber-900">Active Medication Withdrawal Alerts</div>
-            <div className="mt-1 space-y-1 text-amber-800">
-              {data.withdrawalAlerts.map((a) => (
-                <div key={a.id}>
-                  <Link to={`/rabbits/${a.rabbitId}`} className="font-semibold underline">
-                    {a.rabbitName} ({a.rabbitTattoo || 'No tattoo'})
-                  </Link>{' '}
-                  — {a.medication} (clear after <strong>{a.clearDate}</strong>)
-                </div>
-              ))}
-            </div>
+      <section className="rabbit-hero overview-hero">
+        <div className="rabbit-hero-copy">
+          <h2>{settings?.name || `My ${terms.programLabel}`}</h2>
+          <p>Manage your herd, plan your next litter, and keep up with the barn.</p>
+          <div className="overview-actions">
+            <Link to="/rabbits?new=1" className="workspace-button hero-primary"><Plus size={17} /> Add {terms.animalSingular.toLowerCase()}</Link>
+            <Link to="/litters?new=1" className="workspace-button hero-secondary"><Baby size={17} /> Record breeding</Link>
           </div>
+        </div>
+      </section>
+
+      {error && (
+        <div className="rounded-xl bg-red-50 border border-red-200 text-red-900 px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2" role="alert">
+          {error}
+          <button type="button" className="workspace-button" onClick={() => void load()}>Refresh overview</button>
         </div>
       )}
+      {loading && <p className="py-6 text-sm text-stone-600" role="status">Loading your overview…</p>}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <Link to="/rabbits" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
-          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
-            <span className="truncate">Active Herd</span>
-            <RabbitIcon className="w-4 h-4 text-[#1B4332] shrink-0" />
-          </div>
-          <div className="mt-1.5 text-2xl sm:text-3xl font-bold text-[#1C241E]">{kpis.activeRabbits}</div>
-          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">
-            {kpis.activeBucks}B • {kpis.activeDoes}D • {kpis.forSaleCount} Sale
-          </div>
-        </Link>
-
-        <Link to="/litters" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
-          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
-            <span className="truncate">Litters &amp; Kits</span>
-            <Baby className="w-4 h-4 text-[#1B4332] shrink-0" />
-          </div>
-          <div className="mt-1.5 text-2xl sm:text-3xl font-bold text-[#1C241E]">{kpis.activeLitters}</div>
-          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">{kpis.growingKits} kits growing</div>
-        </Link>
-
-        <Link to="/tasks" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
-          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
-            <span className="truncate">Barn Tasks</span>
-            <CalendarCheck className="w-4 h-4 text-[#1B4332] shrink-0" />
-          </div>
-          <div className="mt-1.5 text-2xl sm:text-3xl font-bold text-[#1C241E]">
-            {kpis.overdueTasks + kpis.dueTodayTasks}
-          </div>
-          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">
-            {kpis.overdueTasks > 0 ? (
-              <span className="text-red-600 font-semibold">{kpis.overdueTasks} overdue</span>
-            ) : (
-              '0 overdue'
-            )}{' '}
-            • {kpis.dueTodayTasks} today
-          </div>
-        </Link>
-
-        <Link to="/finances" className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 hover:border-[#1B4332] transition min-w-0">
-          <div className="flex items-center justify-between text-stone-500 text-[11px] sm:text-xs font-semibold uppercase tracking-wide gap-1">
-            <span className="truncate">Net Profit</span>
-            <DollarSign className="w-4 h-4 text-[#1B4332] shrink-0" />
-          </div>
-          <div
-            className={`mt-1.5 text-xl sm:text-3xl font-bold truncate ${
-              kpis.totalIncomeCents - kpis.totalExpenseCents >= 0 ? 'text-emerald-700' : 'text-red-600'
-            }`}
-          >
-            {formatCurrency(kpis.totalIncomeCents - kpis.totalExpenseCents, settings?.currency)}
-          </div>
-          <div className="mt-1 text-[11px] sm:text-xs text-stone-500 truncate">
-            Month: {formatCurrency(netMonth, settings?.currency)}
-          </div>
-        </Link>
-      </div>
-
-      {/* Main 2-column Grid */}
-      <div className="grid lg:grid-cols-5 gap-6">
-        {/* Upcoming Tasks */}
-        <section className="lg:col-span-3 bg-white rounded-2xl border border-[#E5E2D8] p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="font-bold text-base text-[#1C241E]">Upcoming Barn Schedule (Next 14 Days)</h2>
-            <Link to="/tasks" className="text-xs font-semibold text-[#1B4332] hover:underline">
-              View all →
-            </Link>
-          </div>
-          {data.upcomingTasks.length === 0 ? (
-            <div className="py-8 text-center text-stone-500 text-sm">
-              <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
-              All caught up! No pending chores in the next 14 days.
-            </div>
-          ) : (
-            <div className="divide-y divide-stone-100">
-              {data.upcomingTasks.map((t) => {
-                const isOverdue = t.dueDate < today;
-                const isToday = t.dueDate === today;
-                return (
-                  <div key={t.id} className="py-3 flex items-start gap-3">
-                    <button
-                      onClick={() => completeTask(t.id)}
-                      className="mt-0.5 text-stone-400 hover:text-emerald-600 cursor-pointer"
-                      title="Mark complete"
-                    >
-                      <Circle className="w-5 h-5" />
-                    </button>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-[#1C241E]">{t.title}</div>
-                      {t.notes && <div className="text-xs text-stone-500 mt-0.5 truncate">{t.notes}</div>}
-                    </div>
-                    <span
-                      className={`shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${
-                        isOverdue
-                          ? 'bg-red-100 text-red-700'
-                          : isToday
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-stone-100 text-stone-600'
-                      }`}
-                    >
-                      {isToday ? 'Today' : t.dueDate}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Active Litters & Quick Tools */}
-        <section className="lg:col-span-2 space-y-6">
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-bold text-base text-[#1C241E]">Active Litters</h2>
-              <Link to="/litters" className="text-xs font-semibold text-[#1B4332] hover:underline">
-                Manage →
-              </Link>
-            </div>
-            {data.activeLitters.length === 0 ? (
-              <p className="text-sm text-stone-500 py-4 text-center">No active breedings or litters yet.</p>
-            ) : (
-              <div className="space-y-3">
-                {data.activeLitters.map((l) => (
-                  <Link
-                    key={l.id}
-                    to={`/litters/${l.id}`}
-                    className="block p-3 rounded-xl border border-stone-200 hover:border-[#1B4332] transition"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-sm text-[#1C241E]">
-                        {l.code} • {l.breed || 'Litter'}
-                      </span>
-                      <span className="text-[11px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
-                        {l.status}
-                      </span>
-                    </div>
-                    <div className="text-xs text-stone-600 mt-1">
-                      {l.sireNameSnapshot || 'Unknown Sire'} × {l.damNameSnapshot || 'Unknown Dam'}
-                    </div>
-                    <div className="text-xs text-stone-500 mt-1 flex items-center justify-between">
-                      <span>
-                        {l.kindleDate ? `Kindled ${l.kindleDate}` : `Due ${l.expectedDueDate || '—'}`}
-                      </span>
-                      <span>
-                        {l.kindleDate ? `${l.aliveCount ?? l.bornAlive} kits` : `Cage ${l.cage || '—'}`}
-                      </span>
-                    </div>
-                  </Link>
-                ))}
+      {data && kpis && (
+        <>
+          {data.withdrawalAlerts.length > 0 && (
+            <section className="rounded-xl bg-amber-50 border border-amber-200 p-4 flex gap-3" aria-labelledby="withdrawal-heading">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
+              <div className="text-sm">
+                <h2 id="withdrawal-heading" className="font-semibold text-amber-900">Medication withdrawal alerts</h2>
+                <ul className="mt-1 space-y-1 text-amber-900">
+                  {data.withdrawalAlerts.map((alert) => (
+                    <li key={alert.id}>
+                      <Link to={`/rabbits/${alert.rabbitId}`} className="font-semibold underline">{alert.rabbitName}{alert.rabbitTattoo && ` (${alert.rabbitTattoo})`}</Link>
+                      {' · '}{alert.medication} · Clears after {shortDate(alert.clearDate)}
+                    </li>
+                  ))}
+                </ul>
               </div>
-            )}
-          </div>
+            </section>
+          )}
 
-          <div className="bg-[#1B4332] text-white rounded-2xl p-5 space-y-3">
-            <div className="flex items-center gap-2 font-bold text-sm">
-              <Award className="w-4 h-4 text-[#D8F3DC]" />
-              <span>ARBA Show & Genetics Tools</span>
-            </div>
-            <p className="text-xs text-[#D8F3DC]/90 leading-relaxed">
-              You have <strong>{kpis.totalLegs}</strong> ARBA legs logged. Run a test mating to check Wright&apos;s COI % and coat color Punnett probabilities before pairing.
-            </p>
-            <div className="flex gap-2 pt-1">
-              <Link
-                to="/pedigrees"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D8F3DC] text-[#1B4332] text-xs font-bold"
-              >
-                <GitFork className="w-3.5 h-3.5" /> Test-Mate Lab
+          <section aria-label="Rabbitry statistics" className="overview-stat-grid">
+            {stats.map(({ to, label, value, detail, icon: Icon, color }) => (
+              <Link key={to} to={to} className="overview-stat">
+                <div className="overview-stat-top"><span className={`overview-icon ${color}`}><Icon size={19} /></span><ArrowUpRight size={17} /></div>
+                <div className="overview-stat-label">{label}</div>
+                <div className="overview-stat-value">{value}</div>
+                <div className="overview-stat-detail">{detail}</div>
               </Link>
-              <Link
-                to="/shows"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 text-white text-xs font-semibold"
-              >
-                <Award className="w-3.5 h-3.5" /> Leg Tracker
-              </Link>
+            ))}
+          </section>
+
+          <div className="overview-detail-grid">
+            <div className="overview-stack">
+              <section className="overview-panel" aria-labelledby="schedule-heading">
+                <div className="overview-panel-heading">
+                  <div><h2 id="schedule-heading">Barn schedule</h2><p>Overdue and coming up in the next 14 days</p></div>
+                  <Link to="/tasks" className="overview-text-link">All tasks <ArrowRight size={15} /></Link>
+                </div>
+                {data.upcomingTasks.length === 0 ? (
+                  <div className="overview-empty"><CheckCircle2 size={24} /><p>You're caught up. No tasks due in the next 14 days.</p></div>
+                ) : (
+                  <ul className="overview-rows">
+                    {data.upcomingTasks.map((task) => (
+                      <li key={task.id} className="overview-task">
+                        <button type="button" className="overview-task-check" disabled={pendingTask !== null}
+                          aria-label={`Complete ${task.title}`} onClick={() => void completeTask(task.id)}><Circle size={21} /></button>
+                        <div className="min-w-0">
+                          <div className="overview-row-title">{task.title}</div>
+                          {task.notes && <div className="overview-row-detail truncate" title={task.notes}>{task.notes}</div>}
+                          {(task.litterId || task.rabbitId) && (
+                            <Link className="overview-record-link" to={task.litterId ? `/litters/${task.litterId}` : `/rabbits/${task.rabbitId}`}>
+                              {task.litterId ? task.litterCode || 'View litter' : task.rabbitName || 'View animal'}
+                            </Link>
+                          )}
+                        </div>
+                        <time dateTime={task.dueDate} className={`overview-tag ${task.dueDate < today ? 'overdue' : task.dueDate === today ? 'due-today' : ''}`}>
+                          {task.dueDate === today ? 'Today' : shortDate(task.dueDate)}
+                        </time>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="overview-panel" aria-labelledby="litter-heading">
+                <div className="overview-panel-heading">
+                  <div><h2 id="litter-heading">Active litters</h2><p>Pairings, due dates, and new arrivals</p></div>
+                  <Link to="/litters" className="overview-text-link">All litters <ArrowRight size={15} /></Link>
+                </div>
+                {data.activeLitters.length === 0 ? (
+                  <div className="overview-empty"><Baby size={24} /><p>Record a breeding to start tracking a litter.</p></div>
+                ) : (
+                  <ul className="overview-rows">
+                    {data.activeLitters.map((litter) => (
+                      <li key={litter.id}>
+                        <Link to={`/litters/${litter.id}`} className="overview-litter">
+                          <span className="overview-icon wheat"><Baby size={18} /></span>
+                          <div className="min-w-0">
+                            <div className="overview-row-title">{litter.code}{litter.breed && ` · ${litter.breed}`}</div>
+                            <div className="overview-row-detail">{litter.sireNameSnapshot || 'Unknown sire'} × {litter.damNameSnapshot || 'Unknown dam'}</div>
+                          </div>
+                          <span className="overview-tag">
+                            {litter.kindleDate ? `${litter.aliveCount ?? litter.bornAlive} alive` : litter.expectedDueDate ? `Due ${shortDate(litter.expectedDueDate)}` : litter.status}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             </div>
+
+            <section className="overview-panel overview-tools" aria-labelledby="tools-heading">
+              <div className="overview-panel-heading"><h2 id="tools-heading">Quick tools</h2></div>
+              <ul className="overview-rows">
+                {[...quickLinks, { to: '/shows', label: 'Shows & Legs', detail: `${kpis.totalLegs} ARBA ${kpis.totalLegs === 1 ? 'leg' : 'legs'} logged`, icon: Award, color: 'wheat' }].map(({ to, label, detail, icon: Icon, color }) => (
+                  <li key={to}>
+                    <Link to={to} className="overview-tool">
+                      <span className={`overview-icon ${color}`}><Icon size={18} /></span>
+                      <div className="min-w-0"><div className="overview-row-title">{label}</div><div className="overview-row-detail">{detail}</div></div>
+                      <ArrowRight size={16} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
           </div>
-        </section>
-      </div>
+        </>
+      )}
     </div>
   );
 }

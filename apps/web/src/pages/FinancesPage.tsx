@@ -140,7 +140,7 @@ export function FinancesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#1C241E]">Finances & Contacts CRM</h1>
+        <h1 className="text-2xl font-bold text-[#1C241E]">Finances & Contacts</h1>
         <p className="text-sm text-stone-600">
           Track rabbitry revenue, feed & show expenses, per-breeder profitability, and buyer/supplier contacts.
         </p>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { BookOpen, CheckCircle2, HelpCircle, Lightbulb, Search, Sparkles, X } from 'lucide-react';
 import {
@@ -10,12 +10,19 @@ import {
 interface HelpDrawerProps {
   open: boolean;
   onClose: () => void;
+  footer?: React.ReactNode;
 }
 
-export function HelpDrawer({ open, onClose }: HelpDrawerProps) {
+export function HelpDrawer({ open, onClose, footer }: HelpDrawerProps) {
   const { pathname } = useLocation();
   const [tab, setTab] = useState<'page' | 'all' | 'changelog'>('page');
   const [search, setSearch] = useState('');
+
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (open && !dialog.current?.open) dialog.current?.showModal();
+  }, [open]);
 
   if (!open) return null;
 
@@ -33,15 +40,15 @@ export function HelpDrawer({ open, onClose }: HelpDrawerProps) {
   });
 
   return (
-    <div className="no-print fixed inset-0 z-50 flex justify-end">
-      <div className="fixed inset-0 bg-black/45" onClick={onClose} />
-      <aside className="relative w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-[#E5E2D8]">
+    <dialog ref={dialog} className="workspace-help no-print" aria-labelledby="workspace-help-title" onCancel={onClose}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="bg-white h-full flex flex-col">
         {/* Header */}
         <div className="px-5 py-4 bg-[#1B4332] text-white flex items-center justify-between">
           <div className="flex items-center gap-2">
             <HelpCircle className="w-5 h-5 text-[#D8F3DC]" />
             <div>
-              <h2 className="font-bold text-base leading-tight">RabbitTree Help &amp; Guides</h2>
+              <h2 id="workspace-help-title" className="font-bold text-base leading-tight">RabbitTree Help &amp; Guides</h2>
               <p className="text-[11px] text-[#B7E4C7]">Step-by-step help for every tool</p>
             </div>
           </div>
@@ -194,6 +201,7 @@ export function HelpDrawer({ open, onClose }: HelpDrawerProps) {
           )}
         </div>
 
+        {footer && <div className="px-4 py-3 border-t border-stone-200">{footer}</div>}
         {/* Footer */}
         <div className="p-4 border-t border-stone-200 bg-stone-50 flex items-center justify-between gap-2">
           <Link
@@ -211,7 +219,7 @@ export function HelpDrawer({ open, onClose }: HelpDrawerProps) {
             Feature Showcase →
           </Link>
         </div>
-      </aside>
-    </div>
+      </div>
+    </dialog>
   );
 }

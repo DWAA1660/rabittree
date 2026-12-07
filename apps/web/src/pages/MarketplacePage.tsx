@@ -238,25 +238,25 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Rabbits For Sale Marketplace</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Marketplace</h1>
           <p className="text-sm text-stone-600">
-            Browse available breeding stock, show prospects, and meat stock listed by RabbitTree breeders — cleanly separated from community posts.
+            Find breeding stock and show prospects, then arrange local pickup or transport.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {user ? (
             <>
               <Link
-                to="/community"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E5E2D8] text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                to="/deliveries?tab=trains"
+                className="workspace-button"
               >
-                Barn Posts Feed →
+                <Truck size={16} /> Find transport
               </Link>
               <button
                 onClick={openNewListingModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+                className="workspace-button workspace-button-primary"
               >
-                <Plus className="w-4 h-4" /> List a Rabbit For Sale
+                <Plus size={16} /> List an animal
               </button>
             </>
           ) : (
@@ -272,7 +272,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         {/* Left Breed Groups Sidebar */}
-        <aside className="lg:col-span-3 space-y-4">
+        <aside className="hidden lg:block lg:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm text-[#1C241E] flex items-center gap-1.5">
@@ -347,10 +347,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 <Navigation className="w-3.5 h-3.5 shrink-0" />
                 {hasActiveBuyerFilter ? (
                   <span>
-                    Deliverable to <strong>{buyerCity}</strong> (within {buyerMaxMiles} mi — Local Pickup &amp; Matching Routes)
+                    Local pickups and route stops within {buyerMaxMiles} mi of <strong>{buyerCity}</strong>
                   </span>
                 ) : (
-                  <span>Browse Nationwide — or enter your town to find local pickup &amp; delivery routes reaching you</span>
+                  <span>Enter your town to find local pickup or a route that reaches you.</span>
                 )}
               </div>
               <div className="flex items-center gap-1.5">
@@ -374,13 +374,13 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex-1 min-w-[200px]">
+              <div className="flex-1 min-w-[min(100%,180px)]">
                 <VerifiedPlaceInput
                   kind="city"
                   publicSearch={!user}
                   value={buyerCity}
                   verified={buyerCityVerified}
-                  placeholder="Enter your town to match local pickup & routes..."
+                  placeholder="Search your town"
                   onChange={(res) => {
                     setBuyerCity(res.value);
                     setBuyerCityVerified(res.verified);
@@ -421,6 +421,16 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               />
             </div>
             <select
+              aria-label="Breed"
+              className="lg:hidden max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white"
+              value={selectedBreed}
+              onChange={(event) => setSelectedBreed(event.target.value)}
+            >
+              <option value="all">All breeds</option>
+              {data.breeds.map(({ breed }) => <option key={breed} value={breed}>{breed}</option>)}
+            </select>
+            <select
+              aria-label="Species"
               value={speciesFilter}
               onChange={(e) => setSpeciesFilter(e.target.value as 'all' | Species)}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
@@ -430,6 +440,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               <option value="cavy">🐹 Cavies</option>
             </select>
             <select
+              aria-label="Sex"
               value={sex}
               onChange={(e) => setSex(e.target.value)}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
@@ -447,6 +458,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               className="w-28 px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
             />
             <select
+              aria-label="Sort listings"
               value={sort}
               onChange={(e) => setSort(e.target.value)}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
@@ -620,7 +632,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             <div className="text-[11px] text-stone-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               {r.availableRoutes[0]?.buyerPickupCity ? (
                                 <span className="text-emerald-900 font-semibold">
-                                  Pickup: {r.availableRoutes[0].buyerPickupCity.split(',')[0]}
+                                  Collect from driver: {r.availableRoutes[0].buyerPickupCity.split(',')[0]}
                                   {r.availableRoutes[0].buyerDistanceMiles !== null &&
                                   r.availableRoutes[0].buyerDistanceMiles !== undefined
                                     ? ` (${r.availableRoutes[0].buyerDistanceMiles} mi)`
@@ -651,7 +663,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             <span className="inline-flex items-center gap-1.5">
                               <Truck className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                               {r.effectiveRouteMeetMiles === 0 ? (
-                                <span>Local pickup only (0 mi to routes)</span>
+                                <span>Local pickup only</span>
                               ) : (
                                 <span>
                                   <strong>0 open routes</strong> within{' '}
@@ -834,7 +846,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                    Your Selling / Drop-Off Town (used to match nearby delivery routes)
+                    Seller town for local pickup and driver matches
                   </label>
                   <VerifiedPlaceInput
                     kind="city"
@@ -856,7 +868,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Listing Description &amp; Pickup Info</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Listing description and handoff details</label>
                 <textarea
                   rows={3}
                   placeholder="Temperament, show potential, pedigree availability, show/transport options..."

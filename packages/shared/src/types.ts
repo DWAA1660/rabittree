@@ -499,7 +499,8 @@ export interface RouteReservation {
   requesterSlug: string;
   requesterOwnerName: string;
   requesterPhone: string;
-  stopCity: string;
+  stopCity: string; // Driver drop-off for new reservations; older requests stored one unspecified stop
+  pickupCity: string;
   spotsRequested: number;
   rabbitSummary: string;
   status: 'pending' | 'approved' | 'declined' | 'cancelled';

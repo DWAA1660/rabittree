@@ -86,7 +86,7 @@ export function SettingsPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold text-[#1C241E]">Rabbitry &amp; Caviary Settings, QR ID &amp; Backups</h1>
+        <h1 className="text-2xl font-bold text-[#1C241E]">Workspace Settings</h1>
         <p className="text-sm text-stone-600">
           Configure species mode (Rabbits, Cavies, or Both), your RabbitTree Number &amp; QR code, pedigree branding, units, and full data exports.
         </p>
@@ -218,10 +218,11 @@ export function SettingsPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">
-              Location (Town / City — used to match Delivery Routes)
+            <label htmlFor="rabbitry-town" className="block text-xs font-semibold text-stone-700 mb-1">
+              Rabbitry town
             </label>
             <VerifiedPlaceInput
+              id="rabbitry-town"
               kind="city"
               value={form.location}
               verified={locationVerified}

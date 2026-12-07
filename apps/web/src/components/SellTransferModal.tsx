@@ -5,6 +5,7 @@ import { apiFetch } from '../lib/api';
 
 interface SellTransferModalProps {
   rabbit: Rabbit;
+  pedigreeOnly?: boolean;
   photosCount?: number;
   defaultBuyerName?: string;
   defaultBuyerEmail?: string;
@@ -15,6 +16,7 @@ interface SellTransferModalProps {
 
 export function SellTransferModal({
   rabbit,
+  pedigreeOnly = false,
   photosCount,
   defaultBuyerName = '',
   defaultBuyerEmail = '',
@@ -83,8 +85,8 @@ export function SellTransferModal({
           buyerName: mode === 'breeder' && selectedBreeder ? selectedBreeder.rabbitryName : buyerName.trim(),
           buyerEmail: mode === 'link' ? buyerEmail.trim() : '',
           salePriceCents,
-          markSold,
-          recordSaleTransaction: recordSaleTransaction && Boolean(salePriceCents && salePriceCents > 0),
+          markSold: !pedigreeOnly && markSold,
+          recordSaleTransaction: !pedigreeOnly && recordSaleTransaction && Boolean(salePriceCents && salePriceCents > 0),
           includePhotoLog,
           notes: notes.trim(),
         }),
@@ -116,7 +118,7 @@ export function SellTransferModal({
               <ArrowRightLeft className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-[#1C241E]">Sell &amp; Transfer Pedigree</h3>
+              <h3 className="font-bold text-base text-[#1C241E]">{pedigreeOnly ? 'Transfer pedigree' : 'Sell & transfer pedigree'}</h3>
               <p className="text-xs text-stone-500">
                 {rabbit.prefix ? `${rabbit.prefix} ` : ''}{rabbit.name} {rabbit.tattoo ? `(#${rabbit.tattoo})` : ''}
               </p>
@@ -304,26 +306,30 @@ export function SellTransferModal({
                   className="accent-[#1B4332]"
                 />
                 Include Rabbit Photo Log{' '}
-                {resolvedPhotosCount !== null ? `(${resolvedPhotosCount} photo${resolvedPhotosCount === 1 ? '' : 's'})` : ''} with sale transfer
+                {resolvedPhotosCount !== null ? `(${resolvedPhotosCount} photo${resolvedPhotosCount === 1 ? '' : 's'})` : ''} with the transfer
               </label>
-              <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={markSold}
-                  onChange={(e) => setMarkSold(e.target.checked)}
-                  className="accent-[#1B4332]"
-                />
-                Mark this rabbit as <strong>Sold</strong> and remove from For-Sale Marketplace
-              </label>
-              <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={recordSaleTransaction}
-                  onChange={(e) => setRecordSaleTransaction(e.target.checked)}
-                  className="accent-[#1B4332]"
-                />
-                Automatically log sale income in Finances ledger
-              </label>
+              {!pedigreeOnly && (
+                <>
+                  <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={markSold}
+                      onChange={(e) => setMarkSold(e.target.checked)}
+                      className="accent-[#1B4332]"
+                    />
+                    Mark this rabbit as <strong>Sold</strong> and remove from For-Sale Marketplace
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={recordSaleTransaction}
+                      onChange={(e) => setRecordSaleTransaction(e.target.checked)}
+                      className="accent-[#1B4332]"
+                    />
+                    Automatically log sale income in Finances ledger
+                  </label>
+                </>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">

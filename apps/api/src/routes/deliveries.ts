@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import { HANDOFF_LABELS } from '@rabbittree/shared';
 import type {
   DeliveryRoute,
   PickupHandoff,
+  PickupType,
   RouteAnnouncement,
   RouteReservation,
   RouteStop,
@@ -246,6 +248,7 @@ function mapReservation(row: any): RouteReservation {
     requesterSlug: row.requester_slug || '',
     requesterOwnerName: row.requester_owner_name || '',
     requesterPhone: row.requester_phone || '',
+    pickupCity: row.pickup_city || '',
     stopCity: row.stop_city || '',
     spotsRequested: Number(row.spots_requested || 1),
     rabbitSummary: row.rabbit_summary || '',
@@ -800,25 +803,40 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const b = req.body || {};
-    const spotsRequested = Math.max(1, Math.min(20, Number(b.spotsRequested || 1)));
+    const spotsRequested = Number(b.spotsRequested ?? 1);
+    if (!Number.isInteger(spotsRequested) || spotsRequested < 1 || spotsRequested > Math.min(20, route.total_spots - route.booked_spots)) {
+      res.status(400).json({ error: 'Choose a number of carrier spaces within the available capacity.' });
+      return;
+    }
+    const pickupCity = String(b.pickupCity || '').trim();
     const stopCity = String(b.stopCity || route.destination).trim();
+    if (b.pickupCity !== undefined) {
+      const { waypoints, isRoundTrip } = hydrateRouteRow(route);
+      const pickupIndex = waypoints.findIndex((stop) => stop.city === pickupCity);
+      const dropoffIndex = waypoints.map((stop) => stop.city).lastIndexOf(stopCity);
+      if (pickupIndex < 0 || dropoffIndex < 0 || (!isRoundTrip && pickupIndex > dropoffIndex)) {
+        res.status(400).json({ error: 'Choose two stops on this route. On a one-way trip, the driver must pick up before or at the drop-off stop.' });
+        return;
+      }
+    }
     const rabbitSummary = String(b.rabbitSummary || '').trim();
     const notes = String(b.notes || '').trim();
     const id = newId('res');
     const now = new Date().toISOString();
+    const stopDetails = pickupCity ? `Driver pickup: ${pickupCity}. Driver drop-off: ${stopCity}.` : `Requested stop: ${stopCity}.`;
+    const dmBody = `[Transport request — ${route.title}] ${spotsRequested} carrier space(s)${rabbitSummary ? ` for ${rabbitSummary}` : ''}. ${stopDetails}${notes ? ` Note: ${notes}` : ''}`;
 
-    db.prepare(`
-      INSERT INTO route_reservations (
-        id, route_id, requester_user_id, stop_city, spots_requested, rabbit_summary, status, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
-    `).run(id, route.id, uid, stopCity, spotsRequested, rabbitSummary, notes, now, now);
-
-    // Automatically notify the driver in Direct Messages
-    const dmBody = `[Spot Request — ${route.title}] Requested ${spotsRequested} carrier hole(s) at ${stopCity}${rabbitSummary ? ` (${rabbitSummary})` : ''}.${notes ? ` Note: ${notes}` : ''}`;
-    db.prepare(`
-      INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(newId('msg'), uid, route.user_id, dmBody, now);
+    db.transaction(() => {
+      db.prepare(`
+        INSERT INTO route_reservations (
+          id, route_id, requester_user_id, stop_city, pickup_city, spots_requested, rabbit_summary, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+      `).run(id, route.id, uid, stopCity, pickupCity, spotsRequested, rabbitSummary, notes, now, now);
+      db.prepare(`
+        INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(newId('msg'), uid, route.user_id, dmBody, now);
+    })();
 
     const row = db.prepare(`
       SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
@@ -859,31 +877,40 @@ export function createDeliveriesRouter(db: DB): Router {
       return;
     }
 
+    if (existing.status !== 'approved' && nextStatus === 'approved' && route.booked_spots + existing.spots_requested > route.total_spots) {
+      res.status(409).json({ error: 'There are not enough open carrier spaces to approve this request.' });
+      return;
+    }
+
     const now = new Date().toISOString();
-    db.prepare('UPDATE route_reservations SET status = ?, updated_at = ? WHERE id = ?')
-      .run(nextStatus, now, existing.id);
+    db.transaction(() => {
+      db.prepare('UPDATE route_reservations SET status = ?, updated_at = ? WHERE id = ?')
+        .run(nextStatus, now, existing.id);
 
-    // Sync booked_spots delta on route
-    if (existing.status !== 'approved' && nextStatus === 'approved') {
-      db.prepare('UPDATE delivery_routes SET booked_spots = booked_spots + ? WHERE id = ?')
-        .run(existing.spots_requested, route.id);
-    } else if (existing.status === 'approved' && nextStatus !== 'approved') {
-      db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - ?) WHERE id = ?')
-        .run(existing.spots_requested, route.id);
-    }
+      // Sync booked_spots delta on route
+      if (existing.status !== 'approved' && nextStatus === 'approved') {
+        db.prepare('UPDATE delivery_routes SET booked_spots = booked_spots + ? WHERE id = ?')
+          .run(existing.spots_requested, route.id);
+      } else if (existing.status === 'approved' && nextStatus !== 'approved') {
+        db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - ?) WHERE id = ?')
+          .run(existing.spots_requested, route.id);
+      }
 
-    // Notify the other party via Direct Message
-    if (existing.status !== nextStatus) {
-      const recipientId = isDriver ? existing.requester_user_id : route.user_id;
-      const statusText =
-        nextStatus === 'approved'
-          ? `Your reservation for ${existing.spots_requested} hole(s) at ${existing.stop_city} was APPROVED!`
-          : nextStatus === 'declined'
-            ? `Your reservation request at ${existing.stop_city} was declined.`
-            : `Reservation for ${existing.spots_requested} hole(s) at ${existing.stop_city} was cancelled.`;
-      db.prepare('INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(newId('msg'), uid, recipientId, `[Route Update — ${route.title}] ${statusText}`, now);
-    }
+      // Notify the other party via Direct Message
+      if (existing.status !== nextStatus) {
+        const recipientId = isDriver ? existing.requester_user_id : route.user_id;
+        const stops = existing.pickup_city ? `from ${existing.pickup_city} to ${existing.stop_city}` : `at ${existing.stop_city}`;
+        const statusText =
+          nextStatus === 'approved'
+            ? `Your reservation for ${existing.spots_requested} carrier space(s) ${stops} was APPROVED!`
+            : nextStatus === 'declined'
+              ? `Your reservation request ${stops} was declined.`
+              : `Reservation for ${existing.spots_requested} carrier space(s) ${stops} was cancelled.`;
+        db.prepare('INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(newId('msg'), uid, recipientId, `[Route Update — ${route.title}] ${statusText}`, now);
+      }
+
+    })();
 
     const updated = db.prepare(`
       SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
@@ -985,73 +1012,82 @@ export function createDeliveriesRouter(db: DB): Router {
       const rab = db.prepare('SELECT name, price_cents FROM rabbits WHERE id = ? AND user_id = ?').get(b.rabbitId, uid) as any;
       if (rab) {
         rabbitName = rab.name;
-        if (!priceCents && rab.price_cents) priceCents = Number(rab.price_cents);
+        if (b.priceCents === undefined && b.pickupType !== 'incoming_pickup' && rab.price_cents) priceCents = Number(rab.price_cents);
       }
     }
 
     const id = newId('pku');
     const now = new Date().toISOString();
+    const taskId = newId('tsk');
+    const pickupType: PickupType = b.pickupType || 'barn_pickup';
+    if (!Object.hasOwn(HANDOFF_LABELS, pickupType)) {
+      res.status(400).json({ error: 'Choose a valid handoff type.' });
+      return;
+    }
+    if (b.routeId) {
+      const route = db.prepare('SELECT booked_spots, total_spots, status FROM delivery_routes WHERE id = ? AND user_id = ?').get(b.routeId, uid);
+      if (!route || route.booked_spots >= route.total_spots || ['completed', 'cancelled'].includes(route.status)) {
+        res.status(400).json({ error: 'Choose one of your routes with available carrier space.' });
+        return;
+      }
+    }
+    const contactRole = pickupType === 'incoming_pickup' ? 'Seller' : 'Buyer';
     const depositCents = Number(b.depositCents || 0);
     const paidInFull = b.paidInFull ? 1 : priceCents > 0 && depositCents >= priceCents ? 1 : 0;
 
-    db.prepare(`
-      INSERT INTO pickup_handoffs (
-        id, user_id, route_id, rabbit_id, contact_id, contact_name, contact_phone,
-        pickup_type, scheduled_date, time_window, location, price_cents, deposit_cents,
-        paid_in_full, pedigree_ready, tattoo_checked, carrier_ready, status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      uid,
-      b.routeId || null,
-      b.rabbitId || null,
-      b.contactId || null,
-      contactName || 'Buyer',
-      contactPhone,
-      b.pickupType || 'barn_pickup',
-      String(b.scheduledDate),
-      String(b.timeWindow || ''),
-      String(b.location || ''),
-      priceCents,
-      depositCents,
-      paidInFull,
-      b.pedigreeReady ? 1 : 0,
-      b.tattooChecked ? 1 : 0,
-      b.carrierReady ? 1 : 0,
-      b.status || 'scheduled',
-      String(b.notes || ''),
-      now
-    );
+    db.transaction(() => {
+      // Add reminder task for Calendar Sync
+      const taskTitle = `${HANDOFF_LABELS[pickupType]} · ${rabbitName || contactName || contactRole}`;
 
-    // Increment booked_spots on linked route if applicable
-    if (b.routeId) {
-      db.prepare('UPDATE delivery_routes SET booked_spots = booked_spots + 1 WHERE id = ? AND user_id = ?')
-        .run(b.routeId, uid);
-    }
+      db.prepare(`
+        INSERT INTO tasks (id, user_id, title, category, due_date, status, priority, recurrence, rabbit_id, notes, created_at)
+        VALUES (?, ?, ?, 'delivery', ?, 'pending', 'high', 'none', ?, ?, ?)
+      `).run(
+        taskId,
+        uid,
+        taskTitle,
+        String(b.scheduledDate),
+        b.rabbitId || null,
+        `${b.timeWindow ? `${b.timeWindow} • ` : ''}${b.location || ''}`,
+        now
+      );
 
-    // Add reminder task for Calendar Sync
-    const taskTitle = `${
-      b.pickupType === 'show_pickup'
-        ? 'Show Pickup'
-        : b.pickupType === 'route_delivery'
-          ? 'Route Delivery'
-          : b.pickupType === 'incoming_pickup'
-            ? 'Incoming Rabbit Pickup'
-            : 'Barn Pickup'
-    }: ${rabbitName || 'Rabbit'} (${contactName || 'Buyer'})`;
+      db.prepare(`
+        INSERT INTO pickup_handoffs (
+          id, user_id, route_id, rabbit_id, contact_id, contact_name, contact_phone,
+          pickup_type, scheduled_date, time_window, location, price_cents, deposit_cents,
+          paid_in_full, pedigree_ready, tattoo_checked, carrier_ready, status, notes, created_at, task_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        uid,
+        b.routeId || null,
+        b.rabbitId || null,
+        b.contactId || null,
+        contactName || contactRole,
+        contactPhone,
+        pickupType,
+        String(b.scheduledDate),
+        String(b.timeWindow || ''),
+        String(b.location || ''),
+        priceCents,
+        depositCents,
+        paidInFull,
+        b.pedigreeReady ? 1 : 0,
+        b.tattooChecked ? 1 : 0,
+        b.carrierReady ? 1 : 0,
+        b.status || 'scheduled',
+        String(b.notes || ''),
+        now,
+        taskId
+      );
 
-    db.prepare(`
-      INSERT INTO tasks (id, user_id, title, category, due_date, status, priority, recurrence, rabbit_id, notes, created_at)
-      VALUES (?, ?, ?, 'delivery', ?, 'pending', 'high', 'none', ?, ?, ?)
-    `).run(
-      newId('tsk'),
-      uid,
-      taskTitle,
-      String(b.scheduledDate),
-      b.rabbitId || null,
-      `${b.timeWindow ? `${b.timeWindow} • ` : ''}${b.location || ''}`,
-      now
-    );
+      // Increment booked_spots on linked route if applicable
+      if (b.routeId) {
+        db.prepare('UPDATE delivery_routes SET booked_spots = booked_spots + 1 WHERE id = ? AND user_id = ?')
+          .run(b.routeId, uid);
+      }
+    })();
 
     const row = db.prepare(`
       SELECT p.*, r.name as rabbit_name, r.tattoo as rabbit_tattoo, rt.title as route_title
@@ -1075,87 +1111,135 @@ export function createDeliveriesRouter(db: DB): Router {
     const b = req.body || {};
     const completeAndRecordSale = Boolean(b.completeAndRecordSale);
     const nextStatus = completeAndRecordSale ? 'completed' : b.status ?? existing.status;
-    const nextPaidInFull = completeAndRecordSale
-      ? 1
-      : b.paidInFull === undefined
-        ? existing.paid_in_full
-        : b.paidInFull
-          ? 1
-          : 0;
-
-    db.prepare(`
-      UPDATE pickup_handoffs SET
-        route_id = ?, rabbit_id = ?, contact_name = ?, contact_phone = ?,
-        pickup_type = ?, scheduled_date = ?, time_window = ?, location = ?,
-        price_cents = ?, deposit_cents = ?, paid_in_full = ?,
-        pedigree_ready = ?, tattoo_checked = ?, carrier_ready = ?,
-        status = ?, notes = ?
-      WHERE id = ? AND user_id = ?
-    `).run(
-      b.routeId !== undefined ? b.routeId : existing.route_id,
-      b.rabbitId !== undefined ? b.rabbitId : existing.rabbit_id,
-      b.contactName ?? existing.contact_name,
-      b.contactPhone ?? existing.contact_phone,
-      b.pickupType ?? existing.pickup_type,
-      b.scheduledDate ?? existing.scheduled_date,
-      b.timeWindow ?? existing.time_window,
-      b.location ?? existing.location,
-      b.priceCents !== undefined ? Number(b.priceCents) : existing.price_cents,
-      b.depositCents !== undefined ? Number(b.depositCents) : existing.deposit_cents,
-      nextPaidInFull,
-      b.pedigreeReady === undefined ? existing.pedigree_ready : b.pedigreeReady ? 1 : 0,
-      b.tattooChecked === undefined ? existing.tattoo_checked : b.tattooChecked ? 1 : 0,
-      b.carrierReady === undefined ? existing.carrier_ready : b.carrierReady ? 1 : 0,
-      nextStatus,
-      b.notes ?? existing.notes,
-      existing.id,
-      uid
-    );
-
-    let createdTransfer = null;
-    if (completeAndRecordSale && existing.status !== 'completed') {
-      const now = new Date().toISOString();
-      const totalCents = b.priceCents !== undefined ? Number(b.priceCents) : Number(existing.price_cents || 0);
-      if (existing.rabbit_id && existing.pickup_type !== 'incoming_pickup') {
-        db.prepare("UPDATE rabbits SET status = 'sold', is_public_for_sale = 0, updated_at = ? WHERE id = ? AND user_id = ?")
-          .run(now, existing.rabbit_id, uid);
-        if (b.transferPedigree) {
-          try {
-            createdTransfer = createPedigreeTransferRecord(db, uid, {
-              rabbitId: existing.rabbit_id,
-              buyerName: b.contactName ?? existing.contact_name,
-              buyerEmail: b.buyerEmail || '',
-              recipientUserId: b.recipientUserId || null,
-              salePriceCents: totalCents > 0 ? totalCents : null,
-              markSold: true,
-              recordSaleTransaction: false, // already recorded below
-              notes: `Transferred via ${existing.pickup_type.replace('_', ' ')} on ${existing.scheduled_date}`,
-            });
-          } catch {
-            createdTransfer = null;
-          }
-        }
-      }
-      if (totalCents > 0) {
-        const txType = existing.pickup_type === 'incoming_pickup' ? 'expense' : 'income';
-        const txCat = existing.pickup_type === 'incoming_pickup' ? 'Breeding Stock Purchase' : 'Rabbit Sales';
-        db.prepare(`
-          INSERT INTO transactions (id, user_id, type, category, amount_cents, date, description, rabbit_id, contact_id, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          newId('txn'),
-          uid,
-          txType,
-          txCat,
-          totalCents,
-          existing.scheduled_date,
-          `${existing.pickup_type === 'incoming_pickup' ? 'Purchased' : 'Delivered'} (${existing.contact_name})`,
-          existing.rabbit_id || null,
-          existing.contact_id || null,
-          now
-        );
+    const nextType: PickupType = b.pickupType ?? existing.pickup_type;
+    const nextRouteId = b.routeId === undefined ? existing.route_id : b.routeId;
+    const previousBookedRoute = existing.status !== 'cancelled' ? existing.route_id : null;
+    const nextBookedRoute = nextStatus !== 'cancelled' ? nextRouteId : null;
+    if (nextBookedRoute && nextBookedRoute !== previousBookedRoute) {
+      const route = db.prepare('SELECT booked_spots, total_spots, status FROM delivery_routes WHERE id = ? AND user_id = ?').get(nextBookedRoute, uid);
+      if (!route || route.booked_spots >= route.total_spots || ['completed', 'cancelled'].includes(route.status)) {
+        res.status(400).json({ error: 'Choose one of your routes with available carrier space.' });
+        return;
       }
     }
+    if (b.pickupType !== undefined && !Object.hasOwn(HANDOFF_LABELS, nextType)) {
+      res.status(400).json({ error: 'Choose a valid handoff type.' });
+      return;
+    }
+    const nextRabbitId = b.rabbitId === undefined ? existing.rabbit_id : b.rabbitId;
+    const nextContactId = b.contactId === undefined ? existing.contact_id : b.contactId;
+    const nextDate = b.scheduledDate ?? existing.scheduled_date;
+    const nextContact = b.contactName ?? existing.contact_name;
+    const nextLocation = b.location ?? existing.location;
+    const nextTime = b.timeWindow ?? existing.time_window;
+    const nextPrice = b.priceCents === undefined ? Number(existing.price_cents) : Number(b.priceCents);
+    const nextDeposit = b.depositCents === undefined ? Number(existing.deposit_cents) : Number(b.depositCents);
+    const paymentChanged = b.priceCents !== undefined || b.depositCents !== undefined;
+    let nextPaidInFull = existing.paid_in_full;
+    if (paymentChanged && existing.status !== 'completed') nextPaidInFull = nextPrice > 0 && nextDeposit >= nextPrice ? 1 : 0;
+    if (b.paidInFull !== undefined) nextPaidInFull = b.paidInFull ? 1 : 0;
+    if (completeAndRecordSale) nextPaidInFull = 1;
+
+    let createdTransfer = null;
+    db.transaction(() => {
+      db.prepare(`
+        UPDATE pickup_handoffs SET
+          route_id = ?, rabbit_id = ?, contact_id = ?, contact_name = ?, contact_phone = ?,
+          pickup_type = ?, scheduled_date = ?, time_window = ?, location = ?,
+          price_cents = ?, deposit_cents = ?, paid_in_full = ?,
+          pedigree_ready = ?, tattoo_checked = ?, carrier_ready = ?,
+          status = ?, notes = ?
+        WHERE id = ? AND user_id = ?
+      `).run(
+        nextRouteId,
+        nextRabbitId,
+        nextContactId,
+        nextContact,
+        b.contactPhone ?? existing.contact_phone,
+        nextType,
+        nextDate,
+        nextTime,
+        nextLocation,
+        nextPrice,
+        nextDeposit,
+        nextPaidInFull,
+        b.pedigreeReady === undefined ? existing.pedigree_ready : b.pedigreeReady ? 1 : 0,
+        b.tattooChecked === undefined ? existing.tattoo_checked : b.tattooChecked ? 1 : 0,
+        b.carrierReady === undefined ? existing.carrier_ready : b.carrierReady ? 1 : 0,
+        nextStatus,
+        b.notes ?? existing.notes,
+        existing.id,
+        uid
+      );
+
+      if (previousBookedRoute !== nextBookedRoute) {
+        if (previousBookedRoute) {
+          db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - 1) WHERE id = ? AND user_id = ?').run(previousBookedRoute, uid);
+        }
+        if (nextBookedRoute) {
+          db.prepare('UPDATE delivery_routes SET booked_spots = booked_spots + 1 WHERE id = ? AND user_id = ?').run(nextBookedRoute, uid);
+        }
+      }
+      if (existing.task_id) {
+        const rabbit = nextRabbitId
+          ? db.prepare('SELECT name FROM rabbits WHERE id = ? AND user_id = ?').get(nextRabbitId, uid)
+          : null;
+        const title = `${HANDOFF_LABELS[nextType] || 'Handoff'} · ${rabbit?.name || nextContact}`;
+        const taskStatus = nextStatus === 'completed' ? 'completed' : nextStatus === 'cancelled' ? 'skipped' : null;
+        db.prepare(`
+          UPDATE tasks SET title = ?, rabbit_id = ?, due_date = ?, notes = ?,
+            status = COALESCE(?, status),
+            completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, ?) ELSE completed_at END
+          WHERE id = ? AND user_id = ?
+        `).run(title, nextRabbitId, nextDate, `${nextTime ? `${nextTime} • ` : ''}${nextLocation}`,
+          taskStatus, taskStatus, new Date().toISOString(), existing.task_id, uid);
+      }
+
+      if (completeAndRecordSale && existing.status !== 'completed') {
+        const now = new Date().toISOString();
+        const totalCents = nextPrice;
+        if (nextRabbitId && nextType !== 'incoming_pickup') {
+          db.prepare("UPDATE rabbits SET status = 'sold', is_public_for_sale = 0, updated_at = ? WHERE id = ? AND user_id = ?")
+            .run(now, nextRabbitId, uid);
+          if (b.transferPedigree) {
+            try {
+              createdTransfer = createPedigreeTransferRecord(db, uid, {
+                rabbitId: nextRabbitId,
+                buyerName: b.contactName ?? nextContact,
+                buyerEmail: b.buyerEmail || '',
+                recipientUserId: b.recipientUserId || null,
+                salePriceCents: totalCents > 0 ? totalCents : null,
+                markSold: true,
+                recordSaleTransaction: false, // already recorded below
+                notes: `Transferred via ${HANDOFF_LABELS[nextType]} on ${nextDate}`,
+              });
+            } catch {
+              createdTransfer = null;
+            }
+          }
+        }
+        if (totalCents > 0) {
+          const txType = nextType === 'incoming_pickup' ? 'expense' : 'income';
+          const txCat = nextType === 'incoming_pickup' ? 'Breeding Stock Purchase' : 'Rabbit Sales';
+          db.prepare(`
+            INSERT INTO transactions (id, user_id, type, category, amount_cents, date, description, rabbit_id, contact_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            newId('txn'),
+            uid,
+            txType,
+            txCat,
+            totalCents,
+            nextDate,
+            `${nextType === 'incoming_pickup' ? 'Purchased' : 'Delivered'} (${nextContact})`,
+            nextRabbitId || null,
+            nextContactId || null,
+            now
+          );
+        }
+      }
+
+    })();
 
     const updated = db.prepare(`
       SELECT p.*, r.name as rabbit_name, r.tattoo as rabbit_tattoo, rt.title as route_title
@@ -1169,11 +1253,20 @@ export function createDeliveriesRouter(db: DB): Router {
 
   // Delete pickup
   router.delete('/deliveries/pickups/:id', (req: AuthRequest, res) => {
-    const info = db.prepare('DELETE FROM pickup_handoffs WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
-    if (info.changes === 0) {
+    const handoff = db.prepare('SELECT task_id, route_id, status FROM pickup_handoffs WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
+    if (!handoff) {
       res.status(404).json({ error: 'Pickup not found' });
       return;
     }
+    db.transaction(() => {
+      db.prepare('DELETE FROM pickup_handoffs WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
+      if (handoff.route_id && handoff.status !== 'cancelled') {
+        db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - 1) WHERE id = ? AND user_id = ?').run(handoff.route_id, req.userId);
+      }
+      if (handoff.task_id) {
+        db.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ? AND status = 'pending'").run(handoff.task_id, req.userId);
+      }
+    })();
     res.json({ ok: true });
   });
 

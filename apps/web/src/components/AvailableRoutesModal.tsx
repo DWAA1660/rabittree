@@ -61,8 +61,8 @@ export function AvailableRoutesModal({
 }: AvailableRoutesModalProps) {
   function buildMessageDraft(rt: AvailableRouteSummary) {
     const pricePart = rabbitPriceCents ? ` (${formatCurrency(rabbitPriceCents, currency)})` : '';
-    const pickupPart = rt.buyerPickupCity ? ` to ${rt.buyerPickupCity}` : '';
-    return `Hi! I'm interested in ${rabbitName}${pricePart} and saw it can ride "${rt.title}" departing ${rt.departureDate} (drop-off: ${rt.nearestStopCity}${pickupPart}). Is it still available?`;
+    const pickupPart = rt.buyerPickupCity ? `, with buyer pickup in ${rt.buyerPickupCity}` : '';
+    return `Hi! I'm interested in ${rabbitName}${pricePart} and saw it can ride "${rt.title}" departing ${rt.departureDate} (driver pickup from the seller in ${rt.nearestStopCity}${pickupPart}). Is it still available?`;
   }
 
   return (
@@ -77,7 +77,7 @@ export function AvailableRoutesModal({
             <p className="text-xs text-stone-600 mt-0.5">
               {sellerName}
               {sellerLocation ? ` (${sellerLocation})` : ''} will drive up to{' '}
-              <strong>{effectiveRouteMeetMiles} miles</strong> to drop off at a route.
+              <strong>{effectiveRouteMeetMiles} miles</strong> to meet the driver.
               {buyerCity ? (
                 <>
                   {' '}
@@ -90,6 +90,7 @@ export function AvailableRoutesModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close available routes"
             className="p-1.5 rounded-lg hover:bg-stone-100 text-stone-500 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
@@ -110,8 +111,14 @@ export function AvailableRoutesModal({
             </div>
           ) : (
             routes.map((rt) => {
-              const reserveStop = rt.buyerPickupCity || rt.destination || rt.origin;
-              const reserveUrl = `/deliveries?tab=trains&routeId=${encodeURIComponent(rt.id)}&reserveStop=${encodeURIComponent(reserveStop)}&rabbit=${encodeURIComponent(rabbitName)}`;
+              const reserveQuery = new URLSearchParams({
+                tab: 'trains',
+                routeId: rt.id,
+                driverPickup: rt.nearestStopCity,
+                reserveStop: rt.buyerPickupCity || '',
+                rabbit: rabbitName,
+              });
+              const reserveUrl = `/deliveries?${reserveQuery}`;
               const msgUrl = `/community?tab=messages&message=${encodeURIComponent(sellerUserId)}${rabbitId ? `&rabbit=${encodeURIComponent(rabbitId)}` : ''}&draft=${encodeURIComponent(buildMessageDraft(rt))}`;
 
               return (
@@ -187,7 +194,7 @@ export function AvailableRoutesModal({
                     {rt.nearestStopCity && (
                       <div className="text-[11px] bg-white rounded-xl border border-stone-200 px-3 py-2 text-stone-700">
                         <div className="font-bold text-[#1B4332] text-[10px] uppercase tracking-wide">
-                          Seller Drop-Off Stop
+                          Driver pickup from seller
                         </div>
                         <div className="font-semibold text-[#1C241E]">
                           {rt.nearestStopCity}
@@ -202,7 +209,7 @@ export function AvailableRoutesModal({
                     {rt.buyerPickupCity && (
                       <div className="text-[11px] bg-[#EDF6F0] rounded-xl border border-[#B7E4C7] px-3 py-2 text-stone-700">
                         <div className="font-bold text-[#1B4332] text-[10px] uppercase tracking-wide flex items-center gap-1">
-                          <ArrowRight className="w-3 h-3" /> Your Pickup Stop
+                          <ArrowRight className="w-3 h-3" /> Your pickup from driver
                         </div>
                         <div className="font-semibold text-[#1C241E]">
                           {rt.buyerPickupCity}
@@ -238,15 +245,15 @@ export function AvailableRoutesModal({
                         onClick={onClose}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" /> Reserve Route Spot
+                        <ExternalLink className="w-3.5 h-3.5" /> Request transport
                       </Link>
                     ) : (
                       <Link
-                        to="/auth?mode=register"
+                        to={`/auth?mode=login&next=${encodeURIComponent(reserveUrl)}`}
                         onClick={onClose}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
                       >
-                        Sign Up to Reserve Route Spot
+                        Sign in to request transport
                       </Link>
                     )}
 

@@ -155,7 +155,7 @@ export function createRabbitsRouter(db: DB): Router {
 
   // Parse OCR text / bounding boxes (or optional Vision AI if GEMINI_API_KEY / OPENAI_API_KEY is set)
   router.post('/pedigrees/ocr-parse', async (req: AuthRequest, res) => {
-    const { rawText = '', lines, imageSize, imageDataUrl } = req.body || {};
+    const { rawText = '', lines, imageSize, imageDataUrl, cells } = req.body || {};
 
     // Optional server-side Vision AI enhancement when user configures GEMINI_API_KEY on their VPS
     const geminiKey = process.env.GEMINI_API_KEY;
@@ -223,6 +223,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       rawText: String(rawText || ''),
       lines: Array.isArray(lines) ? lines : undefined,
       imageSize: imageSize && typeof imageSize.width === 'number' ? imageSize : undefined,
+      cells: Array.isArray(cells) ? cells.slice(0, 15) : undefined,
     });
     res.json({ ...result, engine: 'local-ocr' });
   });

@@ -1,4 +1,4 @@
-import type { BreedChainStep, Sex, Species, SpeciesMode, WeightUnit } from './types.js';
+import type { PickupType, BreedChainStep, Sex, Species, SpeciesMode, WeightUnit } from './types.js';
 
 export const ARBA_BREEDS: string[] = [
   'American',
@@ -149,6 +149,13 @@ export function formatSexLabel(sex: Sex, species: Species = 'rabbit'): string {
   if (sex === 'doe') return species === 'cavy' ? 'Sow' : 'Doe';
   return 'Unknown';
 }
+
+export const HANDOFF_LABELS: Record<PickupType, string> = {
+  barn_pickup: 'Buyer pickup at my barn',
+  show_pickup: 'Meet buyer at a show',
+  route_delivery: 'Deliver or drop off',
+  incoming_pickup: 'Pick up an incoming animal',
+};
 
 export const INCOME_CATEGORIES = [
   'Rabbit Sales',

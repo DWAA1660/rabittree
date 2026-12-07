@@ -92,7 +92,7 @@ export function HealthPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#1C241E]">Health & Medical Tracker</h1>
+        <h1 className="text-2xl font-bold text-[#1C241E]">Health</h1>
         <p className="text-sm text-stone-600">
           Log treatments, vaccines, illnesses, meat withdrawal periods, and auto-schedule follow-up tasks.
         </p>

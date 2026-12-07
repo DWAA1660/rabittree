@@ -184,7 +184,7 @@ export function BarnPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Barn Cages &amp; Feed Inventory</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Cages &amp; Feed</h1>
           <p className="text-sm text-stone-600">
             Visual cage occupancy map, sanitization tracker, and feed/hay/medical supply inventory.
           </p>

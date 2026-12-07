@@ -66,7 +66,7 @@ export function PedigreesPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Pedigree Studio & Test-Mating Lab</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Pedigrees & Genetics</h1>
           <p className="text-sm text-stone-600">
             Preview projected 4-generation pedigrees, calculate Wright&apos;s Coefficient of Inbreeding (COI %), and predict kit coat colors using Punnett squares.
           </p>

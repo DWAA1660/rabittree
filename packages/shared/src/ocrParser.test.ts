@@ -59,6 +59,12 @@ describe('OCR Pedigree & Cage Card Parser', () => {
     expect(res.ancestorsFound).toBe(4);
   });
 
+  it('reads a misrecognized pound abbreviation on an unboxed cage card', () => {
+    const result = parseOcrPedigree({ rawText: 'Name: Tall Pine\nTattoo: TP12\nWeight: 15 1b 3 oz' });
+    expect(result.detectedMode).toBe('single_card');
+    expect(result.pedigree.weightGrams).toBe(6889);
+  });
+
   it('parses a spatial 3-column horizontal pedigree photo using bounding boxes', () => {
     const lines: OcrLineInput[] = [
       // Top header with Subject
@@ -150,5 +156,54 @@ describe('OCR Pedigree & Cage Card Parser', () => {
     expect(jsonRes.pedigree.name).toBe('Starlight');
     expect(jsonRes.pedigree.breederName).toBe('Blue Sky Rabbitry');
     expect(jsonRes.pedigree.sire?.name).toBe('Moonbeam');
+  });
+});
+
+describe('Separated pedigree boxes', () => {
+  const cells = [
+    { position: 'root', text: 'Meadow’s Rowan\nBuck | Tattpo: MR12\nFawn | DOB. 05/07/2026\nWeignt: —\nBreed: Flemish Giant' },
+    { position: 'S', text: 'Copper\nBuck | Tattoo: C10\nFawn | DOB: 07/24/2024\nWeght 15b 30x' },
+    { position: 'D', text: 'Buttercup\nDoe | Tattoo! B4\nFown | DOB: 12/06/2023\nWeight: 17 1h' },
+    { position: 'SS', text: 'Satellite\nBuck | Tantoo: SS3\nFawn | DOB: 02/22/2023\nWeight: 13.4. 1b' },
+    { position: 'SD', text: 'Amber\nDoe | Tattoo: A5\nSandy | BOB: 02/30/2023\nWeight 13% 1' },
+    { position: 'DS', text: 'Junior\nBuck | Tattoo: J6\nFawn | DOB: 01/03/2023' },
+    { position: 'DD', text: 'Starburst\nDoe | Tattoo: D7\nSandy | DOB: 02/10/2023' },
+    { position: 'SSS', text: 'Elder Buck\nLegs 2 | Reg: R12' },
+    { position: 'SSD', text: 'Elder Doe' },
+    { position: 'SDS', text: 'Founder Buck A' },
+    { position: 'SDD', text: 'Founder Doe A' },
+    { position: 'DSS', text: 'Founder Buck B' },
+    { position: 'DSD', text: 'Founder Doe B' },
+    { position: 'DDS', text: 'Founder Buck C' },
+    { position: 'DDD', text: 'Founder Doe C' },
+  ];
+
+  it('keeps all relationships and normalizes damaged field labels, dates, and weight units independently', () => {
+    const result = parseOcrPedigree({
+      rawText: 'Flemish Giant Rabbit Pedigree\nOriginal breeder. Meadow Rabbitry',
+      cells: [...cells].reverse(),
+    });
+    expect(result.detectedMode).toBe('boxed_pedigree');
+    expect(result.ancestorsFound).toBe(14);
+    expect(result.pedigree).toMatchObject({
+      name: 'Rowan', prefix: "Meadow's", breederName: 'Meadow Rabbitry', tattoo: 'MR12', sex: 'buck',
+      breed: 'Flemish Giant', dob: '2026-05-07', variety: 'Fawn', weightGrams: null,
+      sire: {
+        name: 'Copper', weightGrams: 6889,
+        sire: { name: 'Satellite', tattoo: 'SS3', weightGrams: 6078, sire: { name: 'Elder Buck', registrationNumber: 'R12' } },
+        dam: { name: 'Amber', variety: 'Sandy', dob: null, weightGrams: null, dam: { name: 'Founder Doe A' } },
+      },
+      dam: { name: 'Buttercup', tattoo: 'B4', variety: 'Fawn', weightGrams: 7711, dam: { dam: { name: 'Founder Doe C' } } },
+    });
+  });
+
+  it('preserves descendants of an unreadable ancestor for review instead of moving them into another slot', () => {
+    const result = parseOcrPedigree({
+      rawText: 'Flemish Giant Rabbit Pedigree',
+      cells: cells.map((cell) => cell.position === 'SS' ? { ...cell, text: '' } : cell),
+    });
+    expect(result.ancestorsFound).toBe(13);
+    expect(result.pedigree.sire?.sire).toMatchObject({ name: '', sire: { name: 'Elder Buck' }, dam: { name: 'Elder Doe' } });
+    expect(result.warnings).toContain('Review empty or unreadable ancestor boxes: SS.');
   });
 });

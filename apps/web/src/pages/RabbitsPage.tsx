@@ -200,7 +200,7 @@ export function RabbitsPage() {
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Breeders & Herd</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Herd</h1>
           <p className="text-sm text-stone-600">{filtered.length} rabbits matching your filter</p>
         </div>
         <div className="flex flex-wrap gap-2">

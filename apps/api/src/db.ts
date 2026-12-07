@@ -448,6 +448,7 @@ export function runMigrations(db: DB): void {
       route_id TEXT NOT NULL REFERENCES delivery_routes(id) ON DELETE CASCADE,
       requester_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       stop_city TEXT NOT NULL DEFAULT '',
+      pickup_city TEXT NOT NULL DEFAULT '',
       spots_requested INTEGER NOT NULL DEFAULT 1,
       rabbit_summary TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'pending',
@@ -594,6 +595,8 @@ export function runMigrations(db: DB): void {
   ensureColumn('delivery_routes', 'destination_lat', 'REAL');
   ensureColumn('delivery_routes', 'destination_lon', 'REAL');
   ensureColumn('public_inquiries', 'rabbit_id', 'TEXT');
+  ensureColumn('route_reservations', 'pickup_city', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('pickup_handoffs', 'task_id', 'TEXT REFERENCES tasks(id) ON DELETE SET NULL');
 
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_rt_number ON rabbitry_settings(rabbitree_number);');
 

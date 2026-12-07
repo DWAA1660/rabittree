@@ -6,6 +6,11 @@ export interface OcrLineInput {
   bbox?: { x0: number; y0: number; x1: number; y1: number };
 }
 
+export interface OcrPedigreeCell {
+  position: string;
+  text: string;
+}
+
 export interface OcrRabbitDraft {
   prefix: string;
   name: string;
@@ -27,7 +32,7 @@ export interface OcrRabbitDraft {
 
 export interface OcrParseResult {
   pedigree: OcrRabbitDraft;
-  detectedMode: 'spatial_pedigree' | 'labeled_pedigree' | 'structured_file' | 'single_card';
+  detectedMode: 'boxed_pedigree' | 'spatial_pedigree' | 'labeled_pedigree' | 'structured_file' | 'single_card';
   ancestorsFound: number;
   warnings: string[];
 }
@@ -94,6 +99,9 @@ const COMMON_VARIETIES = [
   'Lynx',
   'Orange',
   'Fawn',
+  'Light Gray',
+  'Steel Gray',
+  'Sandy',
   'Cream',
   'Frosty',
   'Squirrel',
@@ -265,7 +273,8 @@ function detectGenotype(text: string): string {
 
 function splitPrefixAndName(rawName: string): { prefix: string; name: string } {
   const cleaned = rawName
-    .replace(/^(?:name|rabbit|subject|sire|dam|father|mother|grandsire|granddam|g-?sire|g-?dam|gg-?sire|gg-?dam|ss|sd|ds|dd|sss|ssd|sds|sdd|dss|dsd|dds|ddd)\s*[:#-]?\s*/i, '')
+    .replace(/[‘’]/g, "'")
+    .replace(/^(?:name|rabbit|subject|sire|dam|father|mother|grandsire|granddam|g-?sire|g-?dam|gg-?sire|gg-?dam|ss|sd|ds|dd|sss|ssd|sds|sdd|dss|dsd|dds|ddd)\b\s*[:#-]?\s*/i, '')
     .replace(/\b(?:ear\s*(?:no|#|num)?|tattoo|tat\.?|reg\.?\s*#|gc\s*#|wt\.?|weight|dob|born|color|variety|sex|breeder|legs)\b.*$/i, '')
     .replace(/[|•]+/g, ' ')
     .replace(/^\d{1,2}[.)]\s*/, '')
@@ -335,7 +344,7 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
   draft.variety = detectVariety(text);
   draft.genotype = detectGenotype(text);
   draft.dob = parseDateString(text);
-  draft.weightGrams = parseWeightGrams(text);
+  draft.weightGrams = readPedigreeCellWeight(text)?.grams ?? parseWeightGrams(text);
 
   // Name detection: explicit label first, otherwise first clean non-metadata line
   const explicitName = text.match(/(?:^|\n)\s*(?:rabbit\s*)?name\s*[:#-]?\s*([^\n]+)/i);
@@ -366,11 +375,8 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
 export function countDraftAncestors(node: OcrRabbitDraft | null): number {
   if (!node) return 0;
   let total = 0;
-  if (node.sire && (node.sire.name || node.sire.tattoo)) {
-    total += 1 + countDraftAncestors(node.sire);
-  }
-  if (node.dam && (node.dam.name || node.dam.tattoo)) {
-    total += 1 + countDraftAncestors(node.dam);
+  for (const parent of [node.sire, node.dam]) {
+    if (parent) total += Number(Boolean(parent.name || parent.tattoo)) + countDraftAncestors(parent);
   }
   return total;
 }
@@ -559,6 +565,81 @@ function stripHtmlToText(raw: string): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s+/g, '\n')
     .trim();
+}
+
+export function readPedigreeCellWeight(text: string): { line: string; grams: number | null; hasNumber: boolean } | null {
+  const match = text.match(/^[ \t]*w(?:ei|ie|eo|e|i|o)(?:g|q)?(?:h|n)?t\b[ \t]*[:;.!]?[ \t]*([^\n|]*)/im);
+  if (!match) return null;
+  const value = match[1].trim()
+    .replace(/(\d)[. ]*\s*(?:[1ilt][bhnot]|b)\b/gi, '$1 lb')
+    .replace(/(\d)\s*[o0][xz]\b/gi, '$1 oz');
+  // Accept complete measurements. A number followed by unreadable characters can hide additional ounces.
+  const complete = /^(?:\d{1,2}(?:\.\d+)?\s*(?:lbs?\.?|#|pounds?)(?:\s*\d{1,2}(?:\.\d+)?\s*(?:oz\.?|ounces?))?|\d{1,2}\s*-\s*\d{1,2}|\d{1,5}(?:\.\d+)?\s*(?:kg|g|grams?))\.?$/i.test(value);
+  return { line: match[0], grams: complete ? parseWeightGrams(`Weight: ${value}`) : null, hasNumber: /\d/.test(value) };
+}
+
+/** Normalize common OCR confusions only in the field where they have a known meaning. */
+function parsePedigreeCell(text: string, sex: Sex, breed: string): OcrRabbitDraft {
+  const normalized = text.replace(/[’‘]/g, "'")
+    .replace(/\b(ta[ntih][tih][o0ap][o0un])\b\s*[:;.!]?\s*/gi, 'Tattoo: ')
+    .replace(/\b(?:d[o0][b8r]|b[o0]b|[o0][o0]b|[o0][o0]8|s[o0]b)\s*[:;.!]?\s*(?=[0-9oiIlL])/gi, 'DOB: ');
+
+  const rawBirthDate = normalized.match(/\bDOB:\s*([^\n|]+)/i)?.[1];
+  const birthDate = rawBirthDate
+    ? parseDateString(rawBirthDate.replace(/[oO]/g, '0').replace(/[IlL]/g, '1').replace(/\s*([/.-])\s*/g, '$1'))
+    : null;
+  const draft = parseRabbitBlock(normalized, sex, breed);
+  draft.dob = birthDate && new Date(birthDate).toISOString().startsWith(birthDate) ? birthDate : null;
+  draft.weightGrams = readPedigreeCellWeight(normalized)?.grams ?? null;
+
+  const dobLine = normalized.match(/^\s*([^|\n]{2,40}?)\s*[|!]?\s+DOB:/im)?.[1]?.trim();
+  const colorLine = normalized.match(/^\s*(?:Variety|Color|Colour)\s*[:#-]\s*([^|\n]+)/im)?.[1]?.trim();
+  const rawColor = colorLine || dobLine;
+  draft.variety = rawColor ? detectVariety(rawColor.replace(/^fown$/i, 'Fawn')) || rawColor : '';
+  const title = normalized.split('\n').find((line) => /\p{L}/u.test(line));
+  if (!title || /^(?:(?:buck|doe|male|female)(?:\s*[|!]|\s*$)|(?:tattoo|dob|weight|breed|color|variety|reg|gc|legs)\s*[:;])/i.test(title.trim())
+    || /\b(?:tattoo|dob|weight)\s*:/i.test(title)) {
+    draft.name = '';
+    draft.prefix = '';
+  }
+  const legs = normalized.match(/\blegs\s*[:;.]?\s*(\d{1,3})(?![\d?])/i)?.[1];
+  if (legs) draft.notes = `Show legs listed on pedigree: ${legs}`;
+  return draft;
+}
+
+function tryBoxedPedigreeParse(cells: OcrPedigreeCell[], rawText: string): OcrParseResult | null {
+  const texts = new Map<string, string>();
+  for (const cell of cells) {
+    if (typeof cell?.position === 'string' && /^(root|[SD]{1,3})$/.test(cell.position)
+      && typeof cell.text === 'string') texts.set(cell.position, cell.text);
+  }
+  if (!texts.has('root') || !texts.has('S') || !texts.has('D') || texts.size < 7) return null;
+
+  const root = parsePedigreeCell(texts.get('root')!, 'unknown', detectBreed(rawText));
+  if (!root.breederName) {
+    root.breederName = rawText.match(/^\s*original breeder\s*[:.]\s*([^\n|]+)/im)?.[1]?.trim() || '';
+  }
+  const warnings: string[] = [];
+  const missing: string[] = [];
+
+  function readBranch(position: string, sex: Sex): OcrRabbitDraft | null {
+    const text = texts.get(position);
+    if (text === undefined) return null;
+    const node = parsePedigreeCell(text, sex, root.breed);
+    if (!node.name) missing.push(position);
+    node.sire = readBranch(`${position}S`, 'buck');
+    node.dam = readBranch(`${position}D`, 'doe');
+    return node.name || node.tattoo || node.sire || node.dam ? node : null;
+  }
+
+  root.sire = readBranch('S', 'buck');
+  root.dam = readBranch('D', 'doe');
+  const ancestorsFound = countDraftAncestors(root);
+  if (ancestorsFound === 0 && !root.name && !root.tattoo) return null;
+  if (!root.name) warnings.push('Review the subject’s name before importing.');
+  if (missing.length) warnings.push(`Review empty or unreadable ancestor boxes: ${missing.join(', ')}.`);
+  warnings.push('Review dates, tattoos, and registration numbers against the photo. Small print can be misread.');
+  return { pedigree: root, detectedMode: 'boxed_pedigree', ancestorsFound, warnings };
 }
 
 /**
@@ -850,7 +931,12 @@ export function parseOcrPedigree(input: {
   rawText: string;
   lines?: OcrLineInput[];
   imageSize?: { width: number; height: number };
+  cells?: OcrPedigreeCell[];
 }): OcrParseResult {
+  if (input.cells) {
+    const boxed = tryBoxedPedigreeParse(input.cells, input.rawText);
+    if (boxed) return boxed;
+  }
   const warnings: string[] = [];
 
   // 0. Check for structured JSON or CSV exports first (zero-loss exact import!)

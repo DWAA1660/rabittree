@@ -114,7 +114,7 @@ export function CageCardsPage() {
     <div className="space-y-6">
       <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Cage Cards & QR Scanner</h1>
+          <h1 className="text-2xl font-bold text-[#1C241E]">Cage Cards & QR</h1>
           <p className="text-sm text-stone-600">
             Design printable barn cage cards with scannable QR codes, or scan any cage card right at the hutch.
           </p>
