@@ -873,7 +873,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                             {sh.venueName && <span> • {sh.venueName}</span>}
                             {sh.address && <div className="text-[11px] text-stone-500">{sh.address}</div>}
                             <a
-                              href={`https://www.google.com/maps/search/?api=1&query=${mapsQuery}`}
+                              href={`https://www.openstreetmap.org/search?query=${mapsQuery}`}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1B4332] hover:underline mt-0.5"

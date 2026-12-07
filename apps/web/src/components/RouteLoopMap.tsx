@@ -136,7 +136,7 @@ export function RouteLoopMap({
   const [distanceMiles, setDistanceMiles] = useState<number | null>(null);
 
   // Build ordered routing coordinates (including closing loop back to destination if same as origin)
-  const { routingCoords, uniquePins, googleMapsUrl } = useMemo(() => {
+  const { routingCoords, uniquePins, osmMapsUrl } = useMemo(() => {
     const rawWaypoints: Array<{ city: string; meetingSpot?: string; eta?: string; lat: number; lon: number }> = [];
 
     if (originLat != null && originLon != null && Number.isFinite(Number(originLat)) && Number.isFinite(Number(originLon))) {
@@ -189,15 +189,28 @@ export function RouteLoopMap({
       }
     }
 
-    const gUrl =
-      rawWaypoints.length >= 2
-        ? `https://www.google.com/maps/dir/${rawWaypoints.map((w) => `${w.lat},${w.lon}`).join('/')}`
-        : '';
+    let osmUrl = '';
+    if (rawWaypoints.length >= 2) {
+      const start = rawWaypoints[0];
+      let end = rawWaypoints[rawWaypoints.length - 1];
+      // On a closed loop (start === end), route to the farthest stop so OpenStreetMap Directions renders a full route
+      if (Math.abs(start.lat - end.lat) < 0.01 && Math.abs(start.lon - end.lon) < 0.01 && pins.length >= 2) {
+        let bestDist = -1;
+        for (const p of pins.slice(1)) {
+          const d = Math.hypot(p.lat - start.lat, p.lon - start.lon);
+          if (d > bestDist) {
+            bestDist = d;
+            end = p;
+          }
+        }
+      }
+      osmUrl = `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${start.lat.toFixed(5)}%2C${start.lon.toFixed(5)}%3B${end.lat.toFixed(5)}%2C${end.lon.toFixed(5)}`;
+    }
 
     return {
       routingCoords: rawWaypoints.map((w) => [w.lon, w.lat] as [number, number]),
       uniquePins: pins,
-      googleMapsUrl: gUrl,
+      osmMapsUrl: osmUrl,
     };
   }, [origin, originLat, originLon, destination, destinationLat, destinationLon, stops]);
 
@@ -213,9 +226,15 @@ export function RouteLoopMap({
     const map = L.map(el, {
       zoomControl: true,
       scrollWheelZoom: false,
-      attributionControl: false,
+      attributionControl: true,
     });
     mapRef.current = map;
+
+    // OpenStreetMap tile layer as the live map UI
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
+    }).addTo(map);
 
     const layerGroup = L.featureGroup().addTo(map);
     const arrowsLayer = L.layerGroup().addTo(map);
@@ -296,50 +315,11 @@ export function RouteLoopMap({
   if (uniquePins.length < 2) return null;
 
   return (
-    <div className={`relative w-full ${heightClass} bg-[#F5F4EC] overflow-hidden`}>
-      {/* Cute Bunny Holding an Unfolded Map in Bottom-Right Corner */}
-      <svg
-        viewBox="0 0 120 116"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="pointer-events-none select-none absolute bottom-1.5 right-2 z-[350] w-24 h-24 opacity-90 drop-shadow-xs"
-        aria-hidden="true"
-      >
-        {/* Soft shadow */}
-        <ellipse cx="62" cy="106" rx="34" ry="6" fill="#DDD9C8" />
-        {/* Bunny Ears */}
-        <path d="M51 42 C44 16 54 8 60 22 C63 29 62 39 60 46" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M53 38 C49 22 54 17 57 25" stroke="#F4B6C2" strokeWidth="3.5" strokeLinecap="round" />
-        <path d="M67 42 C72 15 84 12 84 26 C84 35 78 43 74 47" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M71 39 C74 23 80 21 79 29" stroke="#F4B6C2" strokeWidth="3.5" strokeLinecap="round" />
-        {/* Bunny Head & Chubby Body */}
-        <ellipse cx="64" cy="80" rx="22" ry="24" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" />
-        <circle cx="64" cy="54" r="18" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" />
-        {/* Cute Face */}
-        <circle cx="57" cy="52" r="2.6" fill="#2B2622" />
-        <circle cx="57.9" cy="51.1" r="0.9" fill="#FFFFFF" />
-        <circle cx="71" cy="52" r="2.6" fill="#2B2622" />
-        <circle cx="71.9" cy="51.1" r="0.9" fill="#FFFFFF" />
-        <ellipse cx="52" cy="57" rx="3.2" ry="2" fill="#F6B8C4" opacity="0.7" />
-        <ellipse cx="76" cy="57" rx="3.2" ry="2" fill="#F6B8C4" opacity="0.7" />
-        <ellipse cx="64" cy="57" rx="2.4" ry="1.8" fill="#E88D9E" />
-        <path d="M61 60.5 Q64 63 67 60.5" stroke="#3D362E" strokeWidth="1.8" strokeLinecap="round" fill="none" />
-        {/* Unfolded 3-Panel Map Held by Bunny */}
-        <path d="M28 73 L46 68 L64 73 L82 68 L98 73 L95 101 L80 96 L64 101 L47 96 L31 101 Z" fill="#FFFDF4" stroke="#1B4332" strokeWidth="2.2" strokeLinejoin="round" />
-        <path d="M46 68 L47 96 M64 73 L64 101 M82 68 L80 96" stroke="#C7D7C9" strokeWidth="1.4" />
-        {/* Mini blue loop & red pin on the bunny's map */}
-        <path d="M39 87 C46 77 58 80 65 86 C73 91 84 84 87 79" stroke="#0B66FF" strokeWidth="2.4" strokeLinecap="round" fill="none" />
-        <circle cx="40" cy="87" r="2.6" fill="#D93025" />
-        <circle cx="87" cy="79" r="2.6" fill="#D93025" />
-        {/* Cute Little Paws Holding the Map Edges */}
-        <ellipse cx="33" cy="84" rx="5.5" ry="4.2" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.1" />
-        <ellipse cx="94" cy="84" rx="5.5" ry="4.2" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.1" />
-      </svg>
-
+    <div className={`relative w-full ${heightClass} bg-[#E8ECEF] overflow-hidden`}>
       <div
         ref={containerRef}
-        className="w-full h-full z-10 [&.leaflet-container]:!bg-transparent"
-        aria-label={`${title} driving route map`}
+        className="w-full h-full z-10"
+        aria-label={`${title} OpenStreetMap driving route map`}
       />
 
       {distanceMiles && (
@@ -348,14 +328,14 @@ export function RouteLoopMap({
         </div>
       )}
 
-      {googleMapsUrl && (
+      {osmMapsUrl && (
         <a
-          href={googleMapsUrl}
+          href={osmMapsUrl}
           target="_blank"
           rel="noreferrer"
-          className="absolute top-2 right-2 z-[400] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-white border border-stone-300 shadow-xs text-[11px] font-bold text-[#0B66FF]"
+          className="absolute top-2 right-2 z-[400] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-white border border-stone-300 shadow-xs text-[11px] font-bold text-[#1B4332]"
         >
-          Google Maps <ExternalLink className="w-3 h-3" />
+          OpenStreetMap <ExternalLink className="w-3 h-3" />
         </a>
       )}
     </div>
