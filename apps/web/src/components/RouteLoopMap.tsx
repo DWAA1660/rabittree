@@ -33,23 +33,29 @@ interface PinPoint {
   lon: number;
 }
 
-function createRedPinIcon(letter: string): L.DivIcon {
+function createRedPinIcon(letter: string, cityLabel: string): L.DivIcon {
+  const shortCity = escapeHtml(cityLabel.split(',')[0].trim());
   const html = `
-    <div style="position:relative;width:30px;height:40px;display:flex;flex-direction:column;align-items:center;">
-      <svg width="26" height="34" viewBox="0 0 26 34" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 2px 3px rgba(0,0,0,0.38));">
-        <path d="M13 1C6.37 1 1 6.37 1 13C1 21.6 13 33 13 33C13 33 25 21.6 25 13C25 6.37 19.63 1 13 1Z" fill="#D93025" stroke="#8C1D18" stroke-width="1.5"/>
-        <circle cx="13" cy="12.5" r="4.5" fill="#7F1D1D" fill-opacity="0.45"/>
-      </svg>
-      <div style="position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:18px;height:18px;border-radius:9999px;background:#0B66FF;border:2px solid #FFFFFF;color:#FFFFFF;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,0.45);font-family:system-ui,sans-serif;">
-        ${letter}
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
+      <div style="position:relative;width:30px;height:38px;display:flex;flex-direction:column;align-items:center;">
+        <svg width="26" height="34" viewBox="0 0 26 34" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 2px 3px rgba(0,0,0,0.32));">
+          <path d="M13 1C6.37 1 1 6.37 1 13C1 21.6 13 33 13 33C13 33 25 21.6 25 13C25 6.37 19.63 1 13 1Z" fill="#D93025" stroke="#8C1D18" stroke-width="1.5"/>
+          <circle cx="13" cy="12.5" r="4.5" fill="#7F1D1D" fill-opacity="0.45"/>
+        </svg>
+        <div style="position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:18px;height:18px;border-radius:9999px;background:#0B66FF;border:2px solid #FFFFFF;color:#FFFFFF;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,0.4);font-family:system-ui,sans-serif;">
+          ${letter}
+        </div>
+      </div>
+      <div style="margin-top:2px;padding:1px 6px;border-radius:6px;background:rgba(255,255,255,0.92);border:1px solid #D6D3C7;color:#1C241E;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,0.1);font-family:system-ui,sans-serif;">
+        ${shortCity}
       </div>
     </div>
   `;
   return L.divIcon({
     html,
     className: '',
-    iconSize: [30, 40],
-    iconAnchor: [15, 36],
+    iconSize: [90, 56],
+    iconAnchor: [45, 36],
     popupAnchor: [0, -34],
   });
 }
@@ -155,14 +161,9 @@ export function RouteLoopMap({
     });
     mapRef.current = map;
 
-    // Real OpenStreetMap road-map tiles (vibrant parks, yellow/orange highways, interstate shields, rivers, bold city/state labels)
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 18,
-    }).addTo(map);
-
     const layerGroup = L.featureGroup().addTo(map);
 
-    // Draw initial pin markers
+    // Draw pin markers with clean city name badges
     for (const pin of uniquePins) {
       const popupHtml = `
         <div style="font-family:system-ui,sans-serif;font-size:12px;line-height:1.35;">
@@ -170,7 +171,7 @@ export function RouteLoopMap({
           ${pin.meetingSpot ? `<div style="color:#57534E;margin-top:2px;">${escapeHtml(pin.meetingSpot)}</div>` : ''}
         </div>
       `;
-      L.marker([pin.lat, pin.lon], { icon: createRedPinIcon(pin.letter) })
+      L.marker([pin.lat, pin.lon], { icon: createRedPinIcon(pin.letter, pin.city) })
         .bindPopup(popupHtml)
         .addTo(layerGroup);
     }
@@ -235,8 +236,38 @@ export function RouteLoopMap({
   if (uniquePins.length < 2) return null;
 
   return (
-    <div className={`relative w-full ${heightClass} bg-[#EDF4EC] overflow-hidden`}>
-      <div ref={containerRef} className="w-full h-full z-0" aria-label={`${title} driving route map`} />
+    <div className={`relative w-full ${heightClass} bg-[#F5F4EC] overflow-hidden`}>
+      {/* Subtle Bunny Line-Art Watermark on Plain Background */}
+      <svg
+        viewBox="0 0 200 160"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className="pointer-events-none select-none absolute inset-0 m-auto w-44 h-36 opacity-[0.14] text-[#1B4332]"
+        aria-hidden="true"
+      >
+        {/* Soft bunny silhouette line drawing */}
+        <path
+          d="M116 42 C110 18 122 10 130 22 C136 32 132 48 126 56 M132 44 C138 20 152 16 154 30 C156 42 146 54 138 60"
+          stroke="currentColor"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M52 118 C40 116 36 102 44 96 C50 92 56 96 58 100 C62 76 84 62 110 64 C122 65 130 60 138 62 C152 65 162 76 160 88 C158 98 148 104 138 106 L142 122 C143 127 139 130 132 130 L64 130 C54 130 50 124 52 118 Z"
+          stroke="currentColor"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="144" cy="79" r="3" fill="currentColor" />
+        <path d="M158 88 Q154 92 150 90" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+      </svg>
+
+      <div
+        ref={containerRef}
+        className="w-full h-full z-10 [&.leaflet-container]:!bg-transparent"
+        aria-label={`${title} driving route map`}
+      />
 
       {distanceMiles && (
         <div className="absolute bottom-2 left-2 z-[400] px-2.5 py-1 rounded-lg bg-white/95 border border-stone-300 shadow-xs text-[11px] font-bold text-[#1C241E] pointer-events-none">
