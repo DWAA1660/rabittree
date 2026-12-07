@@ -30,24 +30,28 @@ export function createSettingsRouter(db: DB): Router {
     limits: { fileSize: 8 * 1024 * 1024 },
   });
 
-  router.post('/settings/avatar', upload.single('photo'), (req: AuthRequest, res) => {
-    if (!req.file) {
+  router.post('/settings/avatar', upload.any(), (req: AuthRequest, res) => {
+    const files = (req.files as Express.Multer.File[] | undefined) || [];
+    const uploaded = req.file || files[0];
+    if (!uploaded) {
       res.status(400).json({ error: 'Profile photo file is required' });
       return;
     }
-    const avatarUrl = `/uploads/${req.file.filename}`;
+    const avatarUrl = `/uploads/${uploaded.filename}`;
     db.prepare('UPDATE rabbitry_settings SET avatar_url = ?, updated_at = ? WHERE user_id = ?')
       .run(avatarUrl, new Date().toISOString(), req.userId);
     const updated = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);
     res.json(mapSettings(updated));
   });
 
-  router.post('/settings/cover', upload.single('photo'), (req: AuthRequest, res) => {
-    if (!req.file) {
+  router.post('/settings/cover', upload.any(), (req: AuthRequest, res) => {
+    const files = (req.files as Express.Multer.File[] | undefined) || [];
+    const uploaded = req.file || files[0];
+    if (!uploaded) {
       res.status(400).json({ error: 'Cover banner file is required' });
       return;
     }
-    const coverUrl = `/uploads/${req.file.filename}`;
+    const coverUrl = `/uploads/${uploaded.filename}`;
     db.prepare('UPDATE rabbitry_settings SET cover_url = ?, updated_at = ? WHERE user_id = ?')
       .run(coverUrl, new Date().toISOString(), req.userId);
     const updated = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);

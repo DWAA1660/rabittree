@@ -118,7 +118,7 @@ export function SettingsPage() {
             {form.coverUrl && (
               <img src={apiUrl(form.coverUrl)} alt="Cover banner" className="w-full h-full object-cover" />
             )}
-            <label className="absolute right-3 bottom-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/55 hover:bg-black/75 text-white text-[11px] font-semibold cursor-pointer">
+            <label className="absolute right-3 top-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white text-[11px] font-semibold cursor-pointer shadow-xs">
               <Camera className="w-3.5 h-3.5" /> Change Cover
               <input type="file" accept="image/*" onChange={(e) => handleProfileImageUpload('cover', e)} className="hidden" />
             </label>

@@ -307,12 +307,13 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
     setUploadingAvatar(true);
     try {
       const fd = new FormData();
-      fd.append('avatar', file);
+      fd.append('photo', file);
       const updated = await apiFetch<RabbitrySettings>('/settings/avatar', { method: 'POST', body: fd });
       setSettings(updated);
       loadFeed();
     } finally {
       setUploadingAvatar(false);
+      e.target.value = '';
     }
   }
 
@@ -322,11 +323,12 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
     setUploadingCover(true);
     try {
       const fd = new FormData();
-      fd.append('cover', file);
+      fd.append('photo', file);
       const updated = await apiFetch<RabbitrySettings>('/settings/cover', { method: 'POST', body: fd });
       setSettings(updated);
     } finally {
       setUploadingCover(false);
+      e.target.value = '';
     }
   }
 
