@@ -116,6 +116,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [listSellerLat, setListSellerLat] = useState<number | null>(null);
   const [listSellerLon, setListSellerLon] = useState<number | null>(null);
   const [listNotes, setListNotes] = useState('');
+  const [listError, setListError] = useState('');
   const [listPhotos, setListPhotos] = useState<Array<{ id: string; photoUrl: string }>>([]);
   const [uploadingSalePhotos, setUploadingSalePhotos] = useState(false);
   const [cardPhotoIdx, setCardPhotoIdx] = useState<Record<string, number>>({});
@@ -220,6 +221,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   function openNewListingModal() {
     const first = myRabbits[0];
+    setListError('');
     setListRabbitId(first?.id || '');
     setListPriceDollars(first?.priceCents ? String(first.priceCents / 100) : '');
     const defaultMiles = first?.routeMeetMiles ?? settings?.maxRouteMeetMiles ?? 50;
@@ -230,6 +232,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   }
 
   function openEditListing(r: MarketplaceListing) {
+    setListError('');
     setListRabbitId(r.id);
     setListPriceDollars(r.priceCents ? String(r.priceCents / 100) : '');
     setListRouteMeetMiles(String(r.routeMeetMiles ?? r.effectiveRouteMeetMiles ?? settings?.maxRouteMeetMiles ?? 50));
@@ -241,6 +244,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   async function handleSaveListing(e: React.FormEvent) {
     e.preventDefault();
     if (!listRabbitId) return;
+    if (!listSellerCity.trim() || (!listSellerCityVerified && (listSellerLat === null || listSellerLon === null))) {
+      setListError('Please search and select your nearest city/town from the dropdown before listing this animal for sale.');
+      return;
+    }
+    setListError('');
 
     const parsedMiles = listRouteMeetMiles.trim() === '' ? null : Math.max(0, Math.min(2000, Math.round(Number(listRouteMeetMiles))));
 
@@ -938,21 +946,28 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                    Seller town for local pickup and driver matches
+                  <label className="block text-[11px] font-bold text-stone-700 mb-1">
+                    Nearest City / Town * <span className="font-normal text-stone-500">(required for buyers &amp; route matching)</span>
                   </label>
                   <VerifiedPlaceInput
                     kind="city"
+                    required
                     value={listSellerCity}
                     verified={listSellerCityVerified}
-                    placeholder="Search selling town (e.g. Fort Collins, CO)"
+                    placeholder="Type and select your nearest city (e.g. Cody, WY)"
                     onChange={(res) => {
+                      setListError('');
                       setListSellerCity(res.value);
                       setListSellerCityVerified(res.verified);
                       setListSellerLat(res.lat ?? null);
                       setListSellerLon(res.lon ?? null);
                     }}
                   />
+                  {listError && (
+                    <div className="mt-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                      {listError}
+                    </div>
+                  )}
                 </div>
               </div>
 
