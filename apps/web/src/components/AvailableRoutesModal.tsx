@@ -117,6 +117,8 @@ export function AvailableRoutesModal({
                 driverPickup: rt.nearestStopCity,
                 reserveStop: rt.buyerPickupCity || '',
                 rabbit: rabbitName,
+                sellerUserId,
+                ...(rabbitId ? { rabbitId } : {}),
               });
               const reserveUrl = `/deliveries?${reserveQuery}`;
               const msgUrl = `/community?tab=messages&message=${encodeURIComponent(sellerUserId)}${rabbitId ? `&rabbit=${encodeURIComponent(rabbitId)}` : ''}&draft=${encodeURIComponent(buildMessageDraft(rt))}`;
@@ -274,47 +276,22 @@ export function AvailableRoutesModal({
                     </div>
                   )}
 
-                  {isSignedIn && !isOwner && !hasDiscussedWithSeller && (
-                    <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-950 flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <strong>Step 1:</strong> Discuss this animal &amp; pickup with <strong>{sellerName}</strong> before sending a delivery request.
-                      </span>
+                  {isSignedIn && !isOwner && (
+                    <div className="rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] px-3 py-2 text-[11px] text-[#1B4332]">
+                      <strong>Dual Approval:</strong> Requesting a hole sends your request to both the <strong>transporter</strong> and <strong>{sellerName}</strong> — both must accept to continue.
                     </div>
                   )}
 
                   <div className="pt-1 flex flex-wrap gap-2">
                     {isSignedIn ? (
                       <>
-                        {!isOwner && !hasDiscussedWithSeller ? (
-                          onMessageSeller ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClose();
-                                onMessageSeller();
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" /> Message Breeder First
-                            </button>
-                          ) : (
-                            <Link
-                              to={msgUrl}
-                              onClick={onClose}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" /> Message Breeder First
-                            </Link>
-                          )
-                        ) : (
-                          <Link
-                            to={reserveUrl}
-                            onClick={onClose}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" /> Request a Hole
-                          </Link>
-                        )}
+                        <Link
+                          to={reserveUrl}
+                          onClick={onClose}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Request a Hole
+                        </Link>
                         <Link
                           to={`/community?tab=messages&message=${encodeURIComponent(rt.driverUserId)}&draft=${encodeURIComponent(`Hi! I'm interested in scheduling a hole on "${rt.title}" (${rt.departureDate}) for ${rabbitName} from ${sellerName} (${sellerLocation}).`)}`}
                           onClick={onClose}

@@ -538,6 +538,13 @@ export interface RouteReservation {
   spotsRequested: number;
   species?: 'rabbit' | 'cavy';
   rabbitSummary: string;
+  sellerUserId?: string | null;
+  sellerRabbitryName?: string;
+  rabbitId?: string | null;
+  driverApproval?: 'pending' | 'approved' | 'declined';
+  sellerApproval?: 'not_required' | 'pending' | 'approved' | 'declined';
+  declineReason?: string;
+  declinedBy?: 'driver' | 'seller' | null;
   status: 'pending' | 'approved' | 'declined' | 'cancelled';
   notes: string;
   createdAt: string;

@@ -278,6 +278,13 @@ function mapReservation(row: any): RouteReservation {
     spotsRequested: Number(row.spots_requested || 1),
     species: (row.species === 'cavy' ? 'cavy' : 'rabbit') as 'rabbit' | 'cavy',
     rabbitSummary: row.rabbit_summary || '',
+    sellerUserId: row.seller_user_id || null,
+    sellerRabbitryName: row.seller_rabbitry_name || '',
+    rabbitId: row.rabbit_id || null,
+    driverApproval: (row.driver_approval || (row.status === 'approved' ? 'approved' : row.status === 'declined' ? 'declined' : 'pending')) as 'pending' | 'approved' | 'declined',
+    sellerApproval: (row.seller_approval || 'not_required') as 'not_required' | 'pending' | 'approved' | 'declined',
+    declineReason: row.decline_reason || '',
+    declinedBy: (row.declined_by || null) as 'driver' | 'seller' | null,
     status: row.status,
     notes: row.notes || '',
     createdAt: row.created_at,
@@ -838,10 +845,12 @@ export function createDeliveriesRouter(db: DB): Router {
         s.name as requester_rabbitry_name,
         s.slug as requester_slug,
         s.owner_name as requester_owner_name,
-        s.phone as requester_phone
+        s.phone as requester_phone,
+        ss.name as seller_rabbitry_name
       FROM route_reservations rr
       JOIN delivery_routes r ON r.id = rr.route_id
       LEFT JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
       WHERE r.user_id = ?
       ORDER BY CASE rr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.departure_date ASC, rr.created_at DESC
     `).all(uid) as any[];
@@ -854,6 +863,48 @@ export function createDeliveriesRouter(db: DB): Router {
         routeReturnDate: row.route_return_date || null,
         routeOrigin: row.route_origin || '',
         routeDestination: row.route_destination || '',
+      }))
+    );
+  });
+
+  // Breeder Transport Approvals: all transport requests for the logged-in breeder's animals
+  router.get('/deliveries/breeder-requests', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const rows = db.prepare(`
+      SELECT rr.*,
+        r.title as route_title,
+        r.departure_date as route_departure_date,
+        r.return_date as route_return_date,
+        r.origin as route_origin,
+        r.destination as route_destination,
+        r.status as route_status,
+        r.max_detour_miles as route_max_detour_miles,
+        ds.name as driver_rabbitry_name,
+        s.name as requester_rabbitry_name,
+        s.slug as requester_slug,
+        s.owner_name as requester_owner_name,
+        s.phone as requester_phone,
+        ss.name as seller_rabbitry_name
+      FROM route_reservations rr
+      JOIN delivery_routes r ON r.id = rr.route_id
+      JOIN rabbitry_settings ds ON ds.user_id = r.user_id
+      JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
+      WHERE rr.seller_user_id = ?
+      ORDER BY CASE rr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.departure_date ASC, rr.created_at DESC
+    `).all(uid) as any[];
+
+    res.json(
+      rows.map((row) => ({
+        ...mapReservation(row),
+        routeTitle: row.route_title || '',
+        routeDepartureDate: row.route_departure_date || '',
+        routeReturnDate: row.route_return_date || null,
+        routeOrigin: row.route_origin || '',
+        routeDestination: row.route_destination || '',
+        routeStatus: row.route_status || 'open',
+        routeMaxDetourMiles: Number(row.route_max_detour_miles ?? 25),
+        driverRabbitryName: row.driver_rabbitry_name || '',
       }))
     );
   });
@@ -876,13 +927,14 @@ export function createDeliveriesRouter(db: DB): Router {
 
     const isDriver = routeRow.user_id === uid;
     const myResRow = db.prepare(`
-      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
+      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone, ss.name as seller_rabbitry_name
       FROM route_reservations rr
       JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
-      WHERE rr.route_id = ? AND rr.requester_user_id = ?
+      LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
+      WHERE rr.route_id = ? AND (rr.requester_user_id = ? OR rr.seller_user_id = ?)
       ORDER BY rr.created_at DESC
       LIMIT 1
-    `).get(routeRow.id, uid);
+    `).get(routeRow.id, uid, uid);
 
     if (!isDriver && !myResRow) {
       res.status(403).json({ error: 'Reserve a spot on this route first to access route announcements and messaging' });
@@ -891,9 +943,10 @@ export function createDeliveriesRouter(db: DB): Router {
 
     const reservations = isDriver
       ? db.prepare(`
-          SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
+          SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone, ss.name as seller_rabbitry_name
           FROM route_reservations rr
           JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+          LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
           WHERE rr.route_id = ?
           ORDER BY CASE rr.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, rr.created_at DESC
         `).all(routeRow.id).map(mapReservation)
@@ -1004,33 +1057,67 @@ export function createDeliveriesRouter(db: DB): Router {
     }
     const rabbitSummary = String(b.rabbitSummary || '').trim();
     const notes = String(b.notes || '').trim();
+    const rabbitId = b.rabbitId ? String(b.rabbitId).trim() : null;
+    let sellerUserId = b.sellerUserId ? String(b.sellerUserId).trim() : null;
+    if (!sellerUserId && rabbitId) {
+      const rabRow = db.prepare('SELECT user_id FROM rabbits WHERE id = ?').get(rabbitId) as any;
+      if (rabRow?.user_id) sellerUserId = String(rabRow.user_id);
+    }
+    const needsSellerApproval = Boolean(sellerUserId && sellerUserId !== route.user_id && sellerUserId !== uid);
+    const initialSellerApproval = needsSellerApproval ? 'pending' : 'not_required';
+
     const id = newId('res');
     const now = new Date().toISOString();
     const stopDetails = pickupCity ? `Driver pickup: ${pickupCity}. Driver drop-off: ${stopCity}.` : `Requested stop: ${stopCity}.`;
     const holeLabel = species === 'cavy' ? 'cavy hole(s)' : 'rabbit hole(s)';
-    const dmBody = `[Transport request — ${route.title}] ${spotsRequested} ${holeLabel}${rabbitSummary ? ` for ${rabbitSummary}` : ''}. ${stopDetails}${notes ? ` Note: ${notes}` : ''}`;
+    const dmBody = `[Transport request — ${route.title}] ${spotsRequested} ${holeLabel}${rabbitSummary ? ` for ${rabbitSummary}` : ''}. ${stopDetails}${notes ? ` Note: ${notes}` : ''}${needsSellerApproval ? ' (Sent to both transporter & breeder for approval.)' : ''}`;
 
     db.transaction(() => {
       db.prepare(`
         INSERT INTO route_reservations (
-          id, route_id, requester_user_id, stop_city, pickup_city, spots_requested, species, rabbit_summary, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
-      `).run(id, route.id, uid, stopCity, pickupCity, spotsRequested, species, rabbitSummary, notes, now, now);
+          id, route_id, requester_user_id, seller_user_id, rabbit_id, stop_city, pickup_city,
+          spots_requested, species, rabbit_summary, driver_approval, seller_approval, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending', ?, ?, ?)
+      `).run(
+        id,
+        route.id,
+        uid,
+        sellerUserId,
+        rabbitId,
+        stopCity,
+        pickupCity,
+        spotsRequested,
+        species,
+        rabbitSummary,
+        initialSellerApproval,
+        notes,
+        now,
+        now
+      );
       db.prepare(`
         INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
         VALUES (?, ?, ?, ?, ?)
       `).run(newId('msg'), uid, route.user_id, dmBody, now);
+      if (needsSellerApproval && sellerUserId) {
+        const breederDm = `[Transport Approval Requested — ${route.title}] A buyer requested transport for ${rabbitSummary || 'your animal'} (${spotsRequested} ${holeLabel}). ${stopDetails} Both you and the transporter must accept in Transport → Transporter Dash to continue.`;
+        db.prepare(`
+          INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(newId('msg'), uid, sellerUserId, breederDm, now);
+      }
     })();
 
     const row = db.prepare(`
-      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
-      FROM route_reservations rr JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone, ss.name as seller_rabbitry_name
+      FROM route_reservations rr
+      JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
       WHERE rr.id = ?
     `).get(id);
     res.status(201).json(mapReservation(row));
   });
 
-  // Update reservation status (Driver approves/declines; Rider can cancel)
+  // Update reservation status (Driver & Breeder both approve/decline with required reason; Rider can cancel)
   router.put('/deliveries/reservations/:resId', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const existing = db.prepare('SELECT * FROM route_reservations WHERE id = ?').get(req.params.resId) as any;
@@ -1045,20 +1132,58 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const isDriver = route.user_id === uid;
+    const isSeller = Boolean(existing.seller_user_id && existing.seller_user_id === uid);
     const isRequester = existing.requester_user_id === uid;
-    if (!isDriver && !isRequester) {
+    if (!isDriver && !isSeller && !isRequester) {
       res.status(403).json({ error: 'Not authorized to update this reservation' });
       return;
     }
 
-    const nextStatus = String(req.body?.status || existing.status);
-    if (!['pending', 'approved', 'declined', 'cancelled'].includes(nextStatus)) {
+    const requestedAction = String(req.body?.status || existing.status);
+    if (!['pending', 'approved', 'declined', 'cancelled'].includes(requestedAction)) {
       res.status(400).json({ error: 'Invalid reservation status' });
       return;
     }
-    if (!isDriver && nextStatus !== 'cancelled') {
-      res.status(403).json({ error: 'Only the route driver can approve or decline reservations' });
+    if (!isDriver && !isSeller && requestedAction !== 'cancelled') {
+      res.status(403).json({ error: 'Only the transporter or breeder can approve or decline transport requests' });
       return;
+    }
+
+    const declineReason = String(req.body?.declineReason || '').trim();
+    if (requestedAction === 'declined' && !declineReason) {
+      res.status(400).json({ error: 'Please state a reason when denying a transport request.' });
+      return;
+    }
+
+    let nextDriverApproval: string = existing.driver_approval || (existing.status === 'approved' ? 'approved' : existing.status === 'declined' ? 'declined' : 'pending');
+    let nextSellerApproval: string = existing.seller_approval || 'not_required';
+    let nextDeclineReason: string = existing.decline_reason || '';
+    let nextDeclinedBy: string | null = existing.declined_by || null;
+    let nextStatus = existing.status as string;
+
+    if (requestedAction === 'cancelled') {
+      nextStatus = 'cancelled';
+    } else if (requestedAction === 'declined') {
+      if (isDriver) {
+        nextDriverApproval = 'declined';
+        nextDeclinedBy = 'driver';
+      } else if (isSeller) {
+        nextSellerApproval = 'declined';
+        nextDeclinedBy = 'seller';
+      }
+      nextDeclineReason = declineReason;
+      nextStatus = 'declined';
+    } else if (requestedAction === 'approved') {
+      if (isDriver) nextDriverApproval = 'approved';
+      if (isSeller) nextSellerApproval = 'approved';
+      nextDeclineReason = '';
+      nextDeclinedBy = null;
+      const bothApproved =
+        nextDriverApproval === 'approved' &&
+        (nextSellerApproval === 'approved' || nextSellerApproval === 'not_required');
+      nextStatus = bothApproved ? 'approved' : 'pending';
+    } else {
+      nextStatus = 'pending';
     }
 
     const resSpecies: 'rabbit' | 'cavy' = existing.species === 'cavy' ? 'cavy' : 'rabbit';
@@ -1080,10 +1205,13 @@ export function createDeliveriesRouter(db: DB): Router {
     const now = new Date().toISOString();
     const bookedSpeciesCol = resSpecies === 'cavy' ? 'booked_cavy_spots' : 'booked_rabbit_spots';
     db.transaction(() => {
-      db.prepare('UPDATE route_reservations SET status = ?, updated_at = ? WHERE id = ?')
-        .run(nextStatus, now, existing.id);
+      db.prepare(`
+        UPDATE route_reservations
+        SET status = ?, driver_approval = ?, seller_approval = ?, decline_reason = ?, declined_by = ?, updated_at = ?
+        WHERE id = ?
+      `).run(nextStatus, nextDriverApproval, nextSellerApproval, nextDeclineReason, nextDeclinedBy, now, existing.id);
 
-      // Sync booked_spots + species-specific hole counter on route (rabbit and cavy cages are not interchangeable!)
+      // Sync booked_spots + species-specific hole counter ONLY when overall status transitions to/from 'approved' (both accepted)
       if (existing.status !== 'approved' && nextStatus === 'approved') {
         db.prepare(`UPDATE delivery_routes SET booked_spots = booked_spots + ?, ${bookedSpeciesCol} = ${bookedSpeciesCol} + ? WHERE id = ?`)
           .run(existing.spots_requested, existing.spots_requested, route.id);
@@ -1092,25 +1220,49 @@ export function createDeliveriesRouter(db: DB): Router {
           .run(existing.spots_requested, existing.spots_requested, route.id);
       }
 
-      // Notify the other party via Direct Message
-      if (existing.status !== nextStatus) {
-        const recipientId = isDriver ? existing.requester_user_id : route.user_id;
-        const stops = existing.pickup_city ? `from ${existing.pickup_city} to ${existing.stop_city}` : `at ${existing.stop_city}`;
-        const statusText =
-          nextStatus === 'approved'
-            ? `Your reservation for ${existing.spots_requested} carrier space(s) ${stops} was APPROVED!`
-            : nextStatus === 'declined'
-              ? `Your reservation request ${stops} was declined.`
-              : `Reservation for ${existing.spots_requested} carrier space(s) ${stops} was cancelled.`;
-        db.prepare('INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)')
-          .run(newId('msg'), uid, recipientId, `[Route Update — ${route.title}] ${statusText}`, now);
-      }
+      // Notify relevant parties via Direct Message
+      const stops = existing.pickup_city ? `from ${existing.pickup_city} to ${existing.stop_city}` : `at ${existing.stop_city}`;
+      const actorLabel = isDriver ? 'Transporter' : isSeller ? 'Breeder' : 'Buyer';
+      const insertDm = db.prepare(
+        'INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)'
+      );
 
+      if (requestedAction === 'declined') {
+        const msg = `[Route Update — ${route.title}] Transport request ${stops} was DENIED by ${actorLabel}. Reason: "${nextDeclineReason}"`;
+        insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
+        if (isDriver && existing.seller_user_id && existing.seller_user_id !== uid) {
+          insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
+        } else if (isSeller && route.user_id !== uid) {
+          insertDm.run(newId('msg'), uid, route.user_id, msg, now);
+        }
+      } else if (requestedAction === 'approved') {
+        if (nextStatus === 'approved') {
+          const msg = `[Route Update — ${route.title}] APPROVED! Both transporter and breeder accepted transport for ${existing.spots_requested} ${resSpecies} hole(s) ${stops}. Ready to continue!`;
+          insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
+          if (isDriver && existing.seller_user_id && existing.seller_user_id !== uid) {
+            insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
+          } else if (isSeller && route.user_id !== uid) {
+            insertDm.run(newId('msg'), uid, route.user_id, msg, now);
+          }
+        } else {
+          const waitingOn = nextDriverApproval !== 'approved' ? 'transporter' : 'breeder';
+          const msg = `[Route Update — ${route.title}] ${actorLabel} accepted your transport request ${stops}. Waiting on ${waitingOn} approval to confirm.`;
+          insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
+        }
+      } else if (requestedAction === 'cancelled' && existing.status !== 'cancelled') {
+        const msg = `[Route Update — ${route.title}] Reservation for ${existing.spots_requested} carrier space(s) ${stops} was cancelled.`;
+        insertDm.run(newId('msg'), uid, route.user_id, msg, now);
+        if (existing.seller_user_id && existing.seller_user_id !== route.user_id) {
+          insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
+        }
+      }
     })();
 
     const updated = db.prepare(`
-      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone
-      FROM route_reservations rr JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      SELECT rr.*, s.name as requester_rabbitry_name, s.slug as requester_slug, s.owner_name as requester_owner_name, s.phone as requester_phone, ss.name as seller_rabbitry_name
+      FROM route_reservations rr
+      JOIN rabbitry_settings s ON s.user_id = rr.requester_user_id
+      LEFT JOIN rabbitry_settings ss ON ss.user_id = rr.seller_user_id
       WHERE rr.id = ?
     `).get(existing.id);
     res.json(mapReservation(updated));
