@@ -187,6 +187,18 @@ export function RabbitsPage() {
   const bucks = allBreeders.filter((r) => r.sex === 'buck');
   const does = allBreeders.filter((r) => r.sex === 'doe');
 
+  function openAddModal(species: Species) {
+    setGenotypeError('');
+    setForm((f) => ({
+      ...f,
+      species,
+      breed: species === 'cavy' ? 'American' : 'Holland Lop',
+      variety: '',
+      genotype: '',
+    }));
+    setShowNew(true);
+  }
+
   const filtered = rabbits.filter((r) => {
     if (!q.trim()) return true;
     const term = q.toLowerCase();
@@ -200,12 +212,165 @@ export function RabbitsPage() {
     );
   });
 
+  const filteredRabbits = filtered.filter((r) => (r.species || 'rabbit') === 'rabbit');
+  const filteredCavies = filtered.filter((r) => r.species === 'cavy');
+
+  const showRabbitSection = speciesFilter !== 'cavy';
+  const showCavySection = speciesFilter !== 'rabbit';
+  const caviesFirst = settings?.speciesMode === 'cavies';
+
+  const renderAnimalCard = (r: Rabbit) => (
+    <Link
+      key={r.id}
+      to={`/rabbits/${r.id}`}
+      className={`group min-w-0 bg-white rounded-2xl border hover:shadow-md transition p-3.5 sm:p-4 flex gap-3 ${
+        r.species === 'cavy'
+          ? 'border-amber-200/80 hover:border-amber-600'
+          : 'border-[#E5E2D8] hover:border-[#1B4332]'
+      }`}
+    >
+      <div className="w-16 h-16 rounded-xl bg-stone-100 overflow-hidden shrink-0 flex items-center justify-center border border-stone-200">
+        {r.photoUrl ? (
+          <img src={apiUrl(r.photoUrl)} alt={r.name} className="w-full h-full object-cover" />
+        ) : (
+          <span className="text-2xl">
+            {r.species === 'cavy' ? '🐹' : r.sex === 'buck' ? '♂️' : r.sex === 'doe' ? '♀️' : '🐇'}
+          </span>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="font-bold text-sm text-[#1C241E] group-hover:text-[#1B4332] truncate">
+              {r.prefix ? `${r.prefix} ` : ''}
+              {r.name}
+            </div>
+            <div className="text-xs text-stone-500 truncate">
+              {r.breed || 'Unspecified'} • {r.variety || '—'}
+            </div>
+          </div>
+          <span
+            className={`shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+              r.sex === 'buck'
+                ? 'bg-blue-100 text-blue-800'
+                : r.sex === 'doe'
+                  ? 'bg-rose-100 text-rose-800'
+                  : 'bg-stone-100 text-stone-600'
+            }`}
+          >
+            {r.species === 'cavy' ? '🐹 ' : ''}{formatSexLabel(r.sex, r.species)}
+          </span>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+          {r.tattoo && (
+            <span className="font-mono bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded">
+              #{r.tattoo}
+            </span>
+          )}
+          {r.cage && (
+            <span className="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded">Cage {r.cage}</span>
+          )}
+          {r.weightGrams ? (
+            <span className="text-stone-600">{formatWeight(r.weightGrams, settings?.weightUnit)}</span>
+          ) : null}
+          {r.legsCount ? (
+            <span className="inline-flex items-center gap-0.5 bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold">
+              <Award className="w-3 h-3" /> {r.legsCount}
+            </span>
+          ) : null}
+          {r.status === 'for_sale' && (
+            <span className="bg-emerald-100 text-emerald-800 font-semibold px-1.5 py-0.5 rounded">
+              For Sale {r.priceCents ? formatCurrency(r.priceCents, settings?.currency) : ''}
+            </span>
+          )}
+        </div>
+      </div>
+    </Link>
+  );
+
+  const rabbitsSection = showRabbitSection ? (
+    <section key="rabbits-section" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E5E2D8]">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">🐇</span>
+          <h2 className="font-bold text-base text-[#1C241E]">Rabbits</h2>
+          <span className="px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332] text-xs font-bold">
+            {filteredRabbits.length}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => openAddModal('rabbit')}
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" /> Add Rabbit
+        </button>
+      </div>
+      {filteredRabbits.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-8 text-center">
+          <p className="text-stone-600 text-sm font-medium">No rabbits matching your filter.</p>
+          <button
+            type="button"
+            onClick={() => openAddModal('rabbit')}
+            className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Rabbit
+          </button>
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredRabbits.map(renderAnimalCard)}
+        </div>
+      )}
+    </section>
+  ) : null;
+
+  const caviesSection = showCavySection ? (
+    <section key="cavies-section" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-200/80">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">🐹</span>
+          <h2 className="font-bold text-base text-[#1C241E]">Cavies (Guinea Pigs)</h2>
+          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">
+            {filteredCavies.length}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => openAddModal('cavy')}
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" /> Add Cavy
+        </button>
+      </div>
+      {filteredCavies.length === 0 ? (
+        <div className="bg-amber-50/40 rounded-2xl border border-amber-200/70 p-8 text-center">
+          <p className="text-stone-600 text-sm font-medium">No cavies matching your filter.</p>
+          <button
+            type="button"
+            onClick={() => openAddModal('cavy')}
+            className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Cavy
+          </button>
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredCavies.map(renderAnimalCard)}
+        </div>
+      )}
+    </section>
+  ) : null;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[#1C241E]">Herd</h1>
-          <p className="text-sm text-stone-600">{filtered.length} rabbits matching your filter</p>
+          <p className="text-sm text-stone-600">
+            {filteredRabbits.length} rabbit{filteredRabbits.length === 1 ? '' : 's'} • {filteredCavies.length} cav{filteredCavies.length === 1 ? 'y' : 'ies'} matching your filter
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -230,10 +395,16 @@ export function RabbitsPage() {
             <ScanLine className="w-4 h-4 text-[#1B4332]" /> OCR Photo Import
           </Link>
           <button
-            onClick={() => setShowNew(true)}
+            onClick={() => openAddModal('rabbit')}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer shadow-xs"
           >
             <Plus className="w-4 h-4" /> Add Rabbit
+          </button>
+          <button
+            onClick={() => openAddModal('cavy')}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold cursor-pointer shadow-xs"
+          >
+            <Plus className="w-4 h-4" /> Add Cavy
           </button>
         </div>
       </div>
@@ -473,84 +644,22 @@ export function RabbitsPage() {
         </label>
       </div>
 
-      {/* Grid */}
+      {/* Distinct Rabbits & Cavies Sections on the Same Herd Page */}
       {loading ? (
         <div className="py-12 text-center text-stone-500 text-sm">Loading herd...</div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center">
-          <p className="text-stone-600 font-medium">No rabbits found.</p>
-          <button
-            onClick={() => setShowNew(true)}
-            className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> Add your first rabbit
-          </button>
-        </div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((r) => (
-            <Link
-              key={r.id}
-              to={`/rabbits/${r.id}`}
-              className="group min-w-0 bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:shadow-md transition p-3.5 sm:p-4 flex gap-3"
-            >
-              <div className="w-16 h-16 rounded-xl bg-stone-100 overflow-hidden shrink-0 flex items-center justify-center border border-stone-200">
-                {r.photoUrl ? (
-                  <img src={apiUrl(r.photoUrl)} alt={r.name} className="w-full h-full object-cover" />
-                ) : (
-                  <span className="text-2xl">{r.sex === 'buck' ? '♂️' : r.sex === 'doe' ? '♀️' : '🐇'}</span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-bold text-sm text-[#1C241E] group-hover:text-[#1B4332] truncate">
-                      {r.prefix ? `${r.prefix} ` : ''}
-                      {r.name}
-                    </div>
-                    <div className="text-xs text-stone-500 truncate">
-                      {r.breed || 'Unspecified'} • {r.variety || '—'}
-                    </div>
-                  </div>
-                  <span
-                    className={`shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                      r.sex === 'buck'
-                        ? 'bg-blue-100 text-blue-800'
-                        : r.sex === 'doe'
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-stone-100 text-stone-600'
-                    }`}
-                  >
-                    {r.species === 'cavy' ? '🐹 ' : ''}{formatSexLabel(r.sex, r.species)}
-                  </span>
-                </div>
-
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                  {r.tattoo && (
-                    <span className="font-mono bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded">
-                      #{r.tattoo}
-                    </span>
-                  )}
-                  {r.cage && (
-                    <span className="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded">Cage {r.cage}</span>
-                  )}
-                  {r.weightGrams ? (
-                    <span className="text-stone-600">{formatWeight(r.weightGrams, settings?.weightUnit)}</span>
-                  ) : null}
-                  {r.legsCount ? (
-                    <span className="inline-flex items-center gap-0.5 bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold">
-                      <Award className="w-3 h-3" /> {r.legsCount}
-                    </span>
-                  ) : null}
-                  {r.status === 'for_sale' && (
-                    <span className="bg-emerald-100 text-emerald-800 font-semibold px-1.5 py-0.5 rounded">
-                      For Sale {r.priceCents ? formatCurrency(r.priceCents, settings?.currency) : ''}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </Link>
-          ))}
+        <div className="space-y-8">
+          {caviesFirst ? (
+            <>
+              {caviesSection}
+              {rabbitsSection}
+            </>
+          ) : (
+            <>
+              {rabbitsSection}
+              {caviesSection}
+            </>
+          )}
         </div>
       )}
 
@@ -789,7 +898,7 @@ export function RabbitsPage() {
                   onChange={(e) => setForm({ ...form, isPedigreePublic: e.target.checked })}
                   className="accent-[#1B4332]"
                 />
-                Allow public pedigree sharing (uncheck to keep this rabbit&apos;s pedigree Private)
+                Allow public pedigree sharing (uncheck to keep this {form.species === 'cavy' ? "cavy's" : "rabbit's"} pedigree Private)
               </label>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -802,9 +911,13 @@ export function RabbitsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer"
+                  className={`px-5 py-2 rounded-xl text-white text-sm font-semibold cursor-pointer ${
+                    form.species === 'cavy'
+                      ? 'bg-amber-700 hover:bg-amber-800'
+                      : 'bg-[#1B4332] hover:bg-[#2D6A4F]'
+                  }`}
                 >
-                  Save Rabbit
+                  {form.species === 'cavy' ? 'Save Cavy' : 'Save Rabbit'}
                 </button>
               </div>
             </form>
