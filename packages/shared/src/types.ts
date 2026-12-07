@@ -536,6 +536,7 @@ export interface RouteReservation {
   stopCity: string; // Driver drop-off for new reservations; older requests stored one unspecified stop
   pickupCity: string;
   spotsRequested: number;
+  species?: 'rabbit' | 'cavy';
   rabbitSummary: string;
   status: 'pending' | 'approved' | 'declined' | 'cancelled';
   notes: string;
@@ -576,6 +577,8 @@ export interface DeliveryRoute {
   acceptedSpecies?: 'rabbits' | 'cavies' | 'both';
   rabbitSpots?: number;
   cavySpots?: number;
+  bookedRabbitSpots?: number;
+  bookedCavySpots?: number;
   feePerHoleCents: number | null;
   isPublic: boolean;
   status: RouteStatus;

@@ -180,6 +180,7 @@ export function createPublicRouter(db: DB): Router {
           lat: sellerLat,
           lon: sellerLon,
           maxMeetMiles: effectiveRouteMeetMiles,
+          species: rabbit.species,
         },
         rabbitPins,
         activeRoutes,

@@ -249,6 +249,8 @@ function mapRoute(row: any): DeliveryRoute {
     acceptedSpecies: (row.accepted_species || 'both') as 'rabbits' | 'cavies' | 'both',
     rabbitSpots: Number(row.rabbit_spots || 0),
     cavySpots: Number(row.cavy_spots || 0),
+    bookedRabbitSpots: Number(row.booked_rabbit_spots || 0),
+    bookedCavySpots: Number(row.booked_cavy_spots || 0),
     feePerHoleCents: row.fee_per_hole_cents !== null && row.fee_per_hole_cents !== undefined ? Number(row.fee_per_hole_cents) : null,
     isPublic: Boolean(row.is_public),
     status: row.status,
@@ -273,6 +275,7 @@ function mapReservation(row: any): RouteReservation {
     pickupCity: row.pickup_city || '',
     stopCity: row.stop_city || '',
     spotsRequested: Number(row.spots_requested || 1),
+    species: (row.species === 'cavy' ? 'cavy' : 'rabbit') as 'rabbit' | 'cavy',
     rabbitSummary: row.rabbit_summary || '',
     status: row.status,
     notes: row.notes || '',
@@ -912,9 +915,29 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const b = req.body || {};
+    const species: 'rabbit' | 'cavy' = b.species === 'cavy' ? 'cavy' : 'rabbit';
+    const acceptedSpecies = (route.accepted_species || 'both') as 'rabbits' | 'cavies' | 'both';
+    if (species === 'rabbit' && acceptedSpecies === 'cavies') {
+      res.status(400).json({ error: 'This route only accepts cavies (no rabbit carriers available).' });
+      return;
+    }
+    if (species === 'cavy' && acceptedSpecies === 'rabbits') {
+      res.status(400).json({ error: 'This route only accepts rabbits (no cavy carriers available).' });
+      return;
+    }
+
+    const hasSplit = Number(route.rabbit_spots || 0) > 0 || Number(route.cavy_spots || 0) > 0;
+    const speciesCapacity = hasSplit
+      ? species === 'cavy'
+        ? Math.max(0, Number(route.cavy_spots || 0) - Number(route.booked_cavy_spots || 0))
+        : Math.max(0, Number(route.rabbit_spots || 0) - Number(route.booked_rabbit_spots || 0))
+      : Math.max(0, Number(route.total_spots || 0) - Number(route.booked_spots || 0));
+
     const spotsRequested = Number(b.spotsRequested ?? 1);
-    if (!Number.isInteger(spotsRequested) || spotsRequested < 1 || spotsRequested > Math.min(20, route.total_spots - route.booked_spots)) {
-      res.status(400).json({ error: 'Choose a number of carrier spaces within the available capacity.' });
+    if (!Number.isInteger(spotsRequested) || spotsRequested < 1 || spotsRequested > Math.min(20, speciesCapacity)) {
+      res.status(400).json({
+        error: `Choose a number of ${species === 'cavy' ? 'cavy' : 'rabbit'} holes within the available capacity (${speciesCapacity} open).`,
+      });
       return;
     }
     const isCustomStop = Boolean(b.isCustomStop);
@@ -938,14 +961,15 @@ export function createDeliveriesRouter(db: DB): Router {
     const id = newId('res');
     const now = new Date().toISOString();
     const stopDetails = pickupCity ? `Driver pickup: ${pickupCity}. Driver drop-off: ${stopCity}.` : `Requested stop: ${stopCity}.`;
-    const dmBody = `[Transport request — ${route.title}] ${spotsRequested} carrier space(s)${rabbitSummary ? ` for ${rabbitSummary}` : ''}. ${stopDetails}${notes ? ` Note: ${notes}` : ''}`;
+    const holeLabel = species === 'cavy' ? 'cavy hole(s)' : 'rabbit hole(s)';
+    const dmBody = `[Transport request — ${route.title}] ${spotsRequested} ${holeLabel}${rabbitSummary ? ` for ${rabbitSummary}` : ''}. ${stopDetails}${notes ? ` Note: ${notes}` : ''}`;
 
     db.transaction(() => {
       db.prepare(`
         INSERT INTO route_reservations (
-          id, route_id, requester_user_id, stop_city, pickup_city, spots_requested, rabbit_summary, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
-      `).run(id, route.id, uid, stopCity, pickupCity, spotsRequested, rabbitSummary, notes, now, now);
+          id, route_id, requester_user_id, stop_city, pickup_city, spots_requested, species, rabbit_summary, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+      `).run(id, route.id, uid, stopCity, pickupCity, spotsRequested, species, rabbitSummary, notes, now, now);
       db.prepare(`
         INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at)
         VALUES (?, ?, ?, ?, ?)
@@ -991,23 +1015,35 @@ export function createDeliveriesRouter(db: DB): Router {
       return;
     }
 
-    if (existing.status !== 'approved' && nextStatus === 'approved' && route.booked_spots + existing.spots_requested > route.total_spots) {
-      res.status(409).json({ error: 'There are not enough open carrier spaces to approve this request.' });
-      return;
+    const resSpecies: 'rabbit' | 'cavy' = existing.species === 'cavy' ? 'cavy' : 'rabbit';
+    const hasSplitCap = Number(route.rabbit_spots || 0) > 0 || Number(route.cavy_spots || 0) > 0;
+    if (existing.status !== 'approved' && nextStatus === 'approved') {
+      const openForSpecies = hasSplitCap
+        ? resSpecies === 'cavy'
+          ? Math.max(0, Number(route.cavy_spots || 0) - Number(route.booked_cavy_spots || 0))
+          : Math.max(0, Number(route.rabbit_spots || 0) - Number(route.booked_rabbit_spots || 0))
+        : Math.max(0, Number(route.total_spots || 0) - Number(route.booked_spots || 0));
+      if (existing.spots_requested > openForSpecies) {
+        res.status(409).json({
+          error: `There are not enough open ${resSpecies === 'cavy' ? 'cavy' : 'rabbit'} holes to approve this request (${openForSpecies} open).`,
+        });
+        return;
+      }
     }
 
     const now = new Date().toISOString();
+    const bookedSpeciesCol = resSpecies === 'cavy' ? 'booked_cavy_spots' : 'booked_rabbit_spots';
     db.transaction(() => {
       db.prepare('UPDATE route_reservations SET status = ?, updated_at = ? WHERE id = ?')
         .run(nextStatus, now, existing.id);
 
-      // Sync booked_spots delta on route
+      // Sync booked_spots + species-specific hole counter on route (rabbit and cavy cages are not interchangeable!)
       if (existing.status !== 'approved' && nextStatus === 'approved') {
-        db.prepare('UPDATE delivery_routes SET booked_spots = booked_spots + ? WHERE id = ?')
-          .run(existing.spots_requested, route.id);
+        db.prepare(`UPDATE delivery_routes SET booked_spots = booked_spots + ?, ${bookedSpeciesCol} = ${bookedSpeciesCol} + ? WHERE id = ?`)
+          .run(existing.spots_requested, existing.spots_requested, route.id);
       } else if (existing.status === 'approved' && nextStatus !== 'approved') {
-        db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - ?) WHERE id = ?')
-          .run(existing.spots_requested, route.id);
+        db.prepare(`UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - ?), ${bookedSpeciesCol} = MAX(0, ${bookedSpeciesCol} - ?) WHERE id = ?`)
+          .run(existing.spots_requested, existing.spots_requested, route.id);
       }
 
       // Notify the other party via Direct Message

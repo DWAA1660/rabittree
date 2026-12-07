@@ -223,6 +223,7 @@ export function DeliveriesPage() {
   const [reserveForm, setReserveForm] = useState({
     stopCity: '',
     pickupCity: '',
+    species: 'rabbit' as 'rabbit' | 'cavy',
     spotsRequested: 1,
     rabbitSummary: '',
     notes: '',
@@ -280,9 +281,21 @@ export function DeliveriesPage() {
   function openReservation(route: DeliveryRoute, prefill?: { pickupCity: string; stopCity: string; rabbitSummary: string }) {
     setReserveError('');
     setReservingRoute(route);
+    const hasSplit = (route.rabbitSpots || 0) > 0 || (route.cavySpots || 0) > 0;
+    const openR =
+      route.acceptedSpecies === 'cavies'
+        ? 0
+        : hasSplit
+          ? Math.max(0, (route.rabbitSpots || 0) - (route.bookedRabbitSpots || 0))
+          : Math.max(0, route.totalSpots - route.bookedSpots);
+    const defaultSpecies: 'rabbit' | 'cavy' =
+      route.acceptedSpecies === 'cavies' || (openR <= 0 && route.acceptedSpecies === 'both')
+        ? 'cavy'
+        : 'rabbit';
     setReserveForm({
       pickupCity: prefill?.pickupCity || '',
       stopCity: prefill?.stopCity || '',
+      species: defaultSpecies,
       spotsRequested: 1,
       rabbitSummary: prefill?.rabbitSummary || '',
       notes: '',
@@ -1242,13 +1255,15 @@ export function DeliveriesPage() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h3 className="font-bold text-base text-[#1C241E] truncate">{rt.title}</h3>
                           <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            {rt.acceptedSpecies === 'rabbits'
-                              ? `🐇 ${rt.rabbitSpots || openSpots} rabbit holes`
-                              : rt.acceptedSpecies === 'cavies'
-                                ? `🐹 ${rt.cavySpots || openSpots} cavy holes`
-                                : (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0
-                                  ? `🐇 ${rt.rabbitSpots || 0} • 🐹 ${rt.cavySpots || 0} holes`
-                                  : `${openSpots} open ${openSpots === 1 ? 'hole' : 'holes'}`}
+                            {(() => {
+                              const hasSplit = (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0;
+                              const openR = hasSplit ? Math.max(0, (rt.rabbitSpots || 0) - (rt.bookedRabbitSpots || 0)) : openSpots;
+                              const openC = hasSplit ? Math.max(0, (rt.cavySpots || 0) - (rt.bookedCavySpots || 0)) : openSpots;
+                              if (rt.acceptedSpecies === 'rabbits') return `🐇 ${openR} rabbit ${openR === 1 ? 'hole' : 'holes'}`;
+                              if (rt.acceptedSpecies === 'cavies') return `🐹 ${openC} cavy ${openC === 1 ? 'hole' : 'holes'}`;
+                              if (hasSplit) return `🐇 ${openR} rabbit • 🐹 ${openC} cavy`;
+                              return `${openSpots} open ${openSpots === 1 ? 'hole' : 'holes'}`;
+                            })()}
                           </span>
                         </div>
                         <div className="text-xs text-stone-500 mt-0.5 truncate">
@@ -1317,13 +1332,15 @@ export function DeliveriesPage() {
                     {openSpots} of {rt.totalSpots} {rt.totalSpots === 1 ? 'hole' : 'holes'} open
                   </span>
                   <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-bold">
-                    {rt.acceptedSpecies === 'rabbits'
-                      ? `🐇 Rabbits Only (${rt.rabbitSpots || rt.totalSpots} holes)`
-                      : rt.acceptedSpecies === 'cavies'
-                        ? `🐹 Cavies Only (${rt.cavySpots || rt.totalSpots} holes)`
-                        : (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0
-                          ? `🐇 ${rt.rabbitSpots || 0} Rabbit Holes • 🐹 ${rt.cavySpots || 0} Cavy Holes`
-                          : '🐇🐹 Rabbits & Cavies'}
+                    {(() => {
+                      const hasSplit = (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0;
+                      const openR = hasSplit ? Math.max(0, (rt.rabbitSpots || 0) - (rt.bookedRabbitSpots || 0)) : openSpots;
+                      const openC = hasSplit ? Math.max(0, (rt.cavySpots || 0) - (rt.bookedCavySpots || 0)) : openSpots;
+                      if (rt.acceptedSpecies === 'rabbits') return `🐇 ${openR}/${rt.rabbitSpots || rt.totalSpots} Rabbit Holes Open`;
+                      if (rt.acceptedSpecies === 'cavies') return `🐹 ${openC}/${rt.cavySpots || rt.totalSpots} Cavy Holes Open`;
+                      if (hasSplit) return `🐇 ${openR}/${rt.rabbitSpots || 0} Rabbit Holes • 🐹 ${openC}/${rt.cavySpots || 0} Cavy Holes`;
+                      return '🐇🐹 Rabbits & Cavies';
+                    })()}
                   </span>
                   <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-bold">
                     {rt.feePerHoleCents ? `${formatCurrency(rt.feePerHoleCents, settings?.currency)} / hole` : 'Free / Show Meetup'}
@@ -1530,15 +1547,80 @@ export function DeliveriesPage() {
                 )}
               </label>
             </div>
-            <div className="transport-fields">
-              <label><span>Carrier spaces</span>
-                <input type="number" min="1" max={Math.max(1, Math.min(20, reservingRoute.totalSpots - reservingRoute.bookedSpots))}
-                  value={reserveForm.spotsRequested} onChange={(event) => setReserveForm({ ...reserveForm, spotsRequested: Number(event.target.value) })} required />
-              </label>
-              <label><span>Animals traveling</span>
-                <input required placeholder="e.g. 1 Mini Rex" value={reserveForm.rabbitSummary} onChange={(event) => setReserveForm({ ...reserveForm, rabbitSummary: event.target.value })} />
-              </label>
-            </div>
+            {/* Non-interchangeable Rabbit vs Cavy Hole Picker */}
+            {(() => {
+              const hasSplit = (reservingRoute.rabbitSpots || 0) > 0 || (reservingRoute.cavySpots || 0) > 0;
+              const openR =
+                reservingRoute.acceptedSpecies === 'cavies'
+                  ? 0
+                  : hasSplit
+                    ? Math.max(0, (reservingRoute.rabbitSpots || 0) - (reservingRoute.bookedRabbitSpots || 0))
+                    : Math.max(0, reservingRoute.totalSpots - reservingRoute.bookedSpots);
+              const openC =
+                reservingRoute.acceptedSpecies === 'rabbits'
+                  ? 0
+                  : hasSplit
+                    ? Math.max(0, (reservingRoute.cavySpots || 0) - (reservingRoute.bookedCavySpots || 0))
+                    : Math.max(0, reservingRoute.totalSpots - reservingRoute.bookedSpots);
+              const maxForSpecies = reserveForm.species === 'cavy' ? openC : openR;
+              return (
+                <>
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-bold text-stone-700">
+                      Carrier Cage Type * <small className="font-normal text-stone-500">(rabbit &amp; cavy holes are separate)</small>
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={openR <= 0}
+                        onClick={() => setReserveForm((f) => ({ ...f, species: 'rabbit', spotsRequested: Math.min(f.spotsRequested, Math.max(1, openR)) }))}
+                        className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                          reserveForm.species === 'rabbit'
+                            ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                            : 'bg-white text-stone-700 border-stone-300'
+                        }`}
+                      >
+                        🐇 Rabbit Hole ({openR} open)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={openC <= 0}
+                        onClick={() => setReserveForm((f) => ({ ...f, species: 'cavy', spotsRequested: Math.min(f.spotsRequested, Math.max(1, openC)) }))}
+                        className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                          reserveForm.species === 'cavy'
+                            ? 'bg-amber-700 text-white border-amber-700'
+                            : 'bg-white text-stone-700 border-stone-300'
+                        }`}
+                      >
+                        🐹 Cavy Hole ({openC} open)
+                      </button>
+                    </div>
+                  </div>
+                  <div className="transport-fields">
+                    <label>
+                      <span>{reserveForm.species === 'cavy' ? 'Cavy holes' : 'Rabbit holes'}</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max={Math.max(1, Math.min(20, maxForSpecies))}
+                        value={reserveForm.spotsRequested}
+                        onChange={(event) => setReserveForm({ ...reserveForm, spotsRequested: Number(event.target.value) })}
+                        required
+                      />
+                    </label>
+                    <label>
+                      <span>Animals traveling</span>
+                      <input
+                        required
+                        placeholder={reserveForm.species === 'cavy' ? 'e.g. 1 American Cavy' : 'e.g. 1 Mini Rex'}
+                        value={reserveForm.rabbitSummary}
+                        onChange={(event) => setReserveForm({ ...reserveForm, rabbitSummary: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                </>
+              );
+            })()}
             <label><span>Notes for the driver</span>
               <textarea rows={2} placeholder="Contact details or meeting instructions" value={reserveForm.notes}
                 onChange={(event) => setReserveForm({ ...reserveForm, notes: event.target.value })} />
@@ -1684,7 +1766,11 @@ export function DeliveriesPage() {
                               <div><strong>Requested stop</strong><span>{r.stopCity}</span></div>
                             )}
                           </div>
-                          <p className="text-xs text-stone-700">{r.spotsRequested} carrier {r.spotsRequested === 1 ? 'space' : 'spaces'}{r.rabbitSummary && ` · ${r.rabbitSummary}`}</p>
+                          <p className="text-xs text-stone-700">
+                            {r.species === 'cavy' ? '🐹' : '🐇'} {r.spotsRequested}{' '}
+                            {r.species === 'cavy' ? 'cavy' : 'rabbit'} {r.spotsRequested === 1 ? 'hole' : 'holes'}
+                            {r.rabbitSummary && ` · ${r.rabbitSummary}`}
+                          </p>
                           {r.notes && <div className="text-xs text-stone-500 italic">&ldquo;{r.notes}&rdquo;</div>}
 
                           <div className="flex flex-wrap gap-1.5 pt-1">

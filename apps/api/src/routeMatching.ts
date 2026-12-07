@@ -44,6 +44,11 @@ export interface ActivePublicRoute {
   totalSpots: number;
   bookedSpots: number;
   openSpots: number;
+  acceptedSpecies?: 'rabbits' | 'cavies' | 'both';
+  rabbitSpots?: number;
+  cavySpots?: number;
+  bookedRabbitSpots?: number;
+  bookedCavySpots?: number;
   feePerHoleCents: number | null;
   status: RouteStatus;
   notes: string;
@@ -68,6 +73,7 @@ export interface SellerLocationInfo {
   lat: number | null;
   lon: number | null;
   maxMeetMiles: number;
+  species?: 'rabbit' | 'cavy';
 }
 
 export interface SellerBoardingOption {
@@ -203,6 +209,11 @@ export function hydrateRouteRow(row: any): ActivePublicRoute {
     totalSpots,
     bookedSpots,
     openSpots: Math.max(0, totalSpots - bookedSpots),
+    acceptedSpecies: (row.accepted_species || 'both') as 'rabbits' | 'cavies' | 'both',
+    rabbitSpots: Number(row.rabbit_spots || 0),
+    cavySpots: Number(row.cavy_spots || 0),
+    bookedRabbitSpots: Number(row.booked_rabbit_spots || 0),
+    bookedCavySpots: Number(row.booked_cavy_spots || 0),
     feePerHoleCents:
       row.fee_per_hole_cents !== null && row.fee_per_hole_cents !== undefined
         ? Number(row.fee_per_hole_cents)
@@ -421,6 +432,20 @@ export function matchAvailableRoutesForListing(
 
   for (const rt of activeRoutes) {
     if (rt.openSpots <= 0) continue;
+
+    // Rabbit cages and cavy cages are not interchangeable — only match routes with open holes for this animal's species
+    const animalSpecies = seller.species || 'rabbit';
+    const accepted = rt.acceptedSpecies || 'both';
+    if (animalSpecies === 'rabbit' && accepted === 'cavies') continue;
+    if (animalSpecies === 'cavy' && accepted === 'rabbits') continue;
+    const hasSplit = (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0;
+    if (hasSplit) {
+      const openForSpecies =
+        animalSpecies === 'cavy'
+          ? Math.max(0, (rt.cavySpots || 0) - (rt.bookedCavySpots || 0))
+          : Math.max(0, (rt.rabbitSpots || 0) - (rt.bookedRabbitSpots || 0));
+      if (openForSpecies <= 0) continue;
+    }
 
     const pin = rabbitPins?.get(rt.id);
     const sellerOptions = getSellerBoardingOptions(seller, rt, pin);
