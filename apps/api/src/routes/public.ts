@@ -148,7 +148,8 @@ export function createPublicRouter(db: DB): Router {
       LIMIT 200
     `).all() as any[];
 
-    const activeRoutes = loadActivePublicRoutes(db);
+    // Only match routes departing within the next 3 weeks (21 days) so routes aren't too far out for a for-sale bunny
+    const activeRoutes = loadActivePublicRoutes(db, { maxDaysAhead: 21 });
     const pinsByRabbit = loadAllRabbitPinsMap(db);
 
     let listings = rows.map((row) => {
@@ -402,7 +403,8 @@ export function createPublicRouter(db: DB): Router {
 
   function buildPublicProfileResponse(settingsRow: any, authHeader: string | undefined) {
     const settings = mapSettings(settingsRow);
-    const activeRoutes = loadActivePublicRoutes(db);
+    // Only match routes departing within the next 3 weeks (21 days) so routes aren't too far out for a for-sale bunny
+    const activeRoutes = loadActivePublicRoutes(db, { maxDaysAhead: 21 });
     const pinsByRabbit = loadAllRabbitPinsMap(db);
     const availableRabbits = db.prepare(`
       SELECT r.*, s.name as sire_name, d.name as dam_name,

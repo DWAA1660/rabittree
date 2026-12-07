@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatCurrency, type AvailableRouteSummary } from '@rabbittree/shared';
+import { apiUrl } from '../lib/api';
 
 const ROUTE_TYPE_LABELS: Record<AvailableRouteSummary['routeType'], string> = {
   delivery_run: 'Delivery Run',
@@ -72,19 +73,15 @@ export function AvailableRoutesModal({
           <div className="min-w-0">
             <h2 className="font-bold text-base sm:text-lg text-[#1C241E] flex items-center gap-2">
               <Truck className="w-5 h-5 text-[#1B4332] shrink-0" />
-              <span className="truncate">Available Routes for {rabbitName}</span>
+              <span className="truncate">Possible Routes for {rabbitName}</span>
             </h2>
             <p className="text-xs text-stone-600 mt-0.5">
-              {sellerName}
-              {sellerLocation ? ` (${sellerLocation})` : ''} will drive up to{' '}
-              <strong>{effectiveRouteMeetMiles} miles</strong> to meet the driver.
-              {buyerCity ? (
-                <>
-                  {' '}
-                  Showing routes reaching <strong>{buyerCity}</strong>
-                  {buyerMaxMiles !== undefined ? ` (within ${buyerMaxMiles} mi)` : ''}.
-                </>
-              ) : null}
+              Showing routes departing within the next <strong>3 weeks</strong> that pass within{' '}
+              <strong>{effectiveRouteMeetMiles} miles</strong> of {sellerName}
+              {sellerLocation ? ` (${sellerLocation})` : ''}.{' '}
+              <span className="font-semibold text-amber-900">
+                Possible option only — buyer must contact the route director to schedule and confirm a hole.
+              </span>
             </p>
           </div>
           <button
@@ -124,8 +121,23 @@ export function AvailableRoutesModal({
               return (
                 <div
                   key={rt.id}
-                  className="rounded-2xl border border-[#E5E2D8] bg-[#FAF9F5] p-4 space-y-2.5"
+                  className="rounded-2xl border border-[#E5E2D8] bg-[#FAF9F5] overflow-hidden"
                 >
+                  {rt.mapImageUrl && (
+                    <a
+                      href={apiUrl(rt.mapImageUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block border-b border-[#E5E2D8] bg-stone-100"
+                    >
+                      <img
+                        src={apiUrl(rt.mapImageUrl)}
+                        alt={`${rt.title} route map`}
+                        className="w-full max-h-56 object-cover"
+                      />
+                    </a>
+                  )}
+                  <div className="p-4 space-y-2.5">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -240,20 +252,29 @@ export function AvailableRoutesModal({
 
                   <div className="pt-1 flex flex-wrap gap-2">
                     {isSignedIn ? (
-                      <Link
-                        to={reserveUrl}
-                        onClick={onClose}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" /> Request transport
-                      </Link>
+                      <>
+                        <Link
+                          to={reserveUrl}
+                          onClick={onClose}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Request a Hole
+                        </Link>
+                        <Link
+                          to={`/community?tab=messages&message=${encodeURIComponent(rt.driverUserId)}&draft=${encodeURIComponent(`Hi! I'm interested in scheduling a hole on "${rt.title}" (${rt.departureDate}) for ${rabbitName} from ${sellerName} (${sellerLocation}).`)}`}
+                          onClick={onClose}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" /> Contact Route Director
+                        </Link>
+                      </>
                     ) : (
                       <Link
                         to={`/auth?mode=login&next=${encodeURIComponent(reserveUrl)}`}
                         onClick={onClose}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold"
                       >
-                        Sign in to request transport
+                        Sign in to request a hole
                       </Link>
                     )}
 
@@ -294,6 +315,7 @@ export function AvailableRoutesModal({
                           Contact Seller
                         </Link>
                       ))}
+                  </div>
                   </div>
                 </div>
               );

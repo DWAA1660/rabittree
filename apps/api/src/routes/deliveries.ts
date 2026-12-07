@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
+import multer from 'multer';
 import { HANDOFF_LABELS } from '@rabbittree/shared';
 import type {
   DeliveryRoute,
@@ -9,7 +12,22 @@ import type {
   RouteStop,
 } from '@rabbittree/shared';
 import type { DB } from '../db.js';
+import { config } from '../config.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
+
+const routeMapUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      fs.mkdirSync(config.uploadsDir, { recursive: true });
+      cb(null, config.uploadsDir);
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '.png') || '.png';
+      cb(null, `route-map-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
+    },
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
 import { createPedigreeTransferRecord } from './transfers.js';
 import {
   buildPublicRouteDetail,
@@ -232,6 +250,7 @@ function mapRoute(row: any): DeliveryRoute {
     isPublic: Boolean(row.is_public),
     status: row.status,
     notes: row.notes || '',
+    mapImageUrl: row.map_image_url || null,
     createdAt: row.created_at,
     pickupsCount: row.pickups_count !== undefined ? Number(row.pickups_count) : undefined,
     reservationsCount: row.reservations_count !== undefined ? Number(row.reservations_count) : undefined,
@@ -807,6 +826,34 @@ export function createDeliveriesRouter(db: DB): Router {
       announcements,
     });
   });
+
+  // Upload a route map image (loop map / screenshot)
+  router.post(
+    '/deliveries/routes/:id/map-image',
+    routeMapUpload.single('mapImage'),
+    (req: AuthRequest, res) => {
+      const uid = req.userId!;
+      const existing = db
+        .prepare('SELECT * FROM delivery_routes WHERE id = ? AND user_id = ?')
+        .get(req.params.id, uid) as any;
+      if (!existing) {
+        res.status(404).json({ error: 'Route not found' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'No map image uploaded' });
+        return;
+      }
+      const mapImageUrl = `/uploads/${req.file.filename}`;
+      db.prepare('UPDATE delivery_routes SET map_image_url = ? WHERE id = ? AND user_id = ?').run(
+        mapImageUrl,
+        existing.id,
+        uid
+      );
+      const updated = db.prepare('SELECT * FROM delivery_routes WHERE id = ?').get(existing.id);
+      res.json(mapRoute(updated));
+    }
+  );
 
   // Rider requests / reserves spot(s) on a public route
   router.post('/deliveries/routes/:id/reservations', (req: AuthRequest, res) => {

@@ -556,6 +556,7 @@ export interface DeliveryRoute {
   driverRabbitryName?: string;
   driverSlug?: string;
   driverOwnerName?: string;
+  mapImageUrl?: string | null;
   title: string;
   routeType: 'delivery_run' | 'show_run' | 'rabbit_train';
   departureDate: string;
@@ -616,6 +617,7 @@ export interface AvailableRouteSummary {
   routeType: DeliveryRoute['routeType'];
   departureDate: string;
   returnDate: string | null;
+  mapImageUrl?: string | null;
   isRoundTrip?: boolean;
   origin: string;
   destination: string;

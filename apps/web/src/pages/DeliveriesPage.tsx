@@ -41,7 +41,7 @@ import {
   type RouteReservation,
   type RouteStop,
 } from '@rabbittree/shared';
-import { apiFetch } from '../lib/api';
+import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { FlightDateRangePicker, FlightDateTimePicker } from '../components/FlightDateRangePicker';
@@ -55,9 +55,9 @@ const PICKUP_TYPE_META = {
 } as const;
 
 const TRANSPORT_TABS = [
+  { value: 'trains', label: 'Browse Routes', icon: Search },
+  { value: 'routes', label: 'My Routes', icon: Route },
   { value: 'pickups', label: 'Handoffs', icon: ArrowRightLeft },
-  { value: 'routes', label: 'My routes', icon: Route },
-  { value: 'trains', label: 'Find transport', icon: Search },
 ] as const;
 
 function newPickupForm() {
@@ -146,7 +146,9 @@ export function DeliveriesPage() {
   const { user, settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const tab = requestedTab === 'routes' || requestedTab === 'trains' ? requestedTab : 'pickups';
+  const tab = requestedTab === 'routes' || requestedTab === 'pickups' ? requestedTab : 'trains';
+  const [routeMapFile, setRouteMapFile] = useState<File | null>(null);
+  const [routeMapPreview, setRouteMapPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
   const [handoffFilter, setHandoffFilter] = useState<'upcoming' | 'history' | 'all'>('upcoming');
@@ -408,6 +410,8 @@ export function DeliveriesPage() {
         },
       ],
     });
+    setRouteMapFile(null);
+    setRouteMapPreview(null);
     setShowNewRoute(true);
   }
 
@@ -456,6 +460,8 @@ export function DeliveriesPage() {
               },
             ],
     });
+    setRouteMapFile(null);
+    setRouteMapPreview(rt.mapImageUrl ? apiUrl(rt.mapImageUrl) : null);
     setShowNewRoute(true);
   }
 
@@ -551,13 +557,26 @@ export function DeliveriesPage() {
 
     setSavingRoute(true);
     try {
-      await apiFetch(editingRouteId ? `/deliveries/routes/${editingRouteId}` : '/deliveries/routes', {
-        method: editingRouteId ? 'PUT' : 'POST',
-        body: JSON.stringify(payload),
-      });
+      const savedRoute = await apiFetch<DeliveryRoute>(
+        editingRouteId ? `/deliveries/routes/${editingRouteId}` : '/deliveries/routes',
+        {
+          method: editingRouteId ? 'PUT' : 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      if (routeMapFile && savedRoute?.id) {
+        const fd = new FormData();
+        fd.append('mapImage', routeMapFile);
+        await apiFetch(`/deliveries/routes/${savedRoute.id}/map-image`, {
+          method: 'POST',
+          body: fd,
+        });
+      }
       setEditingRouteId(null);
+      setRouteMapFile(null);
+      setRouteMapPreview(null);
       setShowNewRoute(false);
-      setSearchParams({ tab: 'routes' });
+      setSearchParams({ tab: 'trains' });
       await loadAll();
     } catch (err) {
       setRouteError(err instanceof Error ? err.message : 'Could not save this route.');
@@ -1109,7 +1128,23 @@ export function DeliveriesPage() {
                 const hasReserved = Boolean(rt.myReservationStatus && rt.myReservationStatus !== 'cancelled');
 
                 return (
-                  <div key={rt.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col justify-between space-y-4">
+                  <div key={rt.id} className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden flex flex-col justify-between">
+                    {rt.mapImageUrl && (
+                      <a
+                        href={apiUrl(rt.mapImageUrl)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block border-b border-[#E5E2D8] bg-stone-100"
+                        title="Click to view full route map"
+                      >
+                        <img
+                          src={apiUrl(rt.mapImageUrl)}
+                          alt={`${rt.title} loop map`}
+                          className="w-full h-52 object-cover"
+                        />
+                      </a>
+                    )}
+                    <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
                     <div className="space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -1118,11 +1153,12 @@ export function DeliveriesPage() {
                           </span>
                           <h3 className="font-bold text-base text-[#1C241E] mt-1">{rt.title}</h3>
                           <div className="text-xs text-stone-500">
-                            Driver:{' '}
+                            Route Director:{' '}
                             <Link to={`/r/${rt.driverSlug}`} className="font-semibold text-[#1B4332] hover:underline">
                               {rt.driverRabbitryName}
                             </Link>{' '}
                             • Departs <strong>{rt.departureDate}</strong>
+                            {rt.returnDate ? ` – ${rt.returnDate}` : ''}
                           </div>
                         </div>
                         <span className="shrink-0 text-xs font-bold px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
@@ -1197,15 +1233,24 @@ export function DeliveriesPage() {
                           <MessageSquare className="w-3.5 h-3.5" /> Route Hub &amp; Messages ({rt.myReservationStatus})
                         </button>
                       ) : (
-                        <button
-                          onClick={() => openReservation(rt)}
-                          disabled={rt.bookedSpots >= rt.totalSpots}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> {rt.bookedSpots >= rt.totalSpots ? 'Route full' : 'Request transport'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/community?tab=messages&message=${encodeURIComponent(rt.userId)}&draft=${encodeURIComponent(`Hi! I saw your route "${rt.title}" (${rt.departureDate}) and wanted to ask about scheduling a hole.`)}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-xs font-semibold"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" /> Message Director
+                          </Link>
+                          <button
+                            onClick={() => openReservation(rt)}
+                            disabled={rt.bookedSpots >= rt.totalSpots}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" /> {rt.bookedSpots >= rt.totalSpots ? 'Route full' : 'Request a Hole'}
+                          </button>
+                        </div>
                       )}
                       </div>
+                    </div>
                     </div>
                   </div>
                 );
@@ -1746,6 +1791,47 @@ export function DeliveriesPage() {
                     className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
                   />
                 </div>
+              </div>
+
+              {/* Route Map Image Upload */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-stone-700">
+                  Route Map Image (optional — upload screenshot of your loop route)
+                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer">
+                    <Plus className="w-3.5 h-3.5" /> {routeMapPreview ? 'Change Map Image' : 'Upload Route Map'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setRouteMapFile(file);
+                        setRouteMapPreview(file ? URL.createObjectURL(file) : null);
+                      }}
+                    />
+                  </label>
+                  {routeMapPreview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRouteMapFile(null);
+                        setRouteMapPreview(null);
+                      }}
+                      className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+                {routeMapPreview && (
+                  <img
+                    src={routeMapPreview}
+                    alt="Route map preview"
+                    className="w-full max-h-48 object-cover rounded-xl border border-stone-200"
+                  />
+                )}
               </div>
 
               {/* Verified Multi-Stop Builder */}

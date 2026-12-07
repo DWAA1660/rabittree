@@ -47,6 +47,7 @@ export interface ActivePublicRoute {
   feePerHoleCents: number | null;
   status: RouteStatus;
   notes: string;
+  mapImageUrl?: string | null;
   driverRabbitryName: string;
   driverSlug: string;
   driverOwnerName: string;
@@ -208,6 +209,7 @@ export function hydrateRouteRow(row: any): ActivePublicRoute {
         : null,
     status: (row.status || 'open') as RouteStatus,
     notes: row.notes || '',
+    mapImageUrl: row.map_image_url || null,
     driverRabbitryName: row.driver_rabbitry_name || '',
     driverSlug: row.driver_slug || '',
     driverOwnerName: row.driver_owner_name || '',
@@ -216,8 +218,20 @@ export function hydrateRouteRow(row: any): ActivePublicRoute {
   };
 }
 
-export function loadActivePublicRoutes(db: DB): ActivePublicRoute[] {
+export function loadActivePublicRoutes(
+  db: DB,
+  options?: { maxDaysAhead?: number }
+): ActivePublicRoute[] {
   const today = new Date().toISOString().slice(0, 10);
+  let maxDateClause = '';
+  const params: any[] = [today];
+  if (options?.maxDaysAhead && options.maxDaysAhead > 0) {
+    const maxDate = new Date(Date.now() + options.maxDaysAhead * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    maxDateClause = 'AND r.departure_date <= ?';
+    params.push(maxDate);
+  }
   const rows = db.prepare(`
     SELECT r.*,
       s.name as driver_rabbitry_name,
@@ -231,9 +245,10 @@ export function loadActivePublicRoutes(db: DB): ActivePublicRoute[] {
       AND r.status IN ('open', 'planned')
       AND r.booked_spots < r.total_spots
       AND COALESCE(NULLIF(r.return_date, ''), r.departure_date) >= ?
+      ${maxDateClause}
     ORDER BY r.departure_date ASC
     LIMIT 250
-  `).all(today) as any[];
+  `).all(...params) as any[];
 
   return rows.map(hydrateRouteRow);
 }
@@ -419,6 +434,7 @@ export function matchAvailableRoutesForListing(
         routeType: rt.routeType,
         departureDate: rt.departureDate,
         returnDate: rt.returnDate,
+        mapImageUrl: rt.mapImageUrl,
         isRoundTrip: rt.isRoundTrip,
         origin: rt.origin,
         destination: rt.destination,
@@ -500,6 +516,7 @@ export function matchAvailableRoutesForListing(
       routeType: rt.routeType,
       departureDate: rt.departureDate,
       returnDate: rt.returnDate,
+      mapImageUrl: rt.mapImageUrl,
       isRoundTrip: rt.isRoundTrip,
       origin: rt.origin,
       destination: rt.destination,

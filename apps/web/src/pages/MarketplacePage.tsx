@@ -608,40 +608,21 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1B4332]">
                                 <Truck className="w-3.5 h-3.5 shrink-0" />
                                 {hasActiveBuyerFilter
-                                  ? `${r.availableRoutesCount} Route${r.availableRoutesCount === 1 ? '' : 's'} to ${buyerCity.split(',')[0]}`
-                                  : `${r.availableRoutesCount} Available Route${r.availableRoutesCount === 1 ? '' : 's'}`}
+                                  ? `${r.availableRoutesCount} possible route${r.availableRoutesCount === 1 ? '' : 's'} to ${buyerCity.split(',')[0]}`
+                                  : `${r.availableRoutesCount} possible route${r.availableRoutesCount === 1 ? '' : 's'}`}
                               </span>
                               <span className="text-[10px] font-bold text-[#1B4332] underline shrink-0">
-                                View routes
+                                View options
                               </span>
                             </div>
                             <div className="text-[11px] text-stone-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              {r.availableRoutes[0]?.buyerPickupCity ? (
-                                <span className="text-emerald-900 font-semibold">
-                                  Collect from driver: {r.availableRoutes[0].buyerPickupCity.split(',')[0]}
-                                  {r.availableRoutes[0].buyerDistanceMiles !== null &&
-                                  r.availableRoutes[0].buyerDistanceMiles !== undefined
-                                    ? ` (${r.availableRoutes[0].buyerDistanceMiles} mi)`
-                                    : ''}
-                                </span>
-                              ) : (
-                                <span>
-                                  Seller drives up to <strong>{r.effectiveRouteMeetMiles} mi</strong>
-                                </span>
-                              )}
+                              <span>Within 50 mi • next 3 weeks • contact route director to schedule</span>
                               {r.availableRoutes[0]?.feePerHoleCents !== null &&
                                 r.availableRoutes[0]?.feePerHoleCents !== undefined && (
                                   <span className="font-semibold text-[#1B4332]">
-                                    • +{formatCurrency(r.availableRoutes[0].feePerHoleCents, r.currency)}/hole
+                                    • {formatCurrency(r.availableRoutes[0].feePerHoleCents, r.currency)}/hole
                                   </span>
                                 )}
-                              {r.availableRoutes[0]?.isPinned ? (
-                                <span className="inline-flex items-center gap-0.5 text-indigo-700 font-bold">
-                                  • <Pin className="w-2.5 h-2.5" /> Seller Pinned
-                                </span>
-                              ) : r.availableRoutes[0]?.isSellerRoute ? (
-                                <span className="text-emerald-800 font-medium">• Own route</span>
-                              ) : null}
                             </div>
                           </button>
                         ) : !r.isLocalPickupEligible ? (

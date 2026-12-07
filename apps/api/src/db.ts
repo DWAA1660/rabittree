@@ -653,6 +653,7 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('upcoming_shows', 'start_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('upcoming_shows', 'end_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('upcoming_shows', 'photo_url', 'TEXT');
+  ensureColumn('delivery_routes', 'map_image_url', "TEXT NOT NULL DEFAULT ''");
 
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_rt_number ON rabbitry_settings(rabbitree_number);');
 
