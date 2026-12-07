@@ -7,6 +7,7 @@ import {
   searchRabbitVarieties,
   analyzePedigree,
   buildPedigreeTree,
+  formatRabbitAge,
   formatWeight,
   lbsOzToGrams,
   type Rabbit,
@@ -111,5 +112,24 @@ describe('Weight utilities', () => {
     const grams = lbsOzToGrams(4, 8);
     expect(formatWeight(grams, 'lbs_oz')).toBe('4 lb 8 oz');
     expect(formatWeight(grams, 'lbs')).toBe('4.50 lbs');
+  });
+});
+
+describe('formatRabbitAge', () => {
+  const ref = new Date(2026, 11, 6); // Dec 6, 2026
+
+  it('shows months and days when under 1 year old', () => {
+    expect(formatRabbitAge('2026-05-04', ref)).toBe('7 months and 2 days');
+    expect(formatRabbitAge('2026-05-06', ref)).toBe('7 months');
+    expect(formatRabbitAge('2026-11-05', ref)).toBe('1 month and 1 day');
+    expect(formatRabbitAge('2026-11-24', ref)).toBe('12 days');
+    expect(formatRabbitAge('2026-12-06', ref)).toBe('Newborn');
+  });
+
+  it('shows years and months only (no days) once 1 year or older', () => {
+    expect(formatRabbitAge('2025-08-05', ref)).toBe('1 year and 4 months');
+    expect(formatRabbitAge('2025-12-06', ref)).toBe('1 year');
+    expect(formatRabbitAge('2024-11-01', ref)).toBe('2 years and 1 month');
+    expect(formatRabbitAge('2024-12-02', ref)).toBe('2 years');
   });
 });

@@ -30,6 +30,7 @@ import {
   ARBA_BREEDS,
   ARBA_CAVY_BREEDS,
   formatCurrency,
+  formatRabbitAge,
   formatSexLabel,
   formatWeight,
   getBreedsForSpecies,
@@ -371,6 +372,7 @@ export function RabbitDetailPage() {
 
   const { rabbit, weights, pelletLogs = [], litters, health, shows, offspring, photos = [], financials } = data;
   const fullName = `${rabbit.prefix ? `${rabbit.prefix} ` : ''}${rabbit.name}`;
+  const exactAge = formatRabbitAge(rabbit.dob);
 
   const weightChartData = weights.map((w) => ({
     date: w.recordedAt,
@@ -497,6 +499,7 @@ export function RabbitDetailPage() {
             )}
             {rabbit.cage && <span>Cage: <strong className="text-stone-900">{rabbit.cage}</strong></span>}
             {rabbit.dob && <span>DOB: <strong className="text-stone-900">{rabbit.dob}</strong></span>}
+            {exactAge && <span>Age: <strong className="text-stone-900">{exactAge}</strong></span>}
             <span>Weight: <strong className="text-stone-900">{formatWeight(rabbit.weightGrams, settings?.weightUnit)}</strong></span>
             {rabbit.genotype && (
               <span className="font-mono bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded">
@@ -542,6 +545,15 @@ export function RabbitDetailPage() {
           <div className="md:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
             <h2 className="font-bold text-base text-[#1C241E]">Breeder Details</h2>
             <dl className="grid sm:grid-cols-2 gap-3 text-sm">
+              {exactAge && (
+                <div className="p-3 rounded-xl bg-stone-50">
+                  <dt className="text-xs text-stone-500">Age</dt>
+                  <dd className="font-semibold mt-0.5">
+                    {exactAge}{' '}
+                    <span className="text-xs font-normal text-stone-500">(DOB: {rabbit.dob})</span>
+                  </dd>
+                </div>
+              )}
               <div className="p-3 rounded-xl bg-stone-50">
                 <dt className="text-xs text-stone-500">Sire (Father)</dt>
                 <dd className="font-semibold mt-0.5">

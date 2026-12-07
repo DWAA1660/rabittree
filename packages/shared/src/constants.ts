@@ -290,3 +290,49 @@ export function addDays(isoDate: string, days: number): string {
   dt.setUTCDate(dt.getUTCDate() + days);
   return dt.toISOString().slice(0, 10);
 }
+
+/**
+ * Format a rabbit's exact calendar age:
+ * - Under 1 year: "7 months and 2 days", "7 months", "12 days", or "Newborn"
+ * - 1 year or older: "1 year and 4 months" or "2 years" (never includes days once >= 1 year old)
+ */
+export function formatRabbitAge(dob: string | null | undefined, now: Date = new Date()): string {
+  if (!dob) return '';
+  const match = String(dob).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!match) return '';
+
+  const dobY = Number(match[1]);
+  const dobM = Number(match[2]);
+  const dobD = Number(match[3]);
+  const todayY = now.getFullYear();
+  const todayM = now.getMonth() + 1;
+  const todayD = now.getDate();
+
+  let years = todayY - dobY;
+  let months = todayM - dobM;
+  let days = todayD - dobD;
+
+  if (days < 0) {
+    const daysInPrevMonth = new Date(todayY, todayM - 1, 0).getDate();
+    days += daysInPrevMonth;
+    months -= 1;
+  }
+  if (months < 0) {
+    months += 12;
+    years -= 1;
+  }
+  if (years < 0) return '';
+
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+
+  if (years >= 1) {
+    if (months > 0) return `${plural(years, 'year')} and ${plural(months, 'month')}`;
+    return plural(years, 'year');
+  }
+  if (months >= 1) {
+    if (days > 0) return `${plural(months, 'month')} and ${plural(days, 'day')}`;
+    return plural(months, 'month');
+  }
+  if (days === 0) return 'Newborn';
+  return plural(days, 'day');
+}
