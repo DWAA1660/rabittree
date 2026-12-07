@@ -874,9 +874,14 @@ export function createDeliveriesRouter(db: DB): Router {
       res.status(400).json({ error: 'Choose a number of carrier spaces within the available capacity.' });
       return;
     }
+    const isCustomStop = Boolean(b.isCustomStop);
     const pickupCity = String(b.pickupCity || '').trim();
     const stopCity = String(b.stopCity || route.destination).trim();
-    if (b.pickupCity !== undefined) {
+    if (!stopCity) {
+      res.status(400).json({ error: 'Please choose or enter a requested stop.' });
+      return;
+    }
+    if (b.pickupCity !== undefined && !isCustomStop) {
       const { waypoints, isRoundTrip } = hydrateRouteRow(route);
       const pickupIndex = waypoints.findIndex((stop) => stop.city === pickupCity);
       const dropoffIndex = waypoints.map((stop) => stop.city).lastIndexOf(stopCity);

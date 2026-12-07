@@ -619,10 +619,28 @@ export function DeliveriesPage() {
     setChatDraft('');
   }
 
+  const [customPickupText, setCustomPickupText] = useState('');
+  const [customStopText, setCustomStopText] = useState('');
+
   async function handleReserveSpot(e: React.FormEvent) {
     e.preventDefault();
     if (!reservingRoute) return;
-    if (reserveCities.indexOf(reserveForm.pickupCity) > reserveCities.lastIndexOf(reserveForm.stopCity) && !reservingRoute.returnDate) {
+    const usingCustomPickup = reserveForm.pickupCity === '__custom__';
+    const usingCustomStop = reserveForm.stopCity === '__custom__';
+    const finalPickup = usingCustomPickup ? customPickupText.trim() : reserveForm.pickupCity;
+    const finalStop = usingCustomStop ? customStopText.trim() : reserveForm.stopCity;
+
+    if (!finalPickup || !finalStop) {
+      setReserveError('Please enter both the pickup stop and drop-off stop.');
+      return;
+    }
+
+    if (
+      !usingCustomPickup &&
+      !usingCustomStop &&
+      reserveCities.indexOf(finalPickup) > reserveCities.lastIndexOf(finalStop) &&
+      !reservingRoute.returnDate
+    ) {
       setReserveError('On a one-way route, choose a drop-off at or after the driver pickup.');
       return;
     }
@@ -631,9 +649,16 @@ export function DeliveriesPage() {
     try {
       await apiFetch(`/deliveries/routes/${reservingRoute.id}/reservations`, {
         method: 'POST',
-        body: JSON.stringify(reserveForm),
+        body: JSON.stringify({
+          ...reserveForm,
+          pickupCity: usingCustomPickup ? `Custom stop request: ${finalPickup}` : finalPickup,
+          stopCity: usingCustomStop ? `Custom stop request: ${finalStop}` : finalStop,
+          isCustomStop: usingCustomPickup || usingCustomStop,
+        }),
       });
       setReservingRoute(null);
+      setCustomPickupText('');
+      setCustomStopText('');
       await loadAll();
       await openRouteHub(reservingRoute.id, 'riders');
     } catch (err) {
@@ -957,7 +982,22 @@ export function DeliveriesPage() {
             myRoutes.map((rt) => {
               const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
               return (
-                <div key={rt.id} className="print-break-inside-avoid bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
+                <div key={rt.id} className="print-break-inside-avoid bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden">
+                  {rt.mapImageUrl && (
+                    <a
+                      href={apiUrl(rt.mapImageUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block border-b border-[#E5E2D8] bg-stone-100"
+                    >
+                      <img
+                        src={apiUrl(rt.mapImageUrl)}
+                        alt={`${rt.title} route map`}
+                        className="w-full max-h-56 object-cover"
+                      />
+                    </a>
+                  )}
+                  <div className="p-5 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1090,6 +1130,7 @@ export function DeliveriesPage() {
                       <strong>{rt.reservationsCount || 0}</strong> rider reservations
                     </div>
                     {rt.notes && <div className="italic text-stone-500">{rt.notes}</div>}
+                  </div>
                   </div>
                 </div>
               );
@@ -1261,30 +1302,73 @@ export function DeliveriesPage() {
       )}
 
       {reservingRoute && (
-        <TransportDialog title="Request transport" description={reservingRoute.title} onClose={() => setReservingRoute(null)}>
+        <TransportDialog
+          title="Request a Hole / Custom Stop"
+          description={`${reservingRoute.title} • Departs ${reservingRoute.departureDate}`}
+          onClose={() => {
+            setReservingRoute(null);
+            setCustomPickupText('');
+            setCustomStopText('');
+          }}
+        >
           <form onSubmit={handleReserveSpot} className="transport-form">
+            {reservingRoute.mapImageUrl && (
+              <a
+                href={apiUrl(reservingRoute.mapImageUrl)}
+                target="_blank"
+                rel="noreferrer"
+                className="block rounded-xl overflow-hidden border border-stone-200 bg-stone-50"
+                title="Click to open full map"
+              >
+                <img
+                  src={apiUrl(reservingRoute.mapImageUrl)}
+                  alt={`${reservingRoute.title} route map`}
+                  className="w-full max-h-48 object-cover"
+                />
+              </a>
+            )}
             <div className="transport-fields transport-stop-fields">
               <label>
                 <span>Driver pickup</span>
-                <small>Where the sender meets the driver.</small>
+                <small>Choose a listed stop or request a custom stop along the route.</small>
                 <select required value={reserveForm.pickupCity} onChange={(event) => {
                   setReserveForm({ ...reserveForm, pickupCity: event.target.value });
                   setReserveError('');
                 }}>
                   <option value="">Choose pickup stop</option>
                   {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
+                  <option value="__custom__">+ Request a custom stop along the route...</option>
                 </select>
+                {reserveForm.pickupCity === '__custom__' && (
+                  <input
+                    required
+                    value={customPickupText}
+                    onChange={(e) => setCustomPickupText(e.target.value)}
+                    placeholder="e.g. Loveland, CO — I-25 Exit 257"
+                    className="mt-2"
+                  />
+                )}
               </label>
               <label>
                 <span>Driver drop-off</span>
-                <small>Where the recipient meets the driver.</small>
+                <small>Choose a listed stop or request a custom stop for the transporter.</small>
                 <select required value={reserveForm.stopCity} onChange={(event) => {
                   setReserveForm({ ...reserveForm, stopCity: event.target.value });
                   setReserveError('');
                 }}>
                   <option value="">Choose drop-off stop</option>
                   {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
+                  <option value="__custom__">+ Request a custom stop along the route...</option>
                 </select>
+                {reserveForm.stopCity === '__custom__' && (
+                  <input
+                    required
+                    value={customStopText}
+                    onChange={(e) => setCustomStopText(e.target.value)}
+                    placeholder="e.g. Wheatland, WY — I-25 Exit 80"
+                    className="mt-2"
+                  />
+                )}
               </label>
             </div>
             <div className="transport-fields">
