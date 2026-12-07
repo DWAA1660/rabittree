@@ -28,11 +28,14 @@ import {
 } from 'recharts';
 import {
   ARBA_BREEDS,
+  ARBA_CAVY_BREEDS,
   formatCurrency,
   formatSexLabel,
   formatWeight,
+  getBreedsForSpecies,
   gramsToLbsOz,
   lbsOzToGrams,
+  lookupRabbitVariety,
   type HealthRecord,
   type Litter,
   type PedigreeAnalysis,
@@ -40,6 +43,7 @@ import {
   type Rabbit,
   type RabbitPhoto,
   type ShowRecord,
+  type Species,
   type WeightLog,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
@@ -48,6 +52,7 @@ import { PedigreeCertificate } from '../components/PedigreeCertificate';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RabbitPhotoLog } from '../components/RabbitPhotoLog';
 import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
+import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 
 interface RabbitDetailPayload {
   rabbit: Rabbit;
@@ -82,6 +87,7 @@ export function RabbitDetailPage() {
   const [allRabbits, setAllRabbits] = useState<Rabbit[]>([]);
   const [showEditRabbit, setShowEditRabbit] = useState(false);
   const [editForm, setEditForm] = useState<any>(null);
+  const [editGenotypeError, setEditGenotypeError] = useState('');
   const [showTransferModal, setShowTransferModal] = useState(false);
 
   // Inline ancestor modal
@@ -157,12 +163,23 @@ export function RabbitDetailPage() {
       isPedigreePublic: r.isPedigreePublic,
       notes: r.notes,
     });
+    setEditGenotypeError('');
     setShowEditRabbit(true);
   }
 
   async function handleSaveEditRabbit(e: React.FormEvent) {
     e.preventDefault();
     if (!data || !editForm) return;
+    if (
+      (editForm.species || 'rabbit') === 'rabbit' &&
+      String(editForm.variety || '').trim().length > 0 &&
+      !lookupRabbitVariety(editForm.variety) &&
+      !String(editForm.genotype || '').trim()
+    ) {
+      setEditGenotypeError('Please enter a genotype for this unknown or developing color.');
+      return;
+    }
+    setEditGenotypeError('');
     const lbs = Number(editForm.weightLbs || 0);
     const oz = Number(editForm.weightOz || 0);
     const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
@@ -851,30 +868,83 @@ export function RabbitDetailPage() {
       {/* Edit Rabbit Modal */}
       {showEditRabbit && editForm && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-xl">
-            <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-xl border border-[#E5E2D8]">
+            <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between z-10">
               <h2 className="font-bold text-lg text-[#1C241E]">Edit {rabbit.name}</h2>
-              <button onClick={() => setShowEditRabbit(false)} className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setShowEditRabbit(false)}
+                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveEditRabbit} className="p-6 space-y-3.5">
+            <form onSubmit={handleSaveEditRabbit} className="p-6 space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'rabbit', label: '🐇 Rabbit', defaultBreed: 'Holland Lop' },
+                  { id: 'cavy', label: '🐹 Cavy (Guinea Pig)', defaultBreed: 'American' },
+                ].map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() =>
+                      setEditForm((f: any) => ({
+                        ...f,
+                        species: sp.id as Species,
+                        breed:
+                          sp.id === 'cavy' && ARBA_BREEDS.includes(f.breed) && !ARBA_CAVY_BREEDS.includes(f.breed)
+                            ? sp.defaultBreed
+                            : sp.id === 'rabbit' && ARBA_CAVY_BREEDS.includes(f.breed) && !ARBA_BREEDS.includes(f.breed)
+                              ? sp.defaultBreed
+                              : f.breed,
+                      }))
+                    }
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                      (editForm.species || 'rabbit') === sp.id
+                        ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                        : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                    }`}
+                  >
+                    {sp.label}
+                  </button>
+                ))}
+              </div>
+
               <div className="grid sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Prefix</label>
-                  <input value={editForm.prefix} onChange={(e) => setEditForm({ ...editForm, prefix: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Prefix</label>
+                  <input
+                    value={editForm.prefix}
+                    onChange={(e) => setEditForm({ ...editForm, prefix: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Name *</label>
-                  <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Name *</label>
+                  <input
+                    required
+                    value={editForm.name}
+                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                    placeholder={editForm.species === 'cavy' ? 'e.g. Pippin' : 'e.g. Clover'}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Ear Tattoo</label>
-                  <input value={editForm.tattoo} onChange={(e) => setEditForm({ ...editForm, tattoo: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    {editForm.species === 'cavy' ? 'ARBA Ear Tag #' : 'Ear Tattoo / ID'}
+                  </label>
+                  <input
+                    value={editForm.tattoo}
+                    onChange={(e) => setEditForm({ ...editForm, tattoo: e.target.value })}
+                    placeholder={editForm.species === 'cavy' ? 'e.g. CV104' : 'e.g. MB08'}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
+                  />
                 </div>
               </div>
+
               <div>
-                <label className="block text-xs font-semibold text-stone-600 mb-1">Breeder Name / Rabbitry (shown on pedigree)</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Breeder Name / Rabbitry (shown on pedigree)</label>
                 <input
                   value={editForm.breederName}
                   onChange={(e) => setEditForm({ ...editForm, breederName: e.target.value })}
@@ -882,53 +952,98 @@ export function RabbitDetailPage() {
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
-              <div className="grid sm:grid-cols-3 gap-3">
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Sex</label>
-                  <select value={editForm.sex} onChange={(e) => setEditForm({ ...editForm, sex: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
-                    <option value="doe">Doe</option>
-                    <option value="buck">Buck</option>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Sex</label>
+                  <select
+                    value={editForm.sex}
+                    onChange={(e) => setEditForm({ ...editForm, sex: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                  >
+                    <option value="doe">{editForm.species === 'cavy' ? 'Sow (Female)' : 'Doe (Female)'}</option>
+                    <option value="buck">{editForm.species === 'cavy' ? 'Boar (Male)' : 'Buck (Male)'}</option>
                     <option value="unknown">Unknown</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Breed</label>
-                  <input list="edit-arba-breeds" value={editForm.breed} onChange={(e) => setEditForm({ ...editForm, breed: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                  <datalist id="edit-arba-breeds">{ARBA_BREEDS.map((b) => <option key={b} value={b} />)}</datalist>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Breed</label>
+                  <input
+                    list="edit-arba-breeds"
+                    value={editForm.breed}
+                    onChange={(e) => setEditForm({ ...editForm, breed: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                  <datalist id="edit-arba-breeds">
+                    {getBreedsForSpecies(editForm.species || 'rabbit').map((b) => (
+                      <option key={b} value={b} />
+                    ))}
+                  </datalist>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Variety / Color</label>
-                  <input value={editForm.variety} onChange={(e) => setEditForm({ ...editForm, variety: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Date of Birth</label>
+                  <input
+                    type="date"
+                    value={editForm.dob}
+                    onChange={(e) => setEditForm({ ...editForm, dob: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Cage #</label>
+                  <input
+                    value={editForm.cage}
+                    onChange={(e) => setEditForm({ ...editForm, cage: e.target.value })}
+                    placeholder="A-05"
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
                 </div>
               </div>
+
+              <VarietyGenotypeFields
+                species={editForm.species || 'rabbit'}
+                variety={editForm.variety}
+                genotype={editForm.genotype}
+                genotypeError={editGenotypeError}
+                onChange={({ variety, genotype }) => {
+                  setEditForm((prev: any) => ({ ...prev, variety, genotype }));
+                  if (genotype.trim()) setEditGenotypeError('');
+                }}
+              />
+
               <div className="grid sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Genotype</label>
-                  <input value={editForm.genotype} onChange={(e) => setEditForm({ ...editForm, genotype: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Weight (lbs)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={editForm.weightLbs}
+                    onChange={(e) => setEditForm({ ...editForm, weightLbs: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">ARBA Reg #</label>
-                  <input value={editForm.registrationNumber} onChange={(e) => setEditForm({ ...editForm, registrationNumber: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Weight (oz)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="15.9"
+                    step="0.1"
+                    value={editForm.weightOz}
+                    onChange={(e) => setEditForm({ ...editForm, weightOz: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">GC #</label>
-                  <input value={editForm.gcNumber} onChange={(e) => setEditForm({ ...editForm, gcNumber: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                </div>
-              </div>
-              <div className="grid sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">DOB</label>
-                  <input type="date" value={editForm.dob} onChange={(e) => setEditForm({ ...editForm, dob: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Cage #</label>
-                  <input value={editForm.cage} onChange={(e) => setEditForm({ ...editForm, cage: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Status</label>
-                  <select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
-                    <option value="active">Active</option>
-                    <option value="junior">Junior</option>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Status</label>
+                  <select
+                    value={editForm.status}
+                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                  >
+                    <option value="active">Active Breeder</option>
+                    <option value="junior">Junior / Keeper</option>
                     {rabbit.status === 'for_sale' && <option value="for_sale">For Sale (manage on For Sale page)</option>}
                     <option value="sold">Sold</option>
                     <option value="butchered">Butchered</option>
@@ -937,8 +1052,61 @@ export function RabbitDetailPage() {
                   </select>
                 </div>
               </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">ARBA Reg #</label>
+                  <input
+                    value={editForm.registrationNumber}
+                    onChange={(e) => setEditForm({ ...editForm, registrationNumber: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">GC #</label>
+                  <input
+                    value={editForm.gcNumber}
+                    onChange={(e) => setEditForm({ ...editForm, gcNumber: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Sire (Father)</label>
+                  <select
+                    value={editForm.sireId}
+                    onChange={(e) => setEditForm({ ...editForm, sireId: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                  >
+                    <option value="">— Unknown / Add later on pedigree —</option>
+                    {allRabbits.filter((r) => r.sex === 'buck' && r.id !== rabbit.id).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.prefix ? `${b.prefix} ` : ''}{b.name} {b.tattoo ? `(${b.tattoo})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">Dam (Mother)</label>
+                  <select
+                    value={editForm.damId}
+                    onChange={(e) => setEditForm({ ...editForm, damId: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                  >
+                    <option value="">— Unknown / Add later on pedigree —</option>
+                    {allRabbits.filter((r) => r.sex === 'doe' && r.id !== rabbit.id).map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.prefix ? `${d.prefix} ` : ''}{d.name} {d.tattoo ? `(${d.tattoo})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-semibold text-stone-600 mb-1">
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
                   Max Miles to Meet a Delivery Route (For-Sale Listings)
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
@@ -957,42 +1125,42 @@ export function RabbitDetailPage() {
                 </div>
               </div>
               <RabbitRoutePinsEditor rabbitId={rabbit.id} />
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Sire (Father)</label>
-                  <select value={editForm.sireId} onChange={(e) => setEditForm({ ...editForm, sireId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
-                    <option value="">— None / Unknown —</option>
-                    {allRabbits.filter((r) => r.sex === 'buck' && r.id !== rabbit.id).map((b) => (
-                      <option key={b.id} value={b.id}>{b.prefix ? `${b.prefix} ` : ''}{b.name} {b.tattoo ? `(${b.tattoo})` : ''}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-600 mb-1">Dam (Mother)</label>
-                  <select value={editForm.damId} onChange={(e) => setEditForm({ ...editForm, damId: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
-                    <option value="">— None / Unknown —</option>
-                    {allRabbits.filter((r) => r.sex === 'doe' && r.id !== rabbit.id).map((d) => (
-                      <option key={d.id} value={d.id}>{d.prefix ? `${d.prefix} ` : ''}{d.name} {d.tattoo ? `(${d.tattoo})` : ''}</option>
-                    ))}
-                  </select>
-                </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  placeholder="Type, temperament, coat density, ear carriage..."
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
               </div>
-              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer pt-1">
                 <input
                   type="checkbox"
                   checked={Boolean(editForm.isPedigreePublic)}
                   onChange={(e) => setEditForm({ ...editForm, isPedigreePublic: e.target.checked })}
                   className="accent-[#1B4332]"
                 />
-                Allow this pedigree to be shared publicly (uncheck to keep Private)
+                Allow public pedigree sharing (uncheck to keep this rabbit&apos;s pedigree Private)
               </label>
-              <div>
-                <label className="block text-xs font-semibold text-stone-600 mb-1">Notes</label>
-                <textarea rows={2} value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              </div>
+
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowEditRabbit(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-sm cursor-pointer">Cancel</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-bold cursor-pointer">Save Changes</button>
+                <button
+                  type="button"
+                  onClick={() => setShowEditRabbit(false)}
+                  className="px-4 py-2 rounded-xl border border-stone-300 text-sm font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer"
+                >
+                  Save Changes
+                </button>
               </div>
             </form>
           </div>
