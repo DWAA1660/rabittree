@@ -519,6 +519,7 @@ export interface RouteStop {
   cityVerified?: boolean;
   meetingSpot: string;
   addressVerified?: boolean;
+  leg?: 'outbound' | 'return';
   lat?: number | null;
   lon?: number | null;
   eta: string; // ISO datetime-local e.g. '2026-12-20T09:30'
@@ -663,6 +664,7 @@ export interface MarketplaceListing extends Rabbit {
   rabbitryPhone: string;
   weightUnit: WeightUnit;
   currency: string;
+  photos?: string[];
 }
 
 export interface RouteAvailableRabbit extends Rabbit {

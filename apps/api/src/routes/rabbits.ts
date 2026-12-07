@@ -536,6 +536,13 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       res.status(400).json({ error: 'Photo file is required' });
       return;
     }
+    const currentCount = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM rabbit_photos WHERE rabbit_id = ? AND user_id = ?').get(req.params.id, req.userId) as any)?.c || 0
+    );
+    if (currentCount >= 10) {
+      res.status(400).json({ error: 'Maximum of 10 photos per animal reached. Delete a photo before adding another.' });
+      return;
+    }
     const now = new Date().toISOString();
     const photoUrl = `/uploads/${req.file.filename}`;
     db.prepare('UPDATE rabbits SET photo_url = ?, updated_at = ? WHERE id = ?')
@@ -583,6 +590,13 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     }
     if (!req.file) {
       res.status(400).json({ error: 'Photo file is required' });
+      return;
+    }
+    const currentCount = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM rabbit_photos WHERE rabbit_id = ? AND user_id = ?').get(req.params.id, req.userId) as any)?.c || 0
+    );
+    if (currentCount >= 10) {
+      res.status(400).json({ error: 'Maximum of 10 photos per animal reached. Delete a photo before adding another.' });
       return;
     }
     const id = newId('pho');

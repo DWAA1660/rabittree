@@ -3,7 +3,10 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
+  Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   GitFork,
   Globe,
   MapPin,
@@ -87,6 +90,47 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [listSellerLat, setListSellerLat] = useState<number | null>(null);
   const [listSellerLon, setListSellerLon] = useState<number | null>(null);
   const [listNotes, setListNotes] = useState('');
+  const [listPhotos, setListPhotos] = useState<Array<{ id: string; photoUrl: string }>>([]);
+  const [uploadingSalePhotos, setUploadingSalePhotos] = useState(false);
+  const [cardPhotoIdx, setCardPhotoIdx] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!showListModal || !listRabbitId) {
+      setListPhotos([]);
+      return;
+    }
+    apiFetch<Array<{ id: string; photoUrl: string }>>(`/rabbits/${listRabbitId}/photos`)
+      .then(setListPhotos)
+      .catch(() => setListPhotos([]));
+  }, [showListModal, listRabbitId]);
+
+  async function handleUploadSalePhotos(files: FileList | null) {
+    if (!files || !listRabbitId) return;
+    const remaining = Math.max(0, 10 - listPhotos.length);
+    const toUpload = Array.from(files).slice(0, remaining);
+    if (toUpload.length === 0) return;
+    setUploadingSalePhotos(true);
+    try {
+      for (const file of toUpload) {
+        const fd = new FormData();
+        fd.append('photo', file);
+        fd.append('tag', 'general');
+        await apiFetch(`/rabbits/${listRabbitId}/photos`, { method: 'POST', body: fd });
+      }
+      const refreshed = await apiFetch<Array<{ id: string; photoUrl: string }>>(`/rabbits/${listRabbitId}/photos`);
+      setListPhotos(refreshed);
+      await load();
+    } finally {
+      setUploadingSalePhotos(false);
+    }
+  }
+
+  async function handleDeleteSalePhoto(photoId: string) {
+    if (!listRabbitId) return;
+    await apiFetch(`/rabbits/${listRabbitId}/photos/${photoId}`, { method: 'DELETE' });
+    setListPhotos((prev) => prev.filter((p) => p.id !== photoId));
+    await load();
+  }
 
   async function load() {
     setLoading(true);
@@ -521,12 +565,56 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-xs flex flex-col justify-between"
                   >
                     <div>
-                      <div className="h-44 bg-stone-100 relative flex items-center justify-center overflow-hidden">
-                        {r.photoUrl ? (
-                          <img src={apiUrl(r.photoUrl)} alt={r.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <span className="text-5xl">🐇</span>
-                        )}
+                      <div className="h-48 bg-stone-100 relative flex items-center justify-center overflow-hidden group/photo">
+                        {(() => {
+                          const gallery = r.photos && r.photos.length > 0 ? r.photos : r.photoUrl ? [r.photoUrl] : [];
+                          const idx = Math.min(cardPhotoIdx[r.id] || 0, Math.max(0, gallery.length - 1));
+                          const activeUrl = gallery[idx];
+                          return (
+                            <>
+                              {activeUrl ? (
+                                <img src={apiUrl(activeUrl)} alt={r.name} className="w-full h-full object-cover" />
+                              ) : (
+                                <span className="text-5xl">{r.species === 'cavy' ? '🐹' : '🐇'}</span>
+                              )}
+                              {gallery.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    aria-label="Previous photo"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      setCardPhotoIdx((prev) => ({
+                                        ...prev,
+                                        [r.id]: (idx - 1 + gallery.length) % gallery.length,
+                                      }));
+                                    }}
+                                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ChevronLeft className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Next photo"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      setCardPhotoIdx((prev) => ({
+                                        ...prev,
+                                        [r.id]: (idx + 1) % gallery.length,
+                                      }));
+                                    }}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ChevronRight className="w-4 h-4" />
+                                  </button>
+                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-bold">
+                                    {idx + 1} / {gallery.length}
+                                  </span>
+                                </>
+                              )}
+                            </>
+                          );
+                        })()}
                         <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-[#1B4332] text-white font-extrabold text-xs shadow">
                           {r.priceCents ? formatCurrency(r.priceCents, r.currency) : 'Contact for Price'}
                         </div>
@@ -829,6 +917,51 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                   />
                 </div>
               </div>
+
+              {listRabbitId && (
+                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-stone-700 inline-flex items-center gap-1.5">
+                      <Camera className="w-3.5 h-3.5 text-[#1B4332]" />
+                      Listing Photos ({listPhotos.length} / 10)
+                    </span>
+                    {listPhotos.length < 10 && (
+                      <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-[11px] font-bold cursor-pointer">
+                        <Plus className="w-3 h-3" /> {uploadingSalePhotos ? 'Uploading...' : 'Add Photos'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          disabled={uploadingSalePhotos}
+                          className="hidden"
+                          onChange={(e) => handleUploadSalePhotos(e.target.files)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  {listPhotos.length > 0 ? (
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {listPhotos.map((p) => (
+                        <div key={p.id} className="relative aspect-square rounded-lg overflow-hidden border border-stone-200 bg-white">
+                          <img src={apiUrl(p.photoUrl)} alt="" className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSalePhoto(p.id)}
+                            className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
+                            title="Remove photo"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-stone-500">
+                      Add up to 10 photos of this animal so buyers can flip through them on the Marketplace.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {listRabbitId && (
                 <RabbitRoutePinsEditor rabbitId={listRabbitId} onChanged={load} />

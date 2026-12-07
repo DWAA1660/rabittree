@@ -1321,7 +1321,20 @@ export function DeliveriesPage() {
                           {String.fromCharCode(66 + (i % 25))}
                         </span>
                         <div className="min-w-0">
-                          <div className="font-bold text-[#1C241E]">{s.city}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-[#1C241E]">{s.city}</span>
+                            {s.leg && (
+                              <span
+                                className={`text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded-full ${
+                                  s.leg === 'return'
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-blue-100 text-blue-800'
+                                }`}
+                              >
+                                {s.leg === 'return' ? '← Return' : '→ Outbound'}
+                              </span>
+                            )}
+                          </div>
                           {s.eta && <div className="text-[11px] text-[#1B4332] font-semibold">{formatDateTimeEta(s.eta)}</div>}
                           {s.meetingSpot && <div className="text-[11px] text-stone-600">{s.meetingSpot}</div>}
                         </div>
@@ -2032,44 +2045,114 @@ export function DeliveriesPage() {
                 )}
               </div>
 
-              {/* Verified Multi-Stop Builder */}
+              {/* Verified Multi-Stop Builder (To & From Stops) */}
               <div className="space-y-3 pt-1">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-bold text-stone-700">
-                    Route stops
+                    Route stops (Going To &amp; Coming Back)
                   </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRouteForm((f) => ({
-                        ...f,
-                        stops: [
-                          ...f.stops,
-                          {
-                            _key: makeStopKey(),
-                            city: '',
-                            cityVerified: false,
-                            cityLat: null,
-                            cityLon: null,
-                            meetingSpot: '',
-                            addressVerified: false,
-                            lat: null,
-                            lon: null,
-                            eta: `${f.departureDate}T12:00`,
-                          },
-                        ],
-                      }))
-                    }
-                    className="text-xs font-bold text-[#1B4332] hover:underline cursor-pointer"
-                  >
-                    + Add stop
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRouteForm((f) => ({
+                          ...f,
+                          stops: [
+                            ...f.stops,
+                            {
+                              _key: makeStopKey(),
+                              city: '',
+                              cityVerified: false,
+                              cityLat: null,
+                              cityLon: null,
+                              meetingSpot: '',
+                              addressVerified: false,
+                              leg: 'outbound',
+                              lat: null,
+                              lon: null,
+                              eta: `${f.departureDate}T12:00`,
+                            },
+                          ],
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 text-[11px] font-bold cursor-pointer"
+                    >
+                      + Add Stop (Going To)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRouteForm((f) => ({
+                          ...f,
+                          stops: [
+                            ...f.stops,
+                            {
+                              _key: makeStopKey(),
+                              city: '',
+                              cityVerified: false,
+                              cityLat: null,
+                              cityLon: null,
+                              meetingSpot: '',
+                              addressVerified: false,
+                              leg: 'return',
+                              lat: null,
+                              lon: null,
+                              eta: `${f.returnDate || f.departureDate}T12:00`,
+                            },
+                          ],
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-bold cursor-pointer"
+                    >
+                      + Add Stop (Coming Back)
+                    </button>
+                  </div>
                 </div>
 
                 {routeForm.stops.map((st, idx) => (
                   <div key={st._key} className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-bold text-[#1B4332]">Stop {idx + 1}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-[#1B4332]">Stop {idx + 1}</span>
+                        <div className="inline-flex rounded-lg border border-stone-300 bg-white p-0.5 text-[10px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRouteForm((f) => ({
+                                ...f,
+                                stops: f.stops.map((item) =>
+                                  item._key === st._key ? { ...item, leg: 'outbound' } : item
+                                ),
+                              }))
+                            }
+                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                              (st.leg || 'outbound') === 'outbound'
+                                ? 'bg-blue-600 text-white'
+                                : 'text-stone-600 hover:bg-stone-100'
+                            }`}
+                          >
+                            → Going To
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRouteForm((f) => ({
+                                ...f,
+                                stops: f.stops.map((item) =>
+                                  item._key === st._key ? { ...item, leg: 'return' } : item
+                                ),
+                              }))
+                            }
+                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                              st.leg === 'return'
+                                ? 'bg-amber-600 text-white'
+                                : 'text-stone-600 hover:bg-stone-100'
+                            }`}
+                          >
+                            ← Coming Back
+                          </button>
+                        </div>
+                      </div>
                       {routeForm.stops.length > 1 && (
                         <button
                           type="button"

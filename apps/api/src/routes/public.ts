@@ -151,9 +151,16 @@ export function createPublicRouter(db: DB): Router {
     // Only match routes departing within the next 3 weeks (21 days) so routes aren't too far out for a for-sale bunny
     const activeRoutes = loadActivePublicRoutes(db, { maxDaysAhead: 21 });
     const pinsByRabbit = loadAllRabbitPinsMap(db);
+    const getPhotosStmt = db.prepare(
+      'SELECT photo_url FROM rabbit_photos WHERE rabbit_id = ? ORDER BY taken_date DESC, created_at DESC LIMIT 10'
+    );
 
     let listings = rows.map((row) => {
       const rabbit = mapRabbit(row);
+      const extraPhotos = (getPhotosStmt.all(rabbit.id) as Array<{ photo_url: string }>).map((p) => p.photo_url);
+      const photos = Array.from(
+        new Set([rabbit.photoUrl, ...extraPhotos].filter((u): u is string => Boolean(u)))
+      ).slice(0, 10);
       const sellerLat = row.rabbitry_lat !== null && row.rabbitry_lat !== undefined ? Number(row.rabbitry_lat) : null;
       const sellerLon = row.rabbitry_lon !== null && row.rabbitry_lon !== undefined ? Number(row.rabbitry_lon) : null;
       const defaultMeetMiles =
@@ -206,6 +213,7 @@ export function createPublicRouter(db: DB): Router {
         rabbitryPhone: row.rabbitry_phone || '',
         weightUnit: row.weight_unit || 'lbs_oz',
         currency: row.currency || 'USD',
+        photos,
       };
     });
 

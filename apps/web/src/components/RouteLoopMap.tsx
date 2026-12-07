@@ -60,6 +60,62 @@ function createRedPinIcon(letter: string, cityLabel: string): L.DivIcon {
   });
 }
 
+function createArrowIcon(angleDeg: number): L.DivIcon {
+  const html = `
+    <div style="width:20px;height:20px;display:flex;align-items:center;justify-content:center;transform:rotate(${angleDeg.toFixed(1)}deg);pointer-events:none;">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 1px 2px rgba(0,0,0,0.35));">
+        <path d="M3 2.5L13.5 8L3 13.5L5.8 8L3 2.5Z" fill="#0B66FF" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+      </svg>
+    </div>
+  `;
+  return L.divIcon({
+    html,
+    className: '',
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
+}
+
+function addDirectionArrows(
+  coords: Array<[number, number]>,
+  targetLayer: L.LayerGroup
+) {
+  targetLayer.clearLayers();
+  if (coords.length < 2) return;
+
+  // Compute cumulative length so arrows are evenly spaced along the loop
+  const segLens: number[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const dy = coords[i + 1][0] - coords[i][0];
+    const dx = (coords[i + 1][1] - coords[i][1]) * Math.cos(((coords[i][0] + coords[i + 1][0]) * Math.PI) / 360);
+    const len = Math.hypot(dx, dy);
+    segLens.push(len);
+    totalLen += len;
+  }
+  if (totalLen <= 0) return;
+
+  const arrowCount = Math.min(8, Math.max(4, Math.floor(coords.length / 25) || 5));
+  for (let k = 1; k <= arrowCount; k++) {
+    const targetDist = (totalLen * (k - 0.5)) / arrowCount;
+    let acc = 0;
+    for (let i = 0; i < segLens.length; i++) {
+      if (acc + segLens[i] >= targetDist && segLens[i] > 0) {
+        const t = (targetDist - acc) / segLens[i];
+        const lat = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t;
+        const lon = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t;
+        // Screen-space angle: +x is East (lon), +y is South (-lat)
+        const dLon = (coords[i + 1][1] - coords[i][1]) * Math.cos((lat * Math.PI) / 180);
+        const dLat = coords[i + 1][0] - coords[i][0];
+        const angleDeg = (Math.atan2(-dLat, dLon) * 180) / Math.PI;
+        L.marker([lat, lon], { icon: createArrowIcon(angleDeg), interactive: false }).addTo(targetLayer);
+        break;
+      }
+      acc += segLens[i];
+    }
+  }
+}
+
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -162,6 +218,7 @@ export function RouteLoopMap({
     mapRef.current = map;
 
     const layerGroup = L.featureGroup().addTo(map);
+    const arrowsLayer = L.layerGroup().addTo(map);
 
     // Draw pin markers with clean city name badges
     for (const pin of uniquePins) {
@@ -197,6 +254,8 @@ export function RouteLoopMap({
         lineJoin: 'round',
         lineCap: 'round',
       }).addTo(layerGroup);
+
+      addDirectionArrows(fallbackLatLngs, arrowsLayer);
     }
 
     if (uniquePins.length === 1) {
@@ -217,6 +276,7 @@ export function RouteLoopMap({
           if (Array.isArray(res.coordinates) && res.coordinates.length >= 2) {
             casingLine?.setLatLngs(res.coordinates);
             routeLine?.setLatLngs(res.coordinates);
+            addDirectionArrows(res.coordinates, arrowsLayer);
             map.fitBounds(layerGroup.getBounds(), { padding: [30, 30] });
           }
           if (res.distanceMiles) setDistanceMiles(res.distanceMiles);
@@ -237,30 +297,43 @@ export function RouteLoopMap({
 
   return (
     <div className={`relative w-full ${heightClass} bg-[#F5F4EC] overflow-hidden`}>
-      {/* Subtle Bunny Line-Art Watermark on Plain Background */}
+      {/* Cute Bunny Holding an Unfolded Map in Bottom-Right Corner */}
       <svg
-        viewBox="0 0 200 160"
+        viewBox="0 0 120 116"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="pointer-events-none select-none absolute inset-0 m-auto w-44 h-36 opacity-[0.14] text-[#1B4332]"
+        className="pointer-events-none select-none absolute bottom-1.5 right-2 z-[350] w-24 h-24 opacity-90 drop-shadow-xs"
         aria-hidden="true"
       >
-        {/* Soft bunny silhouette line drawing */}
-        <path
-          d="M116 42 C110 18 122 10 130 22 C136 32 132 48 126 56 M132 44 C138 20 152 16 154 30 C156 42 146 54 138 60"
-          stroke="currentColor"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-        />
-        <path
-          d="M52 118 C40 116 36 102 44 96 C50 92 56 96 58 100 C62 76 84 62 110 64 C122 65 130 60 138 62 C152 65 162 76 160 88 C158 98 148 104 138 106 L142 122 C143 127 139 130 132 130 L64 130 C54 130 50 124 52 118 Z"
-          stroke="currentColor"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="144" cy="79" r="3" fill="currentColor" />
-        <path d="M158 88 Q154 92 150 90" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+        {/* Soft shadow */}
+        <ellipse cx="62" cy="106" rx="34" ry="6" fill="#DDD9C8" />
+        {/* Bunny Ears */}
+        <path d="M51 42 C44 16 54 8 60 22 C63 29 62 39 60 46" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M53 38 C49 22 54 17 57 25" stroke="#F4B6C2" strokeWidth="3.5" strokeLinecap="round" />
+        <path d="M67 42 C72 15 84 12 84 26 C84 35 78 43 74 47" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M71 39 C74 23 80 21 79 29" stroke="#F4B6C2" strokeWidth="3.5" strokeLinecap="round" />
+        {/* Bunny Head & Chubby Body */}
+        <ellipse cx="64" cy="80" rx="22" ry="24" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" />
+        <circle cx="64" cy="54" r="18" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.4" />
+        {/* Cute Face */}
+        <circle cx="57" cy="52" r="2.6" fill="#2B2622" />
+        <circle cx="57.9" cy="51.1" r="0.9" fill="#FFFFFF" />
+        <circle cx="71" cy="52" r="2.6" fill="#2B2622" />
+        <circle cx="71.9" cy="51.1" r="0.9" fill="#FFFFFF" />
+        <ellipse cx="52" cy="57" rx="3.2" ry="2" fill="#F6B8C4" opacity="0.7" />
+        <ellipse cx="76" cy="57" rx="3.2" ry="2" fill="#F6B8C4" opacity="0.7" />
+        <ellipse cx="64" cy="57" rx="2.4" ry="1.8" fill="#E88D9E" />
+        <path d="M61 60.5 Q64 63 67 60.5" stroke="#3D362E" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+        {/* Unfolded 3-Panel Map Held by Bunny */}
+        <path d="M28 73 L46 68 L64 73 L82 68 L98 73 L95 101 L80 96 L64 101 L47 96 L31 101 Z" fill="#FFFDF4" stroke="#1B4332" strokeWidth="2.2" strokeLinejoin="round" />
+        <path d="M46 68 L47 96 M64 73 L64 101 M82 68 L80 96" stroke="#C7D7C9" strokeWidth="1.4" />
+        {/* Mini blue loop & red pin on the bunny's map */}
+        <path d="M39 87 C46 77 58 80 65 86 C73 91 84 84 87 79" stroke="#0B66FF" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+        <circle cx="40" cy="87" r="2.6" fill="#D93025" />
+        <circle cx="87" cy="79" r="2.6" fill="#D93025" />
+        {/* Cute Little Paws Holding the Map Edges */}
+        <ellipse cx="33" cy="84" rx="5.5" ry="4.2" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.1" />
+        <ellipse cx="94" cy="84" rx="5.5" ry="4.2" fill="#FFFDF7" stroke="#3D362E" strokeWidth="2.1" />
       </svg>
 
       <div
