@@ -73,11 +73,37 @@ export function createDatabase(dbPath: string): DB {
     },
   };
 
-  runMigrations(db);
+  runMigrations(db, dbPath);
   return db;
 }
 
-export function runMigrations(db: DB): void {
+interface VersionedMigration {
+  version: number;
+  name: string;
+  up: (db: DB) => void;
+}
+
+// Register future one-time data/schema migrations here with monotonically increasing version numbers.
+// Each migration runs inside a transaction exactly once and is recorded in `schema_migrations`.
+const VERSIONED_MIGRATIONS: VersionedMigration[] = [
+  {
+    version: 1,
+    name: 'baseline_schema_tracking',
+    up: () => {
+      // Establishes schema_migrations tracking on existing and fresh databases without altering data.
+    },
+  },
+];
+
+export function runMigrations(db: DB, dbPath?: string): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -614,5 +640,35 @@ export function runMigrations(db: DB): void {
       if (!checkRt.get(candidate)) break;
     }
     setRt.run(candidate, row.id);
+  }
+
+  // Run any pending numbered transactional migrations (with an automatic on-disk backup first)
+  const appliedVersions = new Set(
+    (db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>).map((r) => r.version)
+  );
+  const pending = VERSIONED_MIGRATIONS
+    .filter((m) => !appliedVersions.has(m.version))
+    .sort((a, b) => a.version - b.version);
+
+  if (pending.length > 0) {
+    if (dbPath && dbPath !== ':memory:' && fs.existsSync(dbPath) && appliedVersions.size > 0) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = `${dbPath}.pre-v${pending[pending.length - 1].version}-${stamp}.bak`;
+      try {
+        fs.copyFileSync(dbPath, backupPath);
+      } catch {
+        // Non-fatal if filesystem is read-only; migration transaction still protects integrity
+      }
+    }
+
+    const recordMigration = db.prepare(
+      'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
+    );
+    for (const migration of pending) {
+      db.transaction(() => {
+        migration.up(db);
+        recordMigration.run(migration.version, migration.name, new Date().toISOString());
+      })();
+    }
   }
 }
