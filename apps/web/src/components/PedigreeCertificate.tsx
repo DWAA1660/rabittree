@@ -3,13 +3,16 @@ import {
   FileDown,
   Image as ImageIcon,
   LayoutGrid,
+  Move,
   Palette,
   Plus,
   Printer,
+  RotateCcw,
   Sparkles,
   Trash2,
   Upload,
   UserCheck,
+  X,
 } from 'lucide-react';
 import {
   formatSexLabel,
@@ -53,6 +56,12 @@ interface SoldToInfo {
   dateSold: string;
 }
 
+interface CustomEmblemItem {
+  id: string;
+  name: string;
+  dataUrl: string;
+}
+
 interface PedigreeCertificateProps {
   rabbit: Rabbit;
   tree: PedigreeNode;
@@ -86,6 +95,8 @@ function buildClassicSheetHtml(params: {
   rabbitry?: RabbitryHeaderInfo | null;
   emblemId: PedigreeEmblemId;
   resolvedLogoUrl: string | null;
+  emblemSize: number;
+  emblemPos: { x: number; y: number };
   showSoldTo: boolean;
   soldTo: SoldToInfo;
   showWatermark: boolean;
@@ -100,6 +111,8 @@ function buildClassicSheetHtml(params: {
     rabbitry,
     emblemId,
     resolvedLogoUrl,
+    emblemSize,
+    emblemPos,
     showSoldTo,
     soldTo,
     showWatermark,
@@ -162,10 +175,14 @@ function buildClassicSheetHtml(params: {
   };
 
   let centerEmblemHtml = '';
+  const emblemTransform =
+    emblemPos.x !== 0 || emblemPos.y !== 0
+      ? `transform:translate(${Math.round(emblemPos.x)}px, ${Math.round(emblemPos.y)}px);position:relative;z-index:10;`
+      : 'position:relative;z-index:10;';
   if (emblemId === 'custom_logo' && resolvedLogoUrl) {
-    centerEmblemHtml = `<img src="${escapeHtml(resolvedLogoUrl)}" alt="${escapeHtml(rabbitryName)}" style="max-width:170px;max-height:145px;object-fit:contain;" />`;
+    centerEmblemHtml = `<div style="${emblemTransform}display:inline-flex;align-items:center;justify-content:center;"><img src="${escapeHtml(resolvedLogoUrl)}" alt="${escapeHtml(rabbitryName)}" style="width:${Math.round(emblemSize)}px;max-height:${Math.round(emblemSize)}px;object-fit:contain;" /></div>`;
   } else if (emblemId !== 'none' && emblemId !== 'custom_logo') {
-    centerEmblemHtml = renderPedigreeEmblemSvgString(emblemId, rabbitryName, theme.accentColor, 170);
+    centerEmblemHtml = `<div style="${emblemTransform}display:inline-flex;align-items:center;justify-content:center;">${renderPedigreeEmblemSvgString(emblemId, rabbitryName, theme.accentColor, Math.round(emblemSize))}</div>`;
   }
 
   const contactLines = [
@@ -443,9 +460,52 @@ export function PedigreeCertificate({
     if (saved && PEDIGREE_EMBLEMS.some((e) => e.id === saved)) return saved;
     return rabbitry?.avatarUrl ? 'custom_logo' : 'mountain';
   });
-  const [customLogoDataUrl, setCustomLogoDataUrl] = useState<string>(() => {
-    return localStorage.getItem('rabbittree_pedigree_custom_logo') || '';
+  const [customEmblems, setCustomEmblems] = useState<CustomEmblemItem[]>(() => {
+    try {
+      const raw = localStorage.getItem('rabbittree_pedigree_custom_emblems');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore malformed storage
+    }
+    const legacy = localStorage.getItem('rabbittree_pedigree_custom_logo');
+    if (legacy) {
+      return [{ id: 'custom-legacy', name: 'My Design', dataUrl: legacy }];
+    }
+    return [];
   });
+  const [activeCustomEmblemId, setActiveCustomEmblemId] = useState<string>(() => {
+    return localStorage.getItem('rabbittree_pedigree_active_custom_emblem') || '';
+  });
+  const [emblemSize, setEmblemSize] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('rabbittree_pedigree_emblem_size'));
+    return Number.isFinite(saved) && saved >= 60 && saved <= 360 ? saved : 170;
+  });
+  const [emblemPos, setEmblemPos] = useState<{ x: number; y: number }>(() => {
+    try {
+      const raw = localStorage.getItem('rabbittree_pedigree_emblem_pos');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.x === 'number' && typeof parsed?.y === 'number') {
+          return { x: parsed.x, y: parsed.y };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { x: 0, y: 0 };
+  });
+  const [draggingEmblem, setDraggingEmblem] = useState(false);
+  const dragOriginRef = useRef<{
+    mode: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origSize: number;
+  } | null>(null);
   const [showPhoto, setShowPhoto] = useState(true);
   const [showBreederOnCards, setShowBreederOnCards] = useState(true);
   const [showGenotype, setShowGenotype] = useState(false);
@@ -467,7 +527,9 @@ export function PedigreeCertificate({
   const fullName = `${rabbit.prefix ? `${rabbit.prefix} ` : ''}${rabbit.name}`;
   const rabbitryName = rabbitry?.name || (rabbit.species === 'cavy' ? 'RabbitTree Caviary' : 'RabbitTree Rabbitry');
   const breederDisplay = rabbit.breederName || rabbitry?.name || rabbitry?.ownerName || '';
-  const resolvedLogoUrl = customLogoDataUrl || (rabbitry?.avatarUrl ? apiUrl(rabbitry.avatarUrl) : null);
+  const activeCustomEmblem =
+    customEmblems.find((item) => item.id === activeCustomEmblemId) || customEmblems[0] || null;
+  const resolvedLogoUrl = activeCustomEmblem?.dataUrl || (rabbitry?.avatarUrl ? apiUrl(rabbitry.avatarUrl) : null);
 
   function selectLayout(next: PedigreeLayoutStyle) {
     setLayoutStyle(next);
@@ -484,28 +546,113 @@ export function PedigreeCertificate({
     localStorage.setItem('rabbittree_pedigree_emblem', id);
   }
 
+  function selectCustomEmblem(item: CustomEmblemItem) {
+    setActiveCustomEmblemId(item.id);
+    localStorage.setItem('rabbittree_pedigree_active_custom_emblem', item.id);
+    selectEmblem('custom_logo');
+  }
+
+  function persistCustomEmblems(next: CustomEmblemItem[]) {
+    setCustomEmblems(next);
+    try {
+      localStorage.setItem('rabbittree_pedigree_custom_emblems', JSON.stringify(next));
+    } catch {
+      // Ignore storage quota overflow; still kept in memory for current session
+    }
+  }
+
+  function updateEmblemSize(nextSize: number) {
+    const clamped = Math.max(60, Math.min(360, Math.round(nextSize)));
+    setEmblemSize(clamped);
+    localStorage.setItem('rabbittree_pedigree_emblem_size', String(clamped));
+  }
+
+  function updateEmblemPos(nextPos: { x: number; y: number }) {
+    const clamped = {
+      x: Math.max(-420, Math.min(420, Math.round(nextPos.x))),
+      y: Math.max(-280, Math.min(280, Math.round(nextPos.y))),
+    };
+    setEmblemPos(clamped);
+    localStorage.setItem('rabbittree_pedigree_emblem_pos', JSON.stringify(clamped));
+  }
+
+  function resetEmblemTransform() {
+    updateEmblemSize(170);
+    updateEmblemPos({ x: 0, y: 0 });
+  }
+
   function handleUploadLogo(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 22) || 'Custom Design';
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result || '');
       if (!dataUrl) return;
-      try {
-        localStorage.setItem('rabbittree_pedigree_custom_logo', dataUrl);
-      } catch {
-        // Ignore storage quota overflow; still use in-memory for current session
-      }
-      setCustomLogoDataUrl(dataUrl);
-      selectEmblem('custom_logo');
+      const item: CustomEmblemItem = {
+        id: `custom-${Date.now()}`,
+        name: cleanName,
+        dataUrl,
+      };
+      const next = [...customEmblems, item];
+      persistCustomEmblems(next);
+      selectCustomEmblem(item);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
   }
 
-  function clearCustomLogo() {
-    localStorage.removeItem('rabbittree_pedigree_custom_logo');
-    setCustomLogoDataUrl('');
+  function removeCustomEmblem(id: string) {
+    const next = customEmblems.filter((c) => c.id !== id);
+    persistCustomEmblems(next);
+    if (activeCustomEmblemId === id) {
+      const fallback = next[0]?.id || '';
+      setActiveCustomEmblemId(fallback);
+      localStorage.setItem('rabbittree_pedigree_active_custom_emblem', fallback);
+    }
+    if (next.length === 0) {
+      localStorage.removeItem('rabbittree_pedigree_custom_logo');
+    }
+  }
+
+  function startEmblemDrag(e: React.PointerEvent, mode: 'move' | 'resize') {
+    if (readOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setDraggingEmblem(true);
+    dragOriginRef.current = {
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: emblemPos.x,
+      origY: emblemPos.y,
+      origSize: emblemSize,
+    };
+  }
+
+  function moveEmblemDrag(e: React.PointerEvent) {
+    const origin = dragOriginRef.current;
+    if (!origin) return;
+    e.preventDefault();
+    const dx = e.clientX - origin.startX;
+    const dy = e.clientY - origin.startY;
+    if (origin.mode === 'move') {
+      updateEmblemPos({ x: origin.origX + dx, y: origin.origY + dy });
+    } else {
+      updateEmblemSize(origin.origSize + Math.max(dx, dy));
+    }
+  }
+
+  function endEmblemDrag(e: React.PointerEvent) {
+    if (!dragOriginRef.current) return;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    dragOriginRef.current = null;
+    setDraggingEmblem(false);
   }
 
   function handlePrint() {
@@ -524,6 +671,8 @@ export function PedigreeCertificate({
             rabbitry,
             emblemId,
             resolvedLogoUrl,
+            emblemSize,
+            emblemPos,
             showSoldTo,
             soldTo,
             showWatermark,
@@ -670,39 +819,87 @@ export function PedigreeCertificate({
     );
   }
 
-  function renderEmblemVisual(size = 165) {
+  function renderEmblemVisual(size = emblemSize) {
     if (emblemId === 'none') return null;
+
+    let visual: React.ReactNode = null;
     if (emblemId === 'custom_logo') {
       if (resolvedLogoUrl) {
-        return (
+        visual = (
           <img
             src={resolvedLogoUrl}
-            alt={rabbitryName}
-            style={{ maxWidth: `${size}px`, maxHeight: `${Math.round(size * 0.85)}px` }}
-            className="object-contain mx-auto"
+            alt={activeCustomEmblem?.name || rabbitryName}
+            draggable={false}
+            style={{ width: `${size}px`, maxHeight: `${size}px` }}
+            className="object-contain mx-auto pointer-events-none select-none"
           />
         );
+      } else {
+        if (readOnly) return null;
+        return (
+          <button
+            type="button"
+            onClick={() => logoFileInputRef.current?.click()}
+            className="no-print flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-xl border-2 border-dashed border-stone-300 hover:border-[#1B4332] text-stone-500 hover:text-[#1B4332] transition cursor-pointer"
+          >
+            <Upload className="w-5 h-5" />
+            <span className="text-[11px] font-bold">Upload Your Design / Logo</span>
+            <span className="text-[10px] text-stone-400">PNG, JPG, SVG — movable &amp; resizable</span>
+          </button>
+        );
       }
-      if (readOnly) return null;
-      return (
-        <button
-          type="button"
-          onClick={() => logoFileInputRef.current?.click()}
-          className="no-print flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-xl border-2 border-dashed border-stone-300 hover:border-[#1B4332] text-stone-500 hover:text-[#1B4332] transition cursor-pointer"
-        >
-          <Upload className="w-5 h-5" />
-          <span className="text-[11px] font-bold">Upload Your Logo</span>
-          <span className="text-[10px] text-stone-400">or choose a premade emblem above</span>
-        </button>
+    } else {
+      visual = (
+        <div className="pointer-events-none select-none">
+          <PedigreeEmblem
+            emblemId={emblemId}
+            rabbitryName={rabbitryName}
+            accentColor={theme.accentColor}
+            width={size}
+          />
+        </div>
       );
     }
+
     return (
-      <PedigreeEmblem
-        emblemId={emblemId}
-        rabbitryName={rabbitryName}
-        accentColor={theme.accentColor}
-        width={size}
-      />
+      <div
+        onPointerDown={(e) => startEmblemDrag(e, 'move')}
+        onPointerMove={moveEmblemDrag}
+        onPointerUp={endEmblemDrag}
+        onPointerCancel={endEmblemDrag}
+        style={{
+          transform: `translate(${emblemPos.x}px, ${emblemPos.y}px)`,
+          touchAction: readOnly ? undefined : 'none',
+        }}
+        className={`relative z-20 inline-flex items-center justify-center group ${
+          readOnly
+            ? ''
+            : draggingEmblem
+              ? 'cursor-grabbing ring-2 ring-[#1B4332] rounded-xl bg-white/30'
+              : 'cursor-grab hover:ring-2 hover:ring-dashed hover:ring-[#1B4332]/60 rounded-xl transition-shadow'
+        }`}
+        title={readOnly ? undefined : 'Drag to move emblem anywhere on the pedigree'}
+      >
+        {visual}
+        {!readOnly && (
+          <>
+            <span className="no-print pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap px-1.5 py-0.5 rounded bg-[#1B4332] text-white text-[9px] font-bold inline-flex items-center gap-1 shadow-xs">
+              <Move className="w-2.5 h-2.5" /> Drag to move
+            </span>
+            <button
+              type="button"
+              onPointerDown={(e) => startEmblemDrag(e, 'resize')}
+              onPointerMove={moveEmblemDrag}
+              onPointerUp={endEmblemDrag}
+              onPointerCancel={endEmblemDrag}
+              title="Drag corner to resize emblem"
+              className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute -bottom-2 -right-2 w-5 h-5 rounded-full bg-[#1B4332] text-white border-2 border-white shadow flex items-center justify-center cursor-nwse-resize text-[10px] font-bold"
+            >
+              ↘
+            </button>
+          </>
+        )}
+      </div>
     );
   }
 
@@ -835,35 +1032,50 @@ export function PedigreeCertificate({
         </div>
 
         {/* Center Logo or Premade Emblem Picker */}
-        <div className="pt-2 border-t border-stone-100 space-y-1.5">
+        <div className="pt-2 border-t border-stone-100 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-[#1B4332]" /> Center Emblem
+              <Sparkles className="w-3 h-3 text-[#1B4332]" /> Center Emblem &amp; Custom Designs
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {emblemId !== 'none' && (
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-stone-50 border border-stone-200 text-[11px] text-stone-700">
+                  <span className="font-semibold text-stone-500">Size</span>
+                  <input
+                    type="range"
+                    min={60}
+                    max={340}
+                    step={5}
+                    value={emblemSize}
+                    onChange={(e) => updateEmblemSize(Number(e.target.value))}
+                    className="w-24 accent-[#1B4332] cursor-pointer"
+                  />
+                  <span className="font-mono text-[10.5px] font-bold w-9 text-right">{emblemSize}px</span>
+                  {(emblemPos.x !== 0 || emblemPos.y !== 0 || emblemSize !== 170) && (
+                    <button
+                      type="button"
+                      onClick={resetEmblemTransform}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white border border-stone-200 hover:bg-stone-100 text-[10px] font-bold text-stone-600 cursor-pointer"
+                      title="Reset emblem size and center position"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" /> Reset
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => logoFileInputRef.current?.click()}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] hover:bg-[#D8F3DC] text-[#1B4332] text-[11px] font-bold cursor-pointer"
               >
-                <Upload className="w-3 h-3" /> {customLogoDataUrl ? 'Replace Logo' : 'Upload My Logo'}
+                <Upload className="w-3 h-3" /> Upload Custom Design
               </button>
-              {customLogoDataUrl && (
-                <button
-                  type="button"
-                  onClick={clearCustomLogo}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-red-50 hover:text-red-600 text-stone-600 text-[11px] font-semibold cursor-pointer"
-                  title="Remove custom uploaded logo"
-                >
-                  <Trash2 className="w-3 h-3" /> Clear
-                </button>
-              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {PEDIGREE_EMBLEMS.map((em) => {
-              const active = emblemId === em.id;
+              const active = emblemId === em.id && (em.id !== 'custom_logo' || customEmblems.length === 0);
               return (
                 <button
                   key={em.id}
@@ -880,7 +1092,47 @@ export function PedigreeCertificate({
                 </button>
               );
             })}
+
+            {customEmblems.map((item) => {
+              const active = emblemId === 'custom_logo' && activeCustomEmblem?.id === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={`inline-flex items-center gap-1.5 pl-1.5 pr-1 py-0.5 rounded-lg border text-[11px] font-semibold transition ${
+                    active
+                      ? 'border-[#1B4332] ring-2 ring-[#1B4332]/20 bg-[#EDF6F0] text-[#1B4332]'
+                      : 'border-stone-200 hover:border-stone-400 bg-white text-stone-700'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => selectCustomEmblem(item)}
+                    className="inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <img
+                      src={item.dataUrl}
+                      alt={item.name}
+                      className="w-4 h-4 rounded object-contain bg-white border border-stone-200"
+                    />
+                    <span className="max-w-[110px] truncate">{item.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeCustomEmblem(item.id)}
+                    className="p-0.5 rounded hover:bg-red-100 text-stone-400 hover:text-red-600 cursor-pointer"
+                    title="Remove uploaded design"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
+          {emblemId !== 'none' && (
+            <p className="text-[10.5px] text-stone-500 flex items-center gap-1">
+              <Move className="w-3 h-3 text-[#1B4332]" /> Tip: Drag the emblem directly on the pedigree to reposition it, or drag its bottom-right corner / use the size slider to resize.
+            </p>
+          )}
         </div>
 
         {/* Display Toggles & Optional Sold-To Fill */}
@@ -1141,8 +1393,8 @@ export function PedigreeCertificate({
                   childId: tree.id,
                 })}
 
-                <div className="my-auto py-4 px-2 flex items-center justify-center min-h-[145px]">
-                  {renderEmblemVisual(170)}
+                <div className="my-auto py-4 px-2 flex items-center justify-center min-h-[145px] overflow-visible">
+                  {renderEmblemVisual(emblemSize)}
                 </div>
 
                 {renderClassicAncestorBox({
