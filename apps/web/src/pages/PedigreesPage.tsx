@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Dna, GitFork, HelpCircle, ScanLine, Sparkles, Upload } from 'lucide-react';
+import { Dna, GitFork, HelpCircle, Palette, ScanLine, Search, Sparkles, Upload, X } from 'lucide-react';
 import {
+  getBreedingRecipesForVariety,
   predictHiddenRecessivePossibilities,
+  RABBIT_VARIETY_CATALOG,
   type PedigreeAnalysis,
   type PedigreeNode,
   type PredictedOutcome,
   type Rabbit,
+  type RabbitVarietyEntry,
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -30,6 +33,11 @@ export function PedigreesPage() {
   const [result, setResult] = useState<TestMateResult | null>(null);
   const [importJson, setImportJson] = useState('');
   const [importStatus, setImportStatus] = useState('');
+
+  // ARBA Color Gallery state
+  const [colorSearch, setColorSearch] = useState('');
+  const [colorGroup, setColorGroup] = useState<string>('all');
+  const [selectedColor, setSelectedColor] = useState<RabbitVarietyEntry | null>(null);
 
   useEffect(() => {
     apiFetch<Rabbit[]>('/rabbits').then((list) => {
@@ -73,6 +81,25 @@ export function PedigreesPage() {
     if (!result) return [];
     return predictHiddenRecessivePossibilities(result.sire.genotype, result.dam.genotype);
   }, [result]);
+
+  const filteredColors = useMemo(() => {
+    const q = colorSearch.trim().toLowerCase();
+    return RABBIT_VARIETY_CATALOG.filter((entry) => {
+      if (colorGroup !== 'all' && entry.group !== colorGroup) return false;
+      if (!q) return true;
+      return (
+        entry.name.toLowerCase().includes(q) ||
+        entry.genotype.toLowerCase().includes(q) ||
+        entry.group.toLowerCase().includes(q) ||
+        (entry.aliases || []).some((a) => a.toLowerCase().includes(q))
+      );
+    });
+  }, [colorSearch, colorGroup]);
+
+  const selectedRecipes = useMemo(() => {
+    if (!selectedColor) return [];
+    return getBreedingRecipesForVariety(selectedColor);
+  }, [selectedColor]);
 
   return (
     <div className="space-y-6">
@@ -312,6 +339,157 @@ export function PedigreesPage() {
             <PedigreeTree tree={result.pedigree} generations={4} weightUnit={settings?.weightUnit} readOnly />
           </div>
         </>
+      )}
+
+      {/* ARBA Recognized Colors & Breeding Guide */}
+      <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 font-bold text-lg text-[#1C241E]">
+              <Palette className="w-5 h-5 text-[#1B4332]" /> ARBA Recognized Colors &amp; Breeding Guide ({RABBIT_VARIETY_CATALOG.length})
+            </h2>
+            <p className="text-xs text-stone-500 mt-0.5">
+              Click any bunny color below to see what parent combinations produce it (including carrier &amp; multi-scenario crosses).
+            </p>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={colorSearch}
+              onChange={(e) => setColorSearch(e.target.value)}
+              placeholder="Search color or genotype..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-300 text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            'all',
+            'Self',
+            'Agouti',
+            'Shaded',
+            'Wide Band',
+            'Tan Pattern',
+            'Ticked / Steel',
+            'Harlequin / Tricolor',
+            'Marked / Patterned',
+          ].map((grp) => (
+            <button
+              key={grp}
+              type="button"
+              onClick={() => setColorGroup(grp)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
+                colorGroup === grp
+                  ? 'bg-[#1B4332] text-white'
+                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+              }`}
+            >
+              {grp === 'all' ? `All (${RABBIT_VARIETY_CATALOG.length})` : grp}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 max-h-[460px] overflow-y-auto pr-1">
+          {filteredColors.map((entry) => (
+            <button
+              key={entry.name}
+              type="button"
+              onClick={() => setSelectedColor(entry)}
+              className="text-left rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:bg-[#FAFDFB] hover:shadow-xs transition p-3 flex flex-col items-center text-center gap-1.5 cursor-pointer"
+            >
+              <BunnyCoatIllustration phenotype={entry.name} size={64} />
+              <div className="font-bold text-xs text-[#1C241E] leading-tight">{entry.name}</div>
+              <div className="text-[10px] text-stone-500">{entry.group}</div>
+              <div className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700">
+                {entry.genotype}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Selected Color Breeding Recipes Modal */}
+      {selectedColor && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setSelectedColor(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-xl border border-[#E5E2D8]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between gap-3 z-10">
+              <div className="flex items-center gap-3">
+                <div className="p-1.5 rounded-xl bg-[#F9F8F4] border border-stone-200">
+                  <BunnyCoatIllustration phenotype={selectedColor.name} size={64} />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold text-lg text-[#1C241E]">{selectedColor.name}</h3>
+                    <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
+                      {selectedColor.group}
+                    </span>
+                  </div>
+                  <div className="font-mono text-xs text-stone-600 mt-0.5">{selectedColor.genotype}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedColor(null)}
+                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#1B4332]">
+                Parent Pairings That Produce {selectedColor.name} ({selectedRecipes.length}{' '}
+                {selectedRecipes.length === 1 ? 'Scenario' : 'Scenarios'})
+              </div>
+
+              <div className="space-y-3">
+                {selectedRecipes.map((sc, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl border border-[#DCE8E0] bg-[#FAFDFB] p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold text-sm text-[#1C241E]">
+                        Scenario {idx + 1}: {sc.title}
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#1B4332] text-white text-[11px] font-bold">
+                        {sc.chanceLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-stone-200">
+                        <BunnyCoatIllustration phenotype={sc.parent1Variety} size={52} />
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase text-blue-700">Parent 1</div>
+                          <div className="font-bold text-xs text-[#1C241E] truncate">{sc.parent1Variety}</div>
+                          <div className="font-mono text-[10.5px] text-stone-500">{sc.parent1Genotype}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-stone-200">
+                        <BunnyCoatIllustration phenotype={sc.parent2Variety} size={52} />
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase text-rose-700">Parent 2</div>
+                          <div className="font-bold text-xs text-[#1C241E] truncate">{sc.parent2Variety}</div>
+                          <div className="font-mono text-[10.5px] text-stone-500">{sc.parent2Genotype}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-stone-600 leading-relaxed">{sc.notes}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Pedigree JSON Transfer Import */}

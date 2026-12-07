@@ -504,7 +504,7 @@ export function PedigreeCertificate({
           ? 'custom_logo'
           : 'mountain';
     const legacySize = Number(localStorage.getItem('rabbittree_pedigree_emblem_size'));
-    const size = Number.isFinite(legacySize) && legacySize >= 40 && legacySize <= 360 ? legacySize : 170;
+    const size = Number.isFinite(legacySize) && legacySize >= 40 && legacySize <= 800 ? legacySize : 170;
     let x = 0;
     let y = 0;
     try {
@@ -631,9 +631,9 @@ export function PedigreeCertificate({
       if (item.instanceId !== instanceId) return item;
       return {
         ...item,
-        size: patch.size !== undefined ? Math.max(40, Math.min(360, Math.round(patch.size))) : item.size,
-        x: patch.x !== undefined ? Math.max(-440, Math.min(440, Math.round(patch.x))) : item.x,
-        y: patch.y !== undefined ? Math.max(-300, Math.min(300, Math.round(patch.y))) : item.y,
+        size: patch.size !== undefined ? Math.max(40, Math.min(800, Math.round(patch.size))) : item.size,
+        x: patch.x !== undefined ? Math.max(-500, Math.min(500, Math.round(patch.x))) : item.x,
+        y: patch.y !== undefined ? Math.max(-360, Math.min(360, Math.round(patch.y))) : item.y,
       };
     });
     persistPlacedEmblems(next);
@@ -1154,11 +1154,11 @@ export function PedigreeCertificate({
                   <input
                     type="range"
                     min={40}
-                    max={360}
+                    max={800}
                     step={5}
                     value={selectedEmblem.size}
                     onChange={(e) => updatePlacedEmblem(selectedEmblem.instanceId, { size: Number(e.target.value) })}
-                    className="w-20 accent-[#1B4332] cursor-pointer"
+                    className="w-24 accent-[#1B4332] cursor-pointer"
                   />
                   <span className="font-mono text-[10.5px] font-bold w-9 text-right">{selectedEmblem.size}px</span>
                   <button

@@ -727,3 +727,323 @@ export function searchRabbitVarieties(query: string, limit = 16): RabbitVarietyE
   results.sort((a, b) => a.score - b.score || a.entry.name.localeCompare(b.entry.name));
   return results.slice(0, limit).map((r) => r.entry);
 }
+
+export interface BreedingRecipeScenario {
+  title: string;
+  chanceLabel: string;
+  parent1Variety: string;
+  parent1Genotype: string;
+  parent2Variety: string;
+  parent2Genotype: string;
+  notes: string;
+}
+
+/**
+ * Generate clear, genetically accurate parent pairing scenarios ("recipes") to produce
+ * any ARBA recognized rabbit color, including multiple routes (like-to-like, carrier crosses, etc.).
+ */
+export function getBreedingRecipesForVariety(entry: RabbitVarietyEntry): BreedingRecipeScenario[] {
+  const g = parseGenotype(entry.genotype);
+  const name = entry.name;
+  const scenarios: BreedingRecipeScenario[] = [];
+
+  // Special case 1: Blue-Eyed White (vv)
+  if (g.V[0] === 'v' && g.V[1] === 'v') {
+    return [
+      {
+        title: 'BEW × BEW (Guaranteed)',
+        chanceLabel: '100% BEW',
+        parent1Variety: 'Blue-Eyed White (BEW)',
+        parent1Genotype: '__ __ __ __ __ vv',
+        parent2Variety: 'Blue-Eyed White (BEW)',
+        parent2Genotype: '__ __ __ __ __ vv',
+        notes: 'Both parents are homozygous Vienna (vv), so every kit will be Blue-Eyed White.',
+      },
+      {
+        title: 'BEW × Vienna Carrier (VM / VC)',
+        chanceLabel: '50% BEW',
+        parent1Variety: 'Blue-Eyed White (BEW)',
+        parent1Genotype: '__ __ __ __ __ vv',
+        parent2Variety: 'Black',
+        parent2Genotype: 'aa B_ C_ D_ E_ Vv',
+        notes: 'A BEW bred to any Vienna-marked or Vienna-carrying rabbit (Vv) produces ~50% BEW and 50% Vienna carriers.',
+      },
+      {
+        title: 'Two Vienna Carriers (Vv × Vv)',
+        chanceLabel: '25% BEW',
+        parent1Variety: 'Blue',
+        parent1Genotype: 'aa B_ C_ dd E_ Vv',
+        parent2Variety: 'Black',
+        parent2Genotype: 'aa B_ C_ D_ E_ Vv',
+        notes: 'Breeding two Vienna carriers (Vv) gives a 25% chance of BEW kits, 50% Vienna carriers, and 25% non-Vienna.',
+      },
+    ];
+  }
+
+  // Special case 2: Ruby-Eyed White (cc)
+  if (g.C[0] === 'c' && g.C[1] === 'c') {
+    return [
+      {
+        title: 'REW × REW (Guaranteed)',
+        chanceLabel: '100% REW',
+        parent1Variety: name,
+        parent1Genotype: '__ __ cc __ __',
+        parent2Variety: name,
+        parent2Genotype: '__ __ cc __ __',
+        notes: 'Two Ruby-Eyed White rabbits always produce 100% REW kits.',
+      },
+      {
+        title: 'REW × REW-Carrier (Cc)',
+        chanceLabel: '50% REW',
+        parent1Variety: name,
+        parent1Genotype: '__ __ cc __ __',
+        parent2Variety: 'Black',
+        parent2Genotype: 'aa B_ Cc D_ E_',
+        notes: 'Any colored rabbit that carries one copy of the recessive albino gene (c) bred to a REW yields ~50% REW.',
+      },
+      {
+        title: 'Two REW-Carriers (Cc × Cc)',
+        chanceLabel: '25% REW',
+        parent1Variety: 'Chestnut Agouti',
+        parent1Genotype: 'A_ B_ Cc D_ E_',
+        parent2Variety: 'Black',
+        parent2Genotype: 'aa B_ Cc D_ E_',
+        notes: 'Two colored rabbits that each carry hidden REW (c) produce ~25% REW kits.',
+      },
+    ];
+  }
+
+  // Special case 3: Broken / Tricolor / Spotted (Enen)
+  if (g.En[0] === 'En' && g.En[1] === 'en') {
+    const solidName = name.replace(/^Broken\s+/i, '').replace(/Tricolor/i, 'Harlequin');
+    const solidGeno = entry.genotype.replace(/\s*Enen/i, '');
+    scenarios.push(
+      {
+        title: 'Broken × Solid (Recommended — No Charlies)',
+        chanceLabel: `50% ${name}`,
+        parent1Variety: name,
+        parent1Genotype: entry.genotype,
+        parent2Variety: solidName,
+        parent2Genotype: solidGeno,
+        notes: 'Standard ARBA pairing: gives ~50% evenly marked Brokens/Tricolors and 50% Solids without producing lightly marked Charlies.',
+      },
+      {
+        title: 'Broken × Broken',
+        chanceLabel: `50% ${name}`,
+        parent1Variety: name,
+        parent1Genotype: entry.genotype,
+        parent2Variety: name,
+        parent2Genotype: entry.genotype,
+        notes: 'Produces ~50% Broken (Enen), 25% Solid (enen), and 25% Charlie (EnEn, heavily white).',
+      }
+    );
+    return scenarios;
+  }
+
+  // Special case 4: Hotot / Charlie (EnEn)
+  if (g.En[0] === 'En' && g.En[1] === 'En') {
+    return [
+      {
+        title: `${name} × ${name}`,
+        chanceLabel: `100% ${name}`,
+        parent1Variety: name,
+        parent1Genotype: entry.genotype,
+        parent2Variety: name,
+        parent2Genotype: entry.genotype,
+        notes: 'Two homozygous EnEn parents breed true for the Hotot eye-band / Charlie pattern.',
+      },
+      {
+        title: 'Broken (Enen) × Broken (Enen)',
+        chanceLabel: '25% EnEn',
+        parent1Variety: 'Broken Black',
+        parent1Genotype: 'aa B_ C_ D_ E_ Enen',
+        parent2Variety: 'Broken Black',
+        parent2Genotype: 'aa B_ C_ D_ E_ Enen',
+        notes: 'Breeding two heterozygous Broken rabbits yields ~25% EnEn offspring.',
+      },
+    ];
+  }
+
+  // Special case 5: Siamese Sable (cchl_) & Seal (cchlcchl)
+  if (g.C[0] === 'cchl' && g.C[1] === 'cchl') {
+    const sableName = g.D[0] === 'd' ? 'Smoke Pearl' : 'Siamese Sable';
+    scenarios.push(
+      {
+        title: `${name} × ${name} (Direct)`,
+        chanceLabel: `100% ${name}`,
+        parent1Variety: name,
+        parent1Genotype: entry.genotype,
+        parent2Variety: name,
+        parent2Genotype: entry.genotype,
+        notes: 'Two homozygous cchlcchl Seal parents produce 100% Seal kits.',
+      },
+      {
+        title: `${sableName} × ${sableName}`,
+        chanceLabel: `25% ${name}`,
+        parent1Variety: sableName,
+        parent1Genotype: entry.genotype.replace('cchlcchl', 'cchlc'),
+        parent2Variety: sableName,
+        parent2Genotype: entry.genotype.replace('cchlcchl', 'cchlc'),
+        notes: 'Two heterozygous Siamese Sables (cchlc or cchlch) yield 25% Seal, 50% Siamese Sable, and 25% REW/Pointed.',
+      },
+      {
+        title: `${name} × ${sableName}`,
+        chanceLabel: `50% ${name}`,
+        parent1Variety: name,
+        parent1Genotype: entry.genotype,
+        parent2Variety: sableName,
+        parent2Genotype: entry.genotype.replace('cchlcchl', 'cchlc'),
+        notes: 'Breeding Seal to Siamese Sable produces ~50% Seal and 50% Siamese Sable.',
+      }
+    );
+    return scenarios;
+  }
+
+  // General Scenario 1: Like × Like (Best / Most Reliable)
+  scenarios.push({
+    title: `${name} × ${name} (Most Reliable)`,
+    chanceLabel: `Up to 100% ${name}`,
+    parent1Variety: name,
+    parent1Genotype: entry.genotype,
+    parent2Variety: name,
+    parent2Genotype: entry.genotype,
+    notes: 'Pairing two rabbits of the same variety is the most consistent way to preserve color depth and type.',
+  });
+
+  // General Scenario 2: Dominant-carrier × Target (when any recessive locus is present: a, b, d, e, cchd, cchl, ch, ej)
+  const isDilute = g.D[0] === 'd';
+  const isChoc = g.B[0] === 'b';
+  const isNonExt = g.E[0] === 'e';
+  const isSelf = g.A[0] === 'a';
+  const isHarl = g.E[0] === 'ej';
+  const isShaded = g.C[0] === 'cchl';
+  const isChin = g.C[0] === 'cchd';
+  const isPointed = g.C[0] === 'ch';
+
+  if (isDilute) {
+    const denseCarrier: ParsedGenotype = { ...g, D: ['D', 'd'] };
+    const denseName = describePhenotype(denseCarrier);
+    scenarios.push({
+      title: `${denseName} (Carrying d) × ${name}`,
+      chanceLabel: `50% ${name}`,
+      parent1Variety: denseName,
+      parent1Genotype: formatGenotype(denseCarrier),
+      parent2Variety: name,
+      parent2Genotype: entry.genotype,
+      notes: 'A dense-colored parent carrying dilute (Dd) bred to a dilute (dd) gives ~50% dilute kits while strengthening coat density.',
+    });
+  }
+
+  if (isChoc) {
+    const blackCarrier: ParsedGenotype = { ...g, B: ['B', 'b'] };
+    const blackName = describePhenotype(blackCarrier);
+    scenarios.push({
+      title: `${blackName} (Carrying b) × ${name}`,
+      chanceLabel: `50% ${name}`,
+      parent1Variety: blackName,
+      parent1Genotype: formatGenotype(blackCarrier),
+      parent2Variety: name,
+      parent2Genotype: entry.genotype,
+      notes: 'A Black-based carrier (Bb) bred to a Chocolate-based rabbit (bb) produces ~50% Chocolate/Lilac offspring.',
+    });
+  }
+
+  if (isNonExt) {
+    const extCarrier: ParsedGenotype = { ...g, E: ['E', 'e'] };
+    const extName = describePhenotype(extCarrier);
+    scenarios.push({
+      title: `${extName} (Carrying e) × ${name}`,
+      chanceLabel: `50% ${name}`,
+      parent1Variety: extName,
+      parent1Genotype: formatGenotype(extCarrier),
+      parent2Variety: name,
+      parent2Genotype: entry.genotype,
+      notes: 'A full-extension parent carrying non-extension (Ee) bred to an ee parent produces ~50% ee kits.',
+    });
+  }
+
+  if (isShaded) {
+    const sealParent: ParsedGenotype = { ...g, C: ['cchl', 'cchl'] };
+    const rewParent: ParsedGenotype = { ...g, C: ['c', 'c'] };
+    scenarios.push({
+      title: `${describePhenotype(sealParent)} × Ruby-Eyed White (REW)`,
+      chanceLabel: `100% ${name}`,
+      parent1Variety: describePhenotype(sealParent),
+      parent1Genotype: formatGenotype(sealParent),
+      parent2Variety: 'Ruby-Eyed White (REW)',
+      parent2Genotype: formatGenotype(rewParent),
+      notes: 'Breeding a homozygous Seal (cchlcchl) to a REW (cc) or Pointed White (chch) guarantees heterozygous cchl shaded kits.',
+    });
+  }
+
+  if (isPointed) {
+    const fullCarrier: ParsedGenotype = { ...g, C: ['C', 'ch'] };
+    scenarios.push({
+      title: `${describePhenotype(fullCarrier)} (Carrying ch) × ${name}`,
+      chanceLabel: `50% ${name}`,
+      parent1Variety: describePhenotype(fullCarrier),
+      parent1Genotype: formatGenotype(fullCarrier),
+      parent2Variety: name,
+      parent2Genotype: entry.genotype,
+      notes: 'Any full-color rabbit carrying Himalayan/Pointed White (Cch) bred to a Pointed White yields ~50% pointed kits.',
+    });
+  }
+
+  if (isChin) {
+    const fullCarrier: ParsedGenotype = { ...g, C: ['C', 'cchd'] };
+    scenarios.push({
+      title: `${describePhenotype(fullCarrier)} (Carrying cchd) × ${name}`,
+      chanceLabel: `50% ${name}`,
+      parent1Variety: describePhenotype(fullCarrier),
+      parent1Genotype: formatGenotype(fullCarrier),
+      parent2Variety: name,
+      parent2Genotype: entry.genotype,
+      notes: 'A full-color rabbit carrying Chinchilla (Ccchd) bred to a Chinchilla produces ~50% Chinchilla kits.',
+    });
+  }
+
+  if (isHarl) {
+    const nonExtPartner: ParsedGenotype = { ...g, E: ['e', 'e'] };
+    scenarios.push({
+      title: `${name} × ${describePhenotype(nonExtPartner)}`,
+      chanceLabel: `50%–100% ${name}`,
+      parent1Variety: name,
+      parent1Genotype: entry.genotype,
+      parent2Variety: describePhenotype(nonExtPartner),
+      parent2Genotype: formatGenotype(nonExtPartner),
+      notes: 'Because Harlequin (ej) is dominant over non-extension (e), breeding Harlequin to Orange/Fawn/Tort produces Harlequin kits.',
+    });
+  }
+
+  // If Self (aa) and we still have < 3 scenarios, add Agouti carrier (Aa) × Self (aa)
+  if (isSelf && scenarios.length < 3) {
+    const agoutiCarrier: ParsedGenotype = { ...g, A: ['A', 'a'] };
+    const agoutiName = describePhenotype(agoutiCarrier);
+    scenarios.push({
+      title: `${agoutiName} (Carrying a) × ${name}`,
+      chanceLabel: `50% ${name}`,
+      parent1Variety: agoutiName,
+      parent1Genotype: formatGenotype(agoutiCarrier),
+      parent2Variety: name,
+      parent2Genotype: entry.genotype,
+      notes: 'An Agouti parent carrying Self (Aa) bred to a Self (aa) yields ~50% Self kits and 50% Agouti.',
+    });
+  }
+
+  // If dominant Agouti / Steel and only 1 scenario so far, add Agouti × Self outcross
+  if (scenarios.length === 1 && g.A[0] === 'A') {
+    const selfPartner: ParsedGenotype = { ...g, A: ['a', 'a'] };
+    const selfName = describePhenotype(selfPartner);
+    scenarios.push({
+      title: `${name} × ${selfName}`,
+      chanceLabel: `50%–100% ${name}`,
+      parent1Variety: name,
+      parent1Genotype: entry.genotype,
+      parent2Variety: selfName,
+      parent2Genotype: formatGenotype(selfPartner),
+      notes: 'Because Agouti (A) is dominant over Self (a), breeding Agouti to Self yields Agouti kits (all carrying Self).',
+    });
+  }
+
+  return scenarios.slice(0, 4);
+}
