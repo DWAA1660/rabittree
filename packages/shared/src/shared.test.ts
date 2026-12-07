@@ -3,6 +3,7 @@ import {
   describePhenotype,
   lookupRabbitVariety,
   parseGenotype,
+  predictHiddenRecessivePossibilities,
   predictOffspringColors,
   searchRabbitVarieties,
   analyzePedigree,
@@ -154,5 +155,23 @@ describe('ARBA recognized variety catalog & genotype sync', () => {
     expect(lookupRabbitVariety('Black Rhinelander')?.genotype).toBe('A_ B_ C_ D_ ej_ Enen');
     expect(lookupRabbitVariety('Broken Castor')?.genotype).toBe('A_ B_ C_ D_ E_ Enen');
     expect(lookupRabbitVariety('Charlie Black')?.genotype).toBe('aa B_ C_ D_ E_ EnEn');
+  });
+
+  it('preserves unknown _ alleles in offspring genotypes and surfaces hidden recessive possibilities', () => {
+    // Fawn (A_ B_ C_ dd ee) x Black (aa B_ C_ D_ E_)
+    const guaranteed = predictOffspringColors('A_ B_ C_ dd ee', 'aa B_ C_ D_ E_');
+    expect(guaranteed).toHaveLength(1);
+    expect(guaranteed[0].genotypeSummary).toBe('Aa B_ C_ Dd Ee');
+    expect(guaranteed[0].carrierNotes).toContain('Self (a)');
+    expect(guaranteed[0].carrierNotes).toContain('Blue/Dilute (d)');
+    expect(guaranteed[0].carrierNotes).toContain('Non-Extension (e)');
+
+    const hidden = predictHiddenRecessivePossibilities('A_ B_ C_ dd ee', 'aa B_ C_ D_ E_');
+    const names = hidden.map((h) => h.phenotype);
+    expect(names).toContain('Black');
+    expect(names).toContain('Opal');
+    expect(names).toContain('Orange / Red');
+    expect(names).toContain('Blue');
+    expect(names).toContain('Black Tortoiseshell');
   });
 });

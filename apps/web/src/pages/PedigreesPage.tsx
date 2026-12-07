@@ -1,10 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Dna, GitFork, ScanLine, Sparkles, Upload } from 'lucide-react';
-import type { PedigreeAnalysis, PedigreeNode, PredictedOutcome, Rabbit } from '@rabbittree/shared';
+import { Dna, GitFork, HelpCircle, ScanLine, Sparkles, Upload } from 'lucide-react';
+import {
+  predictHiddenRecessivePossibilities,
+  type PedigreeAnalysis,
+  type PedigreeNode,
+  type PredictedOutcome,
+  type Rabbit,
+} from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
+import { BunnyCoatIllustration } from '../components/BunnyCoatIllustration';
 
 interface TestMateResult {
   sire: Rabbit;
@@ -62,6 +69,11 @@ export function PedigreesPage() {
   const bucks = rabbits.filter((r) => r.sex === 'buck');
   const does = rabbits.filter((r) => r.sex === 'doe');
 
+  const hiddenRecessives = useMemo(() => {
+    if (!result) return [];
+    return predictHiddenRecessivePossibilities(result.sire.genotype, result.dam.genotype);
+  }, [result]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -116,13 +128,13 @@ export function PedigreesPage() {
 
       {result && (
         <>
-          <div className="grid lg:grid-cols-3 gap-5">
-            {/* COI & Linebreeding Analysis */}
-            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
+          {/* COI & Linebreeding Analysis */}
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="space-y-1">
               <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
                 <GitFork className="w-4 h-4 text-[#1B4332]" /> Inbreeding (Wright COI)
               </div>
-              <div className="flex items-baseline gap-2">
+              <div className="flex items-baseline gap-2.5">
                 <span
                   className={`text-4xl font-extrabold ${
                     result.analysis.coiPercent === 0
@@ -134,7 +146,7 @@ export function PedigreesPage() {
                 >
                   {result.analysis.coiPercent}%
                 </span>
-                <span className="text-xs text-stone-500">
+                <span className="text-sm font-medium text-stone-600">
                   {result.analysis.coiPercent === 0
                     ? 'Outcross (0%)'
                     : result.analysis.coiPercent < 12.5
@@ -145,50 +157,151 @@ export function PedigreesPage() {
               <div className="text-xs text-stone-600">
                 4-Gen Pedigree Completeness: <strong>{result.analysis.completenessPercent}%</strong>
               </div>
-              {result.analysis.commonAncestors.length > 0 && (
-                <div className="pt-2 border-t border-stone-100">
-                  <div className="text-xs font-semibold text-stone-600 mb-1.5">Shared Ancestors</div>
-                  <div className="space-y-1">
-                    {result.analysis.commonAncestors.map((ca) => (
-                      <div key={ca.id} className="flex justify-between text-xs">
-                        <span className="font-medium text-stone-800">{ca.name}</span>
-                        <span className="font-mono text-stone-500">+{ca.contributionPercent}%</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
 
-            {/* Punnett Coat Color Predictor */}
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] p-5">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-                  <Dna className="w-4 h-4 text-[#1B4332]" /> Predicted Offspring Varieties (Punnett Square)
+            {result.analysis.commonAncestors.length > 0 && (
+              <div className="sm:border-l sm:border-stone-200 sm:pl-5 space-y-1 min-w-[200px]">
+                <div className="text-xs font-semibold text-stone-600">Shared Ancestors</div>
+                {result.analysis.commonAncestors.map((ca) => (
+                  <div key={ca.id} className="flex justify-between gap-4 text-xs">
+                    <span className="font-medium text-stone-800">{ca.name}</span>
+                    <span className="font-mono text-stone-500">+{ca.contributionPercent}%</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Full-Width Visual Punnett Coat Color Predictor */}
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 font-bold text-lg text-[#1C241E]">
+                  <Dna className="w-5 h-5 text-[#1B4332]" /> Predicted Offspring Colors &amp; Genotypes
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Visual coat previews based on each parent&apos;s genotype (A B C D E En V).
+                </p>
+              </div>
+            </div>
+
+            {/* Parent Visual Cross Bar */}
+            <div className="grid sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-[#F9F8F4] border border-[#E5E2D8]">
+              <div className="flex items-center gap-3">
+                <BunnyCoatIllustration phenotype={result.sire.variety || 'Chestnut Agouti'} size={58} />
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700">Sire (Buck)</div>
+                  <div className="text-sm font-bold text-[#1C241E] truncate">
+                    {result.sire.prefix ? `${result.sire.prefix} ` : ''}{result.sire.name}
+                  </div>
+                  <div className="text-xs text-stone-600">{result.sire.variety || result.sire.breed}</div>
+                  <div className="text-[11px] font-mono text-stone-500 mt-0.5">
+                    {result.sire.genotype || 'A_ B_ C_ D_ E_'}
+                  </div>
                 </div>
-                <span className="text-[11px] font-mono text-stone-500">
-                  {result.sire.genotype || 'A_ B_ C_ D_ E_'} × {result.dam.genotype || 'A_ B_ C_ D_ E_'}
+              </div>
+
+              <div className="flex items-center gap-3 sm:border-l sm:border-stone-200 sm:pl-4">
+                <BunnyCoatIllustration phenotype={result.dam.variety || 'Black'} size={58} />
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">Dam (Doe)</div>
+                  <div className="text-sm font-bold text-[#1C241E] truncate">
+                    {result.dam.prefix ? `${result.dam.prefix} ` : ''}{result.dam.name}
+                  </div>
+                  <div className="text-xs text-stone-600">{result.dam.variety || result.dam.breed}</div>
+                  <div className="text-[11px] font-mono text-stone-500 mt-0.5">
+                    {result.dam.genotype || 'A_ B_ C_ D_ E_'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Guaranteed / Expected Outcomes */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#1B4332]">
+                  Expected Offspring (from Known Alleles)
+                </h3>
+                <span className="text-[11px] text-stone-500">
+                  {result.predictedColors.length} expected {result.predictedColors.length === 1 ? 'variety' : 'varieties'}
                 </span>
               </div>
-              <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {result.predictedColors.map((o) => (
-                  <div key={o.phenotype} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-[#1C241E]">{o.phenotype}</span>
-                      <span className="font-mono text-stone-500">
-                        {o.genotypeSummary} • <strong className="text-[#1B4332]">{o.probability}%</strong>
-                      </span>
+                  <div
+                    key={o.phenotype}
+                    className="rounded-2xl border border-[#DCE8E0] bg-[#FAFDFB] p-4 flex flex-col justify-between gap-3 shadow-2xs"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="p-1.5 rounded-xl bg-white border border-stone-200/80 shadow-2xs shrink-0">
+                        <BunnyCoatIllustration phenotype={o.phenotype} size={68} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-bold text-sm text-[#1C241E] leading-snug">{o.phenotype}</div>
+                          <span className="px-2 py-0.5 rounded-full bg-[#1B4332] text-white text-xs font-extrabold shrink-0">
+                            {o.probability}%
+                          </span>
+                        </div>
+                        <div className="mt-1.5 inline-block font-mono text-xs px-2 py-0.5 rounded-lg bg-white border border-stone-200 text-stone-700">
+                          {o.genotypeSummary}
+                        </div>
+                      </div>
                     </div>
-                    <div className="h-2 rounded-full bg-stone-100 overflow-hidden">
-                      <div
-                        className="h-full bg-[#2D6A4F] rounded-full"
-                        style={{ width: `${Math.min(100, o.probability)}%` }}
-                      />
+
+                    <div className="space-y-1.5">
+                      <div className="h-2.5 rounded-full bg-stone-200/70 overflow-hidden">
+                        <div
+                          className="h-full bg-[#2D6A4F] rounded-full transition-all"
+                          style={{ width: `${Math.min(100, o.probability)}%` }}
+                        />
+                      </div>
+                      {o.carrierNotes && o.carrierNotes.length > 0 && (
+                        <div className="text-[11px] text-stone-600">
+                          <span className="font-semibold text-stone-700">Carries:</span> {o.carrierNotes.join(', ')}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
               </div>
             </div>
+
+            {/* Hidden Recessive Possibilities when parents have '_' unknown alleles */}
+            {hiddenRecessives.length > 0 && (
+              <div className="pt-4 border-t border-stone-200 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                    <HelpCircle className="w-3.5 h-3.5 text-amber-700" />
+                    Also Possible if Parents Carry Hidden Recessives (&ldquo;_&rdquo;)
+                  </h3>
+                  <span className="text-[11px] text-stone-500">
+                    Fill in known recessive alleles on each parent&apos;s Edit page for exact %
+                  </span>
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {hiddenRecessives.map((hr) => (
+                    <div
+                      key={hr.phenotype}
+                      className="rounded-2xl border border-amber-200/80 bg-amber-50/40 p-3.5 flex items-center gap-3"
+                    >
+                      <div className="p-1 rounded-xl bg-white border border-amber-200/70 shrink-0">
+                        <BunnyCoatIllustration phenotype={hr.phenotype} size={56} />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="font-bold text-sm text-[#1C241E] leading-tight">{hr.phenotype}</div>
+                        <div className="font-mono text-[11px] text-stone-600">{hr.genotypeSummary}</div>
+                        <div className="text-[10.5px] font-semibold text-amber-900 bg-amber-100/80 px-2 py-0.5 rounded-md inline-block">
+                          If {hr.requires}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Projected 4-Gen Pedigree */}

@@ -17,6 +17,13 @@ export interface PredictedOutcome {
   phenotype: string;
   genotypeSummary: string;
   probability: number; // 0..100
+  carrierNotes?: string[];
+}
+
+export interface HiddenRecessiveOutcome {
+  phenotype: string;
+  genotypeSummary: string;
+  requires: string;
 }
 
 const DOMINANCE_ORDER: Record<keyof ParsedGenotype, string[]> = {
@@ -230,6 +237,51 @@ export function describePhenotype(g: ParsedGenotype): string {
   return `${patternPrefix}${baseColor}${viennaNote}`;
 }
 
+export function describeCarriers(g: ParsedGenotype): string[] {
+  const notes: string[] = [];
+  if (g.A[0] === 'A' && g.A[1] === 'a') notes.push('Self (a)');
+  if (g.A[0] === 'A' && g.A[1] === 'at') notes.push('Otter/Tan (at)');
+  if (g.A[0] === 'at' && g.A[1] === 'a') notes.push('Self (a)');
+  if (g.B[0] === 'B' && g.B[1] === 'b') notes.push('Chocolate (b)');
+  if (g.C[0] === 'C' && g.C[1] === 'cchd') notes.push('Chinchilla (cchd)');
+  if (g.C[0] === 'C' && g.C[1] === 'cchl') notes.push('Shaded/Sable (cchl)');
+  if (g.C[0] === 'C' && g.C[1] === 'ch') notes.push('Pointed White (ch)');
+  if (g.C[0] === 'C' && g.C[1] === 'c') notes.push('REW (c)');
+  if (g.D[0] === 'D' && g.D[1] === 'd') notes.push('Blue/Dilute (d)');
+  if (g.E[0] === 'E' && g.E[1] === 'e') notes.push('Non-Extension (e)');
+  if (g.E[0] === 'E' && g.E[1] === 'ej') notes.push('Harlequin (ej)');
+  if (g.V[0] === 'V' && g.V[1] === 'v') notes.push('Vienna/BEW (v)');
+  return notes;
+}
+
+function formatOffspringGenotypeWithUnknowns(
+  sample: ParsedGenotype,
+  sire: ParsedGenotype,
+  dam: ParsedGenotype
+): string {
+  // If both parents had an unknown '_' on a dominant locus (e.g. B_ x B_), keep B_ rather than falsely claiming BB
+  const keepUnknown = (locus: keyof ParsedGenotype): [string, string] => {
+    const pair = sample[locus];
+    if (
+      pair[0] === pair[1] &&
+      (sire[locus][1] === '_' || sire[locus][0] === '_') &&
+      (dam[locus][1] === '_' || dam[locus][0] === '_')
+    ) {
+      return [pair[0], '_'];
+    }
+    return pair;
+  };
+  return formatGenotype({
+    A: keepUnknown('A'),
+    B: keepUnknown('B'),
+    C: keepUnknown('C'),
+    D: keepUnknown('D'),
+    E: keepUnknown('E'),
+    En: sample.En,
+    V: sample.V,
+  });
+}
+
 export function predictOffspringColors(
   sireGenotypeStr: string | null | undefined,
   damGenotypeStr: string | null | undefined
@@ -240,7 +292,7 @@ export function predictOffspringColors(
   const loci: Array<keyof ParsedGenotype> = ['A', 'B', 'C', 'D', 'E', 'En', 'V'];
   const dists = loci.map((l) => ({ locus: l, outcomes: crossLocus(l, sire[l], dam[l]) }));
 
-  const grouped = new Map<string, { prob: number; sampleGenotype: string }>();
+  const grouped = new Map<string, { prob: number; sampleGenotype: string; carrierNotes: string[] }>();
 
   function recurse(idx: number, current: Partial<ParsedGenotype>, prob: number) {
     if (idx === dists.length) {
@@ -250,7 +302,11 @@ export function predictOffspringColors(
       if (existing) {
         existing.prob += prob;
       } else {
-        grouped.set(phenotype, { prob, sampleGenotype: formatGenotype(full) });
+        grouped.set(phenotype, {
+          prob,
+          sampleGenotype: formatOffspringGenotypeWithUnknowns(full, sire, dam),
+          carrierNotes: describeCarriers(full),
+        });
       }
       return;
     }
@@ -269,9 +325,142 @@ export function predictOffspringColors(
       phenotype,
       genotypeSummary: data.sampleGenotype,
       probability: Math.round(data.prob * 1000) / 10,
+      carrierNotes: data.carrierNotes,
     }))
     .filter((o) => o.probability > 0)
     .sort((a, b) => b.probability - a.probability);
+}
+
+/**
+ * Evaluates additional coat colors that are genetically possible if either parent's unknown '_'
+ * alleles hide common recessives (e.g. a, b, d, e, cchl, cchd, ch, c).
+ */
+export function predictHiddenRecessivePossibilities(
+  sireGenotypeStr: string | null | undefined,
+  damGenotypeStr: string | null | undefined
+): HiddenRecessiveOutcome[] {
+  const sire = parseGenotype(sireGenotypeStr);
+  const dam = parseGenotype(damGenotypeStr);
+
+  const guaranteed = new Set(predictOffspringColors(sireGenotypeStr, damGenotypeStr).map((o) => o.phenotype));
+  const found = new Map<string, HiddenRecessiveOutcome>();
+
+  const hasUnknown = (pair: [string, string]) => pair[0] === '_' || pair[1] === '_';
+  const hasAllele = (pair: [string, string], allele: string) => pair[0] === allele || pair[1] === allele;
+
+  type Scenario = {
+    sirePatch?: Partial<ParsedGenotype>;
+    damPatch?: Partial<ParsedGenotype>;
+    label: string;
+  };
+
+  const singleScenarios: Scenario[] = [];
+
+  // A locus: Self (a) or Otter/Tan (at)
+  if (hasUnknown(sire.A) && (hasAllele(dam.A, 'a') || hasUnknown(dam.A))) {
+    singleScenarios.push({
+      sirePatch: { A: sortPair('A', sire.A[0], 'a') },
+      damPatch: hasUnknown(dam.A) ? { A: sortPair('A', dam.A[0], 'a') } : undefined,
+      label: hasUnknown(dam.A) ? 'Both carry Self (a)' : 'Sire carries Self (a)',
+    });
+  } else if (hasUnknown(dam.A) && hasAllele(sire.A, 'a')) {
+    singleScenarios.push({
+      damPatch: { A: sortPair('A', dam.A[0], 'a') },
+      label: 'Dam carries Self (a)',
+    });
+  }
+
+  // D locus: Blue / Dilute (d)
+  if (hasUnknown(sire.D) && (hasAllele(dam.D, 'd') || hasUnknown(dam.D))) {
+    singleScenarios.push({
+      sirePatch: { D: ['D', 'd'] },
+      damPatch: hasUnknown(dam.D) ? { D: ['D', 'd'] } : undefined,
+      label: hasUnknown(dam.D) ? 'Both carry Blue/Dilute (d)' : 'Sire carries Blue/Dilute (d)',
+    });
+  } else if (hasUnknown(dam.D) && hasAllele(sire.D, 'd')) {
+    singleScenarios.push({
+      damPatch: { D: ['D', 'd'] },
+      label: 'Dam carries Blue/Dilute (d)',
+    });
+  }
+
+  // E locus: Non-extension (e) -> Tort / Orange / Fawn / Cream
+  if (hasUnknown(sire.E) && (hasAllele(dam.E, 'e') || hasUnknown(dam.E))) {
+    singleScenarios.push({
+      sirePatch: { E: sortPair('E', sire.E[0], 'e') },
+      damPatch: hasUnknown(dam.E) ? { E: sortPair('E', dam.E[0], 'e') } : undefined,
+      label: hasUnknown(dam.E) ? 'Both carry Non-Extension (e)' : 'Sire carries Non-Extension (e)',
+    });
+  } else if (hasUnknown(dam.E) && hasAllele(sire.E, 'e')) {
+    singleScenarios.push({
+      damPatch: { E: sortPair('E', dam.E[0], 'e') },
+      label: 'Dam carries Non-Extension (e)',
+    });
+  }
+
+  // B locus: Chocolate (b)
+  if (hasUnknown(sire.B) && (hasAllele(dam.B, 'b') || hasUnknown(dam.B))) {
+    singleScenarios.push({
+      sirePatch: { B: ['B', 'b'] },
+      damPatch: hasUnknown(dam.B) ? { B: ['B', 'b'] } : undefined,
+      label: hasUnknown(dam.B) ? 'Both carry Chocolate (b)' : 'Sire carries Chocolate (b)',
+    });
+  } else if (hasUnknown(dam.B) && hasAllele(sire.B, 'b')) {
+    singleScenarios.push({
+      damPatch: { B: ['B', 'b'] },
+      label: 'Dam carries Chocolate (b)',
+    });
+  }
+
+  // C locus: REW (c) or Chinchilla (cchd) or Shaded (cchl)
+  if ((hasUnknown(sire.C) || hasAllele(sire.C, 'c')) && (hasUnknown(dam.C) || hasAllele(dam.C, 'c'))) {
+    if (hasUnknown(sire.C) || hasUnknown(dam.C)) {
+      singleScenarios.push({
+        sirePatch: hasUnknown(sire.C) ? { C: sortPair('C', sire.C[0], 'c') } : undefined,
+        damPatch: hasUnknown(dam.C) ? { C: sortPair('C', dam.C[0], 'c') } : undefined,
+        label:
+          hasUnknown(sire.C) && hasUnknown(dam.C)
+            ? 'Both carry REW (c)'
+            : hasUnknown(sire.C)
+              ? 'Sire carries REW (c)'
+              : 'Dam carries REW (c)',
+      });
+    }
+  }
+
+  // Test single-locus scenarios first, then pairwise combinations of the top 3 (A, D, E)
+  const testScenario = (sc: Scenario) => {
+    const modSire: ParsedGenotype = { ...sire, ...sc.sirePatch };
+    const modDam: ParsedGenotype = { ...dam, ...sc.damPatch };
+    const outcomes = predictOffspringColors(formatGenotype(modSire), formatGenotype(modDam));
+    for (const o of outcomes) {
+      if (!guaranteed.has(o.phenotype) && !found.has(o.phenotype)) {
+        found.set(o.phenotype, {
+          phenotype: o.phenotype,
+          genotypeSummary: o.genotypeSummary,
+          requires: sc.label,
+        });
+      }
+    }
+  };
+
+  for (const sc of singleScenarios) {
+    testScenario(sc);
+  }
+
+  // Pairwise combinations (e.g. Sire carries a + Dam carries d -> Blue; Sire carries a + Dam carries e -> Black Tort)
+  const coreScenarios = singleScenarios.slice(0, 4);
+  for (let i = 0; i < coreScenarios.length; i++) {
+    for (let j = i + 1; j < coreScenarios.length; j++) {
+      testScenario({
+        sirePatch: { ...coreScenarios[i].sirePatch, ...coreScenarios[j].sirePatch },
+        damPatch: { ...coreScenarios[i].damPatch, ...coreScenarios[j].damPatch },
+        label: `${coreScenarios[i].label} + ${coreScenarios[j].label}`,
+      });
+    }
+  }
+
+  return Array.from(found.values()).slice(0, 12);
 }
 
 export interface RabbitVarietyEntry {
