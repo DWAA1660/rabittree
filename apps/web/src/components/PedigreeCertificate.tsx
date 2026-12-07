@@ -22,6 +22,7 @@ import {
   type PedigreeLayoutStyle,
   type PedigreeNode,
   type PedigreeTheme,
+  type PedigreeThemeCategory,
   type PedigreeThemeId,
   type Rabbit,
   type WeightUnit,
@@ -29,6 +30,7 @@ import {
 import { apiUrl } from '../lib/api';
 import { PedigreeTree } from './PedigreeTree';
 import { PedigreeEmblem, renderPedigreeEmblemSvgString } from './PedigreeEmblems';
+import { PedigreeArtOverlay, renderPedigreeArtHtml } from './PedigreeArt';
 
 interface RabbitryHeaderInfo {
   name?: string;
@@ -184,10 +186,10 @@ function buildClassicSheetHtml(params: {
   @page { size: landscape; margin: 0.3in; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   body { margin: 0; padding: 16px; background: #f3f2ee; font-family: ${theme.fontFamily}; color: ${theme.cardText}; }
-  .sheet { position: relative; max-width: 1180px; margin: 0 auto; background: ${theme.pageBg}; border: ${theme.borderStyle === 'double' ? '6px double' : '2px solid'} ${theme.borderOuter}; padding: 16px 18px; overflow: hidden; }
+  .sheet { position: relative; max-width: 1180px; margin: 0 auto; background: ${theme.pageBgCss || theme.pageBg}; border: ${theme.borderStyle === 'double' ? '6px double' : '2px solid'} ${theme.borderOuter}; padding: 18px 20px; overflow: hidden; }
   .watermark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 0; }
   .watermark span { font-family: ${theme.titleFontFamily}; font-size: 62px; font-weight: 700; color: rgba(0,0,0,0.08); transform: rotate(-30deg); white-space: nowrap; }
-  .grid { position: relative; z-index: 1; display: grid; grid-template-columns: 1.18fr 1fr 1fr 1fr; gap: 0; align-items: stretch; }
+  .grid { position: relative; z-index: 2; display: grid; grid-template-columns: 1.18fr 1fr 1fr 1fr; gap: 0; align-items: stretch; }
   .col1 { padding-right: 14px; display: flex; flex-direction: column; justify-content: space-between; }
   .rtitle { font-family: ${theme.titleFontFamily}; font-size: 30px; font-weight: 700; text-align: center; line-height: 1.1; margin: 2px 0 4px; color: ${theme.cardText}; }
   .rcontact { text-align: center; font-size: 11px; line-height: 1.35; color: ${theme.cardMuted}; }
@@ -214,6 +216,7 @@ function buildClassicSheetHtml(params: {
 </head>
 <body>
 <div class="sheet">
+  ${renderPedigreeArtHtml(theme)}
   ${showWatermark ? `<div class="watermark"><span>&copy; ${escapeHtml(rabbitryName)}</span></div>` : ''}
   <div class="grid">
     <div class="col1">
@@ -376,8 +379,9 @@ function buildModernBannerHtml(params: {
 </style>
 </head>
 <body>
-<div class="sheet">
-  <div class="header">
+<div class="sheet" style="position:relative;background:${theme.pageBgCss || theme.pageBg};">
+  ${renderPedigreeArtHtml(theme)}
+  <div class="header" style="position:relative;z-index:2;">
     <div>
       <div class="kicker">Official Rabbit Pedigree Certificate &bull; ${escapeHtml(theme.name)}</div>
       <div class="rname">${escapeHtml(rabbitry?.name || 'RabbitTree Rabbitry')}</div>
@@ -433,6 +437,7 @@ export function PedigreeCertificate({
     const saved = localStorage.getItem('rabbittree_pedigree_theme') as PedigreeThemeId | null;
     return saved && PEDIGREE_THEMES.some((t) => t.id === saved) ? saved : 'sage_rose_classic';
   });
+  const [themeCategory, setThemeCategory] = useState<'all' | PedigreeThemeCategory>('all');
   const [emblemId, setEmblemId] = useState<PedigreeEmblemId>(() => {
     const saved = localStorage.getItem('rabbittree_pedigree_emblem') as PedigreeEmblemId | null;
     if (saved && PEDIGREE_EMBLEMS.some((e) => e.id === saved)) return saved;
@@ -760,36 +765,69 @@ export function PedigreeCertificate({
           </div>
         </div>
 
-        {/* Premade Color Templates */}
-        <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-            Premade Color Templates
+        {/* Compact Numbered Pedigree Designs Picker (1..29) */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                Design ({PEDIGREE_THEMES.length})
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332] text-[11px] font-bold">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-black/15"
+                  style={{ background: theme.pageBgCss || theme.swatchBg }}
+                />
+                #{theme.number} · {theme.name}
+              </span>
+            </div>
+            <div className="inline-flex flex-wrap items-center gap-1 text-[10.5px] font-semibold">
+              {(
+                [
+                  { id: 'all', label: `All (${PEDIGREE_THEMES.length})` },
+                  { id: 'classic', label: 'Classic' },
+                  { id: 'watercolor', label: 'Watercolor' },
+                  { id: 'drawing', label: 'Drawings' },
+                  { id: 'ornate', label: 'Ornate' },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setThemeCategory(cat.id)}
+                  className={`px-2 py-0.5 rounded-full cursor-pointer transition ${
+                    themeCategory === cat.id
+                      ? 'bg-[#1B4332] text-white'
+                      : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-            {PEDIGREE_THEMES.map((t) => {
+
+          <div className="flex flex-wrap gap-1.5">
+            {PEDIGREE_THEMES.filter((t) => themeCategory === 'all' || t.category === themeCategory).map((t) => {
               const active = t.id === theme.id;
               return (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => selectTheme(t.id)}
-                  className={`text-left p-2 rounded-xl border transition cursor-pointer ${
+                  title={`#${t.number} ${t.name} — ${t.tagline}`}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
                     active
-                      ? 'border-[#1B4332] ring-2 ring-[#1B4332]/20 bg-[#EDF6F0]/40'
-                      : 'border-stone-200 hover:border-stone-400 bg-white'
+                      ? 'border-[#1B4332] ring-2 ring-[#1B4332]/25 bg-[#EDF6F0] text-[#1B4332]'
+                      : 'border-stone-200 hover:border-stone-400 bg-white text-stone-700'
                   }`}
                 >
-                  <div className="flex items-center gap-1 mb-1">
-                    <span
-                      className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
-                      style={{ backgroundColor: t.swatchBg }}
-                    />
-                    <span
-                      className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
-                      style={{ backgroundColor: t.swatchAccent }}
-                    />
-                  </div>
-                  <div className="text-[10.5px] font-bold text-[#1C241E] leading-tight">{t.name}</div>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                    style={{
+                      background: `linear-gradient(135deg, ${t.swatchBg} 50%, ${t.swatchAccent} 50%)`,
+                    }}
+                  />
+                  <span>{t.number}</span>
                 </button>
               );
             })}
@@ -797,10 +835,10 @@ export function PedigreeCertificate({
         </div>
 
         {/* Center Logo or Premade Emblem Picker */}
-        <div className="pt-2 border-t border-stone-100 space-y-2">
+        <div className="pt-2 border-t border-stone-100 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-[#1B4332]" /> Center Logo or Premade Template Emblem
+              <Sparkles className="w-3 h-3 text-[#1B4332]" /> Center Emblem
             </div>
             <div className="flex items-center gap-1.5">
               <button
@@ -823,7 +861,7 @@ export function PedigreeCertificate({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {PEDIGREE_EMBLEMS.map((em) => {
               const active = emblemId === em.id;
               return (
@@ -831,16 +869,14 @@ export function PedigreeCertificate({
                   key={em.id}
                   type="button"
                   onClick={() => selectEmblem(em.id)}
-                  className={`text-left px-2.5 py-1.5 rounded-xl border transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
                     active
                       ? 'border-[#1B4332] ring-2 ring-[#1B4332]/20 bg-[#EDF6F0]/60 text-[#1B4332]'
                       : 'border-stone-200 hover:border-stone-400 bg-white text-stone-700'
                   }`}
                 >
-                  <div className="text-[10.5px] font-bold leading-tight flex items-center gap-1">
-                    {em.id === 'custom_logo' && <ImageIcon className="w-3 h-3 shrink-0" />}
-                    <span className="truncate">{em.name}</span>
-                  </div>
+                  {em.id === 'custom_logo' && <ImageIcon className="w-3 h-3 shrink-0" />}
+                  <span>{em.name}</span>
                 </button>
               );
             })}
@@ -942,9 +978,9 @@ export function PedigreeCertificate({
       {layoutStyle === 'classic_sheet' ? (
         <div className="overflow-x-auto pb-1">
           <div
-            className="relative min-w-[920px] rounded-xl overflow-hidden shadow-xs p-4 sm:p-5"
+            className="relative min-w-[920px] rounded-xl overflow-hidden shadow-xs p-5 sm:p-6"
             style={{
-              backgroundColor: theme.pageBg,
+              background: theme.pageBgCss || theme.pageBg,
               borderColor: theme.borderOuter,
               borderWidth: theme.borderStyle === 'double' ? '6px' : '2px',
               borderStyle: theme.borderStyle,
@@ -954,6 +990,8 @@ export function PedigreeCertificate({
               printColorAdjust: 'exact',
             }}
           >
+            {/* Corner Filigree / Floral Vines & Line-Art Drawing Overlay */}
+            <PedigreeArtOverlay theme={theme} />
             {/* Optional Diagonal Watermark */}
             {showWatermark && (
               <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0 overflow-hidden">
@@ -1149,9 +1187,9 @@ export function PedigreeCertificate({
       ) : (
         /* Modern Banner Certificate (2–8 Generations Interactive Tree) */
         <div
-          className="rounded-2xl overflow-hidden shadow-xs"
+          className="relative rounded-2xl overflow-hidden shadow-xs"
           style={{
-            backgroundColor: theme.pageBg,
+            background: theme.pageBgCss || theme.pageBg,
             borderColor: theme.borderOuter,
             borderWidth: theme.borderStyle === 'double' ? '6px' : '2px',
             borderStyle: theme.borderStyle,
@@ -1160,9 +1198,10 @@ export function PedigreeCertificate({
             printColorAdjust: 'exact',
           }}
         >
+          <PedigreeArtOverlay theme={theme} />
           {/* Certificate Header */}
           <div
-            className="px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4"
+            className="relative z-10 px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4"
             style={{ backgroundColor: theme.headerBg, color: theme.headerText }}
           >
             <div className="flex items-center gap-3.5">
