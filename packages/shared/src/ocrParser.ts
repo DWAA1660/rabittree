@@ -188,8 +188,8 @@ export function parseWeightGrams(text: string): number | null {
     const oz = Number(dashLbsOz[2]);
     if (lbs > 0 && lbs < 30 && oz < 16) return lbsOzToGrams(lbs, oz);
   }
-  // Decimal lbs e.g. "4.25 lbs" or "4.5#"
-  const decLbs = text.match(/\b(\d{1,2}(?:\.\d+)?)\s*(?:lbs?\.?|#|pounds?)\b/i);
+  // Decimal lbs e.g. "4.25 lbs", "4.5#", "3 #", "2 #"
+  const decLbs = text.match(/\b(\d{1,2}(?:\.\d+)?)\s*(?:(?:lbs?\.?|pounds?)\b|#(?![A-Za-z0-9]))/i);
   if (decLbs) {
     const val = Number(decLbs[1]);
     if (val > 0 && val < 35) return Math.round(val * 453.59237);
@@ -247,13 +247,33 @@ function detectVariety(text: string): string {
 }
 
 function detectBreederName(text: string): string {
-  const labeled = text.match(/(?:breeder|bred\s+by|raised\s+by|rabbitry)\s*[:#-]?\s*([^\n|;]{2,80})/i);
-  if (!labeled) return '';
-  const cleaned = labeled[1]
-    .split(/\b(?:ear|tattoo|dob|born|wt|weight|reg|gc|sex|breed|variety|color|cage|phone|email|arba)\b/i)[0]
-    .trim()
-    .replace(/[|,;•]+$/, '');
-  return cleaned.length >= 2 ? cleaned.slice(0, 100) : '';
+  const labeled = text.match(/(?:original\s+breeder|breeder|bred\s+by|raised\s+by|rabbitry)\s*[:#.-][ \t]*([^\n|;]{2,80})/i);
+  if (labeled) {
+    const cleaned = labeled[1]
+      .split(/\b(?:ear|tattoo|dob|born|wt|weight|reg|gc|sex|breed|variety|color|cage|phone|email|arba)\b/i)[0]
+      .trim()
+      .replace(/[|,;•]+$/, '');
+    if (cleaned.length >= 2) return cleaned.slice(0, 100);
+  }
+
+  // Evans Software Rabbit Register V15 header: "<Rabbitry Name>\n<Breed> Pedigree"
+  const lines = text.replace(/\r/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+  for (let i = 1; i < Math.min(lines.length, 8); i++) {
+    if (/\bpedigree\s*$/i.test(lines[i]) && detectBreed(lines[i])) {
+      const prev = lines[i - 1];
+      if (
+        prev.length >= 3 &&
+        prev.length <= 70 &&
+        !/^(?:official|certificate|arba|ear|tattoo|reg|gc|dob|weight|sex|printed|generated)\b/i.test(prev) &&
+        !/^[A-Z0-9\-]{1,10}$/.test(prev)
+      ) {
+        // Strip leading all-caps tattoo token if OCR merged top-left ear # with centered title ("DRAW High Country Rabbits")
+        const cleaned = prev.replace(/^[A-Z0-9]{2,10}\s+(?=[A-Z][a-z])/, '').trim();
+        if (cleaned.length >= 3) return cleaned;
+      }
+    }
+  }
+  return '';
 }
 
 function detectGenotype(text: string): string {
@@ -318,25 +338,37 @@ export function parseRabbitBlock(blockText: string, defaultSex: Sex = 'unknown',
     }
   }
 
-  // Tattoo / Ear #
-  const tattooMatch = text.match(/(?:ear\s*(?:no\.?|num\.?|id|#)|tattoo|tat\.?|id\s*#)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-/]{0,18})/i);
-  if (tattooMatch) draft.tattoo = tattooMatch[1].trim();
+  const FIELD_LABEL_STOPWORDS = /^(?:reg|registration|legs?|weight|wt|dob|born|ear|tattoo|tat|gc|sex|gender|breed|variety|color|colour|cage|hutch|pen|eligible|none|n\/a)$/i;
+
+  // Tattoo / Ear # (horizontal whitespace only so an empty label never swallows the next line)
+  const tattooMatch = text.match(/\b(?:ear\s*(?:no\.?|num\.?|id|#)|tattoo|tat\.?|id\s*#)[ \t]*[:#-]?[ \t]*([A-Za-z0-9][A-Za-z0-9\-/]{0,18})/i);
+  if (tattooMatch && !FIELD_LABEL_STOPWORDS.test(tattooMatch[1].trim())) {
+    draft.tattoo = tattooMatch[1].trim();
+  }
 
   // ARBA Registration #
-  const regMatch = text.match(/(?:arba\s*)?(?:reg(?:istration)?\.?\s*(?:no\.?|#)?)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{1,18})/i);
-  if (regMatch && !/^(?:none|n\/a)$/i.test(regMatch[1])) {
+  const regMatch = text.match(/\b(?:arba\s*)?(?:reg(?:istration)?\.?\s*(?:no\.?|#)?)[ \t]*[:#-]?[ \t]*([A-Za-z0-9][A-Za-z0-9\-]{1,18})/i);
+  if (regMatch && !FIELD_LABEL_STOPWORDS.test(regMatch[1].trim())) {
     draft.registrationNumber = regMatch[1].trim();
   }
 
   // Grand Champion #
-  const gcMatch = text.match(/(?:grand\s*champ(?:ion)?\.?|g\.?c\.?)\s*(?:no\.?|#)?\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{1,18})/i);
-  if (gcMatch && !/^(?:legs?|eligible|none|n\/a)$/i.test(gcMatch[1])) {
+  const gcMatch = text.match(/\b(?:grand\s*champ(?:ion)?\.?|g\.?c\.?)[ \t]*(?:no\.?|#)?[ \t]*[:#-]?[ \t]*([A-Za-z0-9][A-Za-z0-9\-]{1,18})/i);
+  if (gcMatch && !FIELD_LABEL_STOPWORDS.test(gcMatch[1].trim())) {
     draft.gcNumber = gcMatch[1].trim();
   }
 
-  // Cage #
-  const cageMatch = text.match(/(?:cage|hutch|pen)\s*(?:no\.?|#)?\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{0,12})/i);
-  if (cageMatch) draft.cage = cageMatch[1].trim();
+  // Cage # (word-bounded so "PENDING" does not match "pen")
+  const cageMatch = text.match(/\b(?:cage|hutch|pen)\b[ \t]*(?:no\.?|#)?[ \t]*[:#-]?[ \t]*([A-Za-z0-9][A-Za-z0-9\-]{0,12})/i);
+  if (cageMatch && !FIELD_LABEL_STOPWORDS.test(cageMatch[1].trim())) {
+    draft.cage = cageMatch[1].trim();
+  }
+
+  // Show legs
+  const legsMatch = text.match(/\blegs\s*[:;.]?[ \t]*(\d{1,3})\b(?![\d?])/i);
+  if (legsMatch) {
+    draft.notes = `Show legs listed on pedigree: ${legsMatch[1]}`;
+  }
 
   // Breeder, Breed, Variety, Genotype, DOB, Weight
   draft.breederName = detectBreederName(text);
@@ -584,18 +616,22 @@ function parsePedigreeCell(text: string, sex: Sex, breed: string): OcrRabbitDraf
     .replace(/\b(ta[ntih][tih][o0ap][o0un])\b\s*[:;.!]?\s*/gi, 'Tattoo: ')
     .replace(/\b(?:d[o0][b8r]|b[o0]b|[o0][o0]b|[o0][o0]8|s[o0]b)\s*[:;.!]?\s*(?=[0-9oiIlL])/gi, 'DOB: ');
 
-  const rawBirthDate = normalized.match(/\bDOB:\s*([^\n|]+)/i)?.[1];
+  const rawBirthDate = normalized.match(/\bDOB:[ \t]*([^\n|]+)/i)?.[1]?.trim();
   const birthDate = rawBirthDate
-    ? parseDateString(rawBirthDate.replace(/[oO]/g, '0').replace(/[IlL]/g, '1').replace(/\s*([/.-])\s*/g, '$1'))
+    ? parseDateString(rawBirthDate) ||
+      parseDateString(rawBirthDate.replace(/[oO]/g, '0').replace(/[IlL]/g, '1').replace(/\s*([/.-])\s*/g, '$1'))
     : null;
   const draft = parseRabbitBlock(normalized, sex, breed);
   draft.dob = birthDate && new Date(birthDate).toISOString().startsWith(birthDate) ? birthDate : null;
   draft.weightGrams = readPedigreeCellWeight(normalized)?.grams ?? null;
 
-  const dobLine = normalized.match(/^\s*([^|\n]{2,40}?)\s*[|!]?\s+DOB:/im)?.[1]?.trim();
-  const colorLine = normalized.match(/^\s*(?:Variety|Color|Colour)\s*[:#-]\s*([^|\n]+)/im)?.[1]?.trim();
+  const dobLine = normalized.match(/^[ \t]*([^|\n]{2,40}?)[ \t]*[|!]?[ \t]+DOB:/im)?.[1]?.trim();
+  const colorLine = normalized.match(/^[ \t]*(?:Variety|Color|Colour)[ \t]*[:#-][ \t]*([^|\n]+)/im)?.[1]?.trim();
   const rawColor = colorLine || dobLine;
-  draft.variety = rawColor ? detectVariety(rawColor.replace(/^fown$/i, 'Fawn')) || rawColor : '';
+  const nonTitleLines = normalized.split('\n').slice(1).join('\n');
+  draft.variety = rawColor
+    ? detectVariety(rawColor.replace(/^fown$/i, 'Fawn')) || rawColor
+    : detectVariety(nonTitleLines);
   const title = normalized.split('\n').find((line) => /\p{L}/u.test(line));
   if (!title || /^(?:(?:buck|doe|male|female)(?:\s*[|!]|\s*$)|(?:tattoo|dob|weight|breed|color|variety|reg|gc|legs)\s*[:;])/i.test(title.trim())
     || /\b(?:tattoo|dob|weight)\s*:/i.test(title)) {
@@ -617,7 +653,7 @@ function tryBoxedPedigreeParse(cells: OcrPedigreeCell[], rawText: string): OcrPa
 
   const root = parsePedigreeCell(texts.get('root')!, 'unknown', detectBreed(rawText));
   if (!root.breederName) {
-    root.breederName = rawText.match(/^\s*original breeder\s*[:.]\s*([^\n|]+)/im)?.[1]?.trim() || '';
+    root.breederName = detectBreederName(rawText);
   }
   const warnings: string[] = [];
   const missing: string[] = [];
@@ -650,9 +686,52 @@ function trySpatialPedigreeParse(
   lines: OcrLineInput[],
   imageSize?: { width: number; height: number }
 ): OcrRabbitDraft | null {
-  const boxed = lines.filter(
+  const rawBoxed = lines.filter(
     (l) => l.text.trim().length > 0 && l.bbox && l.bbox.x1 > l.bbox.x0 && l.bbox.y1 > l.bbox.y0
   );
+  if (rawBoxed.length < 6) return null;
+
+  const fullText = rawBoxed.map((l) => l.text).join('\n');
+  const globalBreed = detectBreed(fullText);
+  const globalBreeder = detectBreederName(fullText);
+
+  // Initial bounds to locate footers and bottom-left certification/signature blocks
+  const initMinX = Math.min(...rawBoxed.map((l) => l.bbox!.x0));
+  const initMaxX = Math.max(...rawBoxed.map((l) => l.bbox!.x1));
+  const initMinY = Math.min(...rawBoxed.map((l) => l.bbox!.y0));
+  const initMaxY = Math.max(...rawBoxed.map((l) => l.bbox!.y1));
+  const initSpanX = Math.max(1, initMaxX - initMinX);
+  const initSpanY = Math.max(1, initMaxY - initMinY);
+
+  // Guard against overly narrow / non-multicolumn content
+  if (imageSize && initSpanX < imageSize.width * 0.25) return null;
+
+  const initNormX0 = (l: OcrLineInput) => (l.bbox!.x0 - initMinX) / initSpanX;
+  const initNormYMid = (l: OcrLineInput) => ((l.bbox!.y0 + l.bbox!.y1) / 2 - initMinY) / initSpanY;
+
+  // Locate bottom-left certification / signature block (e.g. Evans V15 "I hereby certify...")
+  const certifyLine = rawBoxed.find(
+    (l) =>
+      initNormX0(l) < 0.35 &&
+      initNormYMid(l) > 0.62 &&
+      /^(?:i\s+hereby\s+certify|this\s+is\s+to\s+certify|certified\s+correct)/i.test(l.text.trim())
+  );
+  const certifyCutY = certifyLine ? certifyLine.bbox!.y0 - 4 : Infinity;
+
+  // Filter out software footers and bottom-left certification/signature blocks
+  const boxed = rawBoxed.filter((l) => {
+    const t = l.text.trim();
+    if (
+      initNormYMid(l) > 0.90 &&
+      /(?:printed\s+by|generated\s+by|rabbit\s+register|evsoft\.us|https?:\/\/|www\.|page\s+\d)/i.test(t)
+    ) {
+      return false;
+    }
+    if (initNormX0(l) < 0.35 && l.bbox!.y0 >= certifyCutY) {
+      return false;
+    }
+    return true;
+  });
   if (boxed.length < 6) return null;
 
   // Normalize against ACTUAL content bounds so desk/photo margins don't skew columns!
@@ -663,49 +742,33 @@ function trySpatialPedigreeParse(
   const spanX = Math.max(1, contentMaxX - contentMinX);
   const spanY = Math.max(1, contentMaxY - contentMinY);
 
-  // Guard against overly narrow / non-multicolumn content
-  if (imageSize && spanX < imageSize.width * 0.25) return null;
-
-  const fullText = boxed.map((l) => l.text).join('\n');
-  const globalBreed = detectBreed(fullText);
-  const globalBreeder = detectBreederName(fullText);
-
   const normX0 = (l: OcrLineInput) => (l.bbox!.x0 - contentMinX) / spanX;
   const normYMid = (l: OcrLineInput) => ((l.bbox!.y0 + l.bbox!.y1) / 2 - contentMinY) / spanY;
 
-  // Detect header cutoff dynamically: find where the dense multi-column pedigree body starts
-  // On ARBA/Everbreed sheets, header info sits in top 12–34% of page before the right-most column starts repeating
-  const rightColLines = boxed.filter((l) => normX0(l) >= 0.55).sort((a, b) => a.bbox!.y0 - b.bbox!.y0);
-  const firstRightY = rightColLines.length >= 4 ? normYMid(rightColLines[0]) : 0.16;
-  const headerCutoffFrac = Math.min(0.36, Math.max(0.10, firstRightY - 0.02));
-
-  const headerLines = boxed.filter((l) => normYMid(l) < headerCutoffFrac);
-  const bodyLines = boxed.filter((l) => normYMid(l) >= headerCutoffFrac);
-  if (bodyLines.length < 5) return null;
-
   // Must genuinely span multiple horizontal columns
-  const leftCount = bodyLines.filter((l) => normX0(l) < 0.30).length;
-  const midCount = bodyLines.filter((l) => normX0(l) >= 0.30 && normX0(l) < 0.62).length;
-  const rightCount = bodyLines.filter((l) => normX0(l) >= 0.62).length;
-  if (leftCount < 2 || (midCount < 2 && rightCount < 2)) {
+  const totalLeft = boxed.filter((l) => normX0(l) < 0.30).length;
+  const totalMid = boxed.filter((l) => normX0(l) >= 0.30 && normX0(l) < 0.62).length;
+  const totalRight = boxed.filter((l) => normX0(l) >= 0.62).length;
+  if (totalLeft < 2 || (totalMid < 2 && totalRight < 2)) {
     return null;
   }
 
-  const bodyMinY = Math.min(...bodyLines.map((l) => l.bbox!.y0));
-  const bodyMaxY = Math.max(...bodyLines.map((l) => l.bbox!.y1));
-  const bodySpanY = Math.max(1, bodyMaxY - bodyMinY);
-
-  function bucketText(xMinFrac: number, xMaxFrac: number, ySlotIdx: number, ySlotTotal: number): string {
-    const slotTop = bodyMinY + (bodySpanY * ySlotIdx) / ySlotTotal;
-    const slotBottom = bodyMinY + (bodySpanY * (ySlotIdx + 1)) / ySlotTotal;
-    const matching = bodyLines
-      .filter((l) => {
-        const cx = normX0(l);
-        const cy = (l.bbox!.y0 + l.bbox!.y1) / 2;
-        return cx >= xMinFrac && cx < xMaxFrac && cy >= slotTop && cy <= slotBottom;
-      })
-      .sort((a, b) => a.bbox!.y0 - b.bbox!.y0);
-    return matching.map((l) => l.text).join('\n');
+  function makeBucketReader(sourceLines: OcrLineInput[]) {
+    const minY = Math.min(...sourceLines.map((l) => l.bbox!.y0));
+    const maxY = Math.max(...sourceLines.map((l) => l.bbox!.y1));
+    const span = Math.max(1, maxY - minY);
+    return (xMinFrac: number, xMaxFrac: number, ySlotIdx: number, ySlotTotal: number): string => {
+      const slotTop = minY + (span * ySlotIdx) / ySlotTotal;
+      const slotBottom = minY + (span * (ySlotIdx + 1)) / ySlotTotal;
+      const matching = sourceLines
+        .filter((l) => {
+          const cx = normX0(l);
+          const cy = (l.bbox!.y0 + l.bbox!.y1) / 2;
+          return cx >= xMinFrac && cx < xMaxFrac && cy >= slotTop && cy <= slotBottom;
+        })
+        .sort((a, b) => a.bbox!.y0 - b.bbox!.y0 || a.bbox!.x0 - b.bbox!.x0);
+      return matching.map((l) => l.text).join('\n');
+    };
   }
 
   function makeNode(text: string, sex: Sex): OcrRabbitDraft | null {
@@ -732,9 +795,17 @@ function trySpatialPedigreeParse(
   }
 
   // Candidate 1: 3-column body (Parents | Grandparents | Great-Grandparents) + Subject in top header
-  const headerText = headerLines.map((l) => l.text).join('\n');
+  const rightColLines = boxed.filter((l) => normX0(l) >= 0.55).sort((a, b) => a.bbox!.y0 - b.bbox!.y0);
+  const firstRightY = rightColLines.length >= 4 ? normYMid(rightColLines[0]) : 0.16;
+  const headerCutoffFrac = Math.min(0.36, Math.max(0.10, firstRightY - 0.02));
+  const headerLines3 = boxed.filter((l) => normYMid(l) < headerCutoffFrac && normX0(l) < 0.72);
+  const bodyLines3 = boxed.filter((l) => normYMid(l) >= headerCutoffFrac);
+  const headerText3 = headerLines3.map((l) => l.text).join('\n');
+
   const build3Col = (): OcrRabbitDraft | null => {
-    const root = parseRabbitBlock(headerText, 'unknown', globalBreed);
+    if (bodyLines3.length < 5) return null;
+    const bucketText = makeBucketReader(bodyLines3);
+    const root = parseRabbitBlock(headerText3, 'unknown', globalBreed);
     if (!root.breederName && globalBreeder) root.breederName = globalBreeder;
 
     const ss = attachSubtree(
@@ -772,7 +843,27 @@ function trySpatialPedigreeParse(
   };
 
   // Candidate 2: 4-column body (Subject | Parents | Grandparents | Great-Grandparents)
+  // Exclude ONLY top page-title lines (e.g., centered "<Rabbitry>\n<Breed> Pedigree" & top-left ear # banner)
+  // without chopping off Column 4 great-grandparents that start near the top of the page (Evans V15 layout).
+  const col4Lines = boxed.filter((l) => normX0(l) >= 0.72).sort((a, b) => a.bbox!.y0 - b.bbox!.y0);
+  const col4TopY = col4Lines.length >= 4 ? col4Lines[0].bbox!.y0 : contentMinY;
+  const titleLine = boxed.find(
+    (l) => normYMid(l) < 0.16 && normX0(l) < 0.72 && /\b(?:pedigree|certificate)\s*$/i.test(l.text.trim())
+  );
+  const titleCutY = titleLine ? titleLine.bbox!.y1 + 4 : col4TopY;
+
+  const bodyLines4 = boxed.filter((l) => {
+    if (normX0(l) >= 0.72) return true; // Never chop off right-most great-grandparent column
+    // Exclude centered title & rabbitry header lines in columns 1-3 above titleCutY
+    if (l.bbox!.y1 <= titleCutY && normYMid(l) < 0.16) return false;
+    // Exclude standalone top-left ear # banner above Column 4 start
+    if (normX0(l) < 0.25 && l.bbox!.y1 <= col4TopY) return false;
+    return true;
+  });
+
   const build4Col = (): OcrRabbitDraft | null => {
+    if (bodyLines4.length < 5) return null;
+    const bucketText = makeBucketReader(bodyLines4);
     const root = parseRabbitBlock(bucketText(0, 0.25, 0, 1), 'unknown', globalBreed);
     if (!root.breederName && globalBreeder) root.breederName = globalBreeder;
 
@@ -811,8 +902,8 @@ function trySpatialPedigreeParse(
   };
 
   const hasSubjectInHeader =
-    headerLines.length >= 2 &&
-    /(?:name|ear\s*(?:no|#)|tattoo|dob|born|breed|variety|color)/i.test(headerText);
+    headerLines3.length >= 2 &&
+    /(?:name\s*:|ear\s*(?:no|#)|tattoo\s*:|dob\s*:|born\s*:|variety\s*:|color\s*:)/i.test(headerText3);
 
   const c3 = build3Col();
   const c4 = build4Col();
@@ -927,6 +1018,66 @@ function parseLabeledPedigree(rawText: string): {
   };
 }
 
+/**
+ * Breadth-first sequential block parser for raw text copied from Evans Software Rabbit Register V15
+ * (and similar 2-, 3-, or 4-generation PDFs that emit 3, 7, or 15 unlabeled rabbit cards in BFS order:
+ * Root, S, D, SS, SD, DS, DD, SSS..DDD).
+ */
+function trySequentialBlockPedigreeParse(rawText: string): OcrRabbitDraft | null {
+  const lines = rawText
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const earAnchorIndices: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^(?:ear\s*(?:no\.?|num\.?|id|#)|tattoo)\s*[:#-]/i.test(lines[i])) {
+      earAnchorIndices.push(i);
+    }
+  }
+  if (![3, 7, 15].includes(earAnchorIndices.length)) return null;
+
+  const isMetadataOrBoilerplate = (line: string) =>
+    /^(?:ear\s*(?:no|#|id)|tattoo|reg\.?\s*#|weight|wt\.?|gc\s*#|legs|dob|born|sex|gender|phone|email|signed|printed\s+by|generated\s+by|i\s+hereby|pedigree\s+is\s+correct|of\s+my\s+knowledge|http|www\.)\b/i.test(line) ||
+    /\bpedigree\s*$/i.test(line);
+
+  const blockStarts: number[] = [];
+  for (let k = 0; k < earAnchorIndices.length; k++) {
+    const anchor = earAnchorIndices[k];
+    const minStart = k === 0 ? 0 : earAnchorIndices[k - 1] + 1;
+    let start = anchor;
+    // Walk back up to 2 non-metadata lines (Name + optional Variety line)
+    for (let step = 1; step <= 2; step++) {
+      const idx = anchor - step;
+      if (idx < minStart) break;
+      if (isMetadataOrBoilerplate(lines[idx])) break;
+      start = idx;
+    }
+    blockStarts.push(start);
+  }
+
+  const globalBreed = detectBreed(rawText);
+  const globalBreeder = detectBreederName(rawText);
+
+  const nodes: OcrRabbitDraft[] = blockStarts.map((start, k) => {
+    const end = k + 1 < blockStarts.length ? blockStarts[k + 1] : lines.length;
+    const defaultSex: Sex = k === 0 ? 'unknown' : k % 2 === 1 ? 'buck' : 'doe';
+    return parseRabbitBlock(lines.slice(start, end).join('\n'), defaultSex, globalBreed);
+  });
+
+  for (let i = 0; i < nodes.length; i++) {
+    const sireIdx = 2 * i + 1;
+    const damIdx = 2 * i + 2;
+    if (sireIdx < nodes.length) nodes[i].sire = nodes[sireIdx];
+    if (damIdx < nodes.length) nodes[i].dam = nodes[damIdx];
+  }
+
+  const root = nodes[0];
+  if (!root.breederName && globalBreeder) root.breederName = globalBreeder;
+  return countDraftAncestors(root) >= 2 ? root : null;
+}
+
 export function parseOcrPedigree(input: {
   rawText: string;
   lines?: OcrLineInput[];
@@ -969,12 +1120,19 @@ export function parseOcrPedigree(input: {
   const spatial = input.lines ? trySpatialPedigreeParse(input.lines, input.imageSize) : null;
   const spatialAncestors = countDraftAncestors(spatial);
 
+  // 3. Try breadth-first sequential block layout (e.g., raw text from Evans Rabbit Register V15 PDFs)
+  const sequential = labeledAncestors === 0 && spatialAncestors === 0 ? trySequentialBlockPedigreeParse(cleanedText) : null;
+  const sequentialAncestors = countDraftAncestors(sequential);
+
   let chosen: OcrRabbitDraft;
   let detectedMode: OcrParseResult['detectedMode'];
 
   if (spatial && spatialAncestors > labeledAncestors) {
     chosen = spatial;
     detectedMode = 'spatial_pedigree';
+  } else if (sequential && sequentialAncestors > labeledAncestors) {
+    chosen = sequential;
+    detectedMode = 'labeled_pedigree';
   } else {
     chosen = labeled.pedigree;
     detectedMode = labeled.mode;
