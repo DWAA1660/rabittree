@@ -1,8 +1,49 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
-import { showCreateSchema, type UpcomingShow } from '@rabbittree/shared';
+import multer from 'multer';
+import { showCreateSchema, type ShowEntryItem, type UpcomingShow, type UpcomingShowType } from '@rabbittree/shared';
 import type { DB } from '../db.js';
+import { config } from '../config.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
 import { mapShow } from '../mappers.js';
+
+const showPhotoUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      fs.mkdirSync(config.uploadsDir, { recursive: true });
+      cb(null, config.uploadsDir);
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '.jpg') || '.jpg';
+      cb(null, `show-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
+    },
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+const VALID_SHOW_TYPES = new Set<UpcomingShowType>([
+  'arba_all_breed',
+  'double_show',
+  'specialty',
+  'convention',
+  'county_fair',
+  'youth_4h',
+]);
+
+function normalizeShowTypes(rawTypes: any, fallbackType?: any): UpcomingShowType[] {
+  const list: UpcomingShowType[] = [];
+  if (Array.isArray(rawTypes)) {
+    for (const t of rawTypes) {
+      if (VALID_SHOW_TYPES.has(t)) list.push(t);
+    }
+  }
+  if (list.length === 0) {
+    const fb = VALID_SHOW_TYPES.has(fallbackType) ? (fallbackType as UpcomingShowType) : 'arba_all_breed';
+    list.push(fb);
+  }
+  return Array.from(new Set(list));
+}
 
 function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 3958.8; // Earth radius in miles
@@ -22,7 +63,13 @@ export function createShowsRouter(db: DB): Router {
   // ==========================
   // UPCOMING COMMUNITY SHOWS & NEARBY SHOW FINDER
   // ==========================
-  const hydrateUpcomingShows = (rows: any[], uid: string, originLat: number | null, originLon: number | null): UpcomingShow[] => {
+  const hydrateUpcomingShows = (
+    rows: any[],
+    uid: string,
+    originLat: number | null,
+    originLon: number | null,
+    originLabel = ''
+  ): UpcomingShow[] => {
     const rsvpStmt = db.prepare(`
       SELECT sr.*, s.name as rabbitry_name, s.slug as rabbitry_slug
       FROM show_rsvps sr
@@ -30,6 +77,9 @@ export function createShowsRouter(db: DB): Router {
       WHERE sr.show_id = ?
       ORDER BY CASE sr.status WHEN 'going' THEN 0 ELSE 1 END, sr.created_at ASC
     `);
+    const myEntriesCountStmt = db.prepare(
+      'SELECT COUNT(*) as c FROM show_entries WHERE show_id = ? AND user_id = ?'
+    );
 
     return rows.map((row) => {
       let sanctionedBreeds: string[] = [];
@@ -37,6 +87,13 @@ export function createShowsRouter(db: DB): Router {
         sanctionedBreeds = JSON.parse(row.sanctioned_breeds_json || '[]');
       } catch {
         sanctionedBreeds = [];
+      }
+
+      let parsedShowTypes: UpcomingShowType[] = [];
+      try {
+        parsedShowTypes = normalizeShowTypes(JSON.parse(row.show_types_json || '[]'), row.show_type);
+      } catch {
+        parsedShowTypes = normalizeShowTypes([], row.show_type);
       }
 
       const rsvps = rsvpStmt.all(row.id) as any[];
@@ -56,6 +113,8 @@ export function createShowsRouter(db: DB): Router {
         };
       });
 
+      const myEntriesCount = Number((myEntriesCountStmt.get(row.id, uid) as any)?.c || 0);
+
       const showLat = row.lat !== null && row.lat !== undefined ? Number(row.lat) : null;
       const showLon = row.lon !== null && row.lon !== undefined ? Number(row.lon) : null;
       const distanceMiles =
@@ -71,9 +130,13 @@ export function createShowsRouter(db: DB): Router {
         hostOwnerName: row.host_owner_name || '',
         title: row.title,
         clubName: row.club_name || '',
-        showType: row.show_type || 'arba_all_breed',
+        showType: parsedShowTypes[0] || 'arba_all_breed',
+        showTypes: parsedShowTypes,
         startDate: row.start_date,
+        startTime: row.start_time || '',
         endDate: row.end_date || null,
+        endTime: row.end_time || '',
+        photoUrl: row.photo_url || null,
         city: row.city,
         venueName: row.venue_name || '',
         address: row.address || '',
@@ -89,7 +152,9 @@ export function createShowsRouter(db: DB): Router {
         attendeesCount,
         interestedCount,
         myRsvp,
+        myEntriesCount,
         distanceMiles,
+        distanceOriginLabel: distanceMiles !== null ? originLabel : undefined,
         attendees,
         createdAt: row.created_at,
       };
@@ -107,8 +172,21 @@ export function createShowsRouter(db: DB): Router {
     const lon = req.query.lon !== undefined && req.query.lon !== '' ? Number(req.query.lon) : null;
     const radiusMiles = req.query.radiusMiles ? Number(req.query.radiusMiles) : null;
 
-    const originLat = lat !== null && Number.isFinite(lat) ? lat : null;
-    const originLon = lon !== null && Number.isFinite(lon) ? lon : null;
+    let originLat = lat !== null && Number.isFinite(lat) ? lat : null;
+    let originLon = lon !== null && Number.isFinite(lon) ? lon : null;
+    let originLabel = 'search location';
+
+    // Automatically compute distance from the logged-in user's own rabbitry location when no search location is set
+    if (originLat === null || originLon === null) {
+      const me = db
+        .prepare('SELECT location, location_lat, location_lon FROM rabbitry_settings WHERE user_id = ?')
+        .get(uid) as any;
+      if (me?.location_lat != null && me?.location_lon != null) {
+        originLat = Number(me.location_lat);
+        originLon = Number(me.location_lon);
+        originLabel = me.location ? `your town (${me.location})` : 'your location';
+      }
+    }
 
     const today = new Date().toISOString().slice(0, 10);
     const rows = db.prepare(`
@@ -120,7 +198,7 @@ export function createShowsRouter(db: DB): Router {
       LIMIT 200
     `).all(...(includePast ? [] : [today]));
 
-    let shows = hydrateUpcomingShows(rows, uid, originLat, originLon);
+    let shows = hydrateUpcomingShows(rows, uid, originLat, originLon, originLabel);
 
     if (onlyMine) {
       shows = shows.filter((sh) => sh.userId === uid || sh.myRsvp !== null);
@@ -187,27 +265,66 @@ export function createShowsRouter(db: DB): Router {
 
     const lat = b.lat !== undefined && b.lat !== null && b.lat !== '' ? Number(b.lat) : null;
     const lon = b.lon !== undefined && b.lon !== null && b.lon !== '' ? Number(b.lon) : null;
+    const validLat = lat !== null && Number.isFinite(lat) ? lat : null;
+    const validLon = lon !== null && Number.isFinite(lon) ? lon : null;
+
+    // Duplicate prevention: detect if a show on the same start date is already posted in the same town / within 30 miles
+    if (!b.forceCreate) {
+      const sameDayRows = db.prepare(`
+        SELECT u.*, s.name as host_rabbitry_name, s.slug as host_slug, s.owner_name as host_owner_name
+        FROM upcoming_shows u
+        LEFT JOIN rabbitry_settings s ON s.user_id = u.user_id
+        WHERE u.start_date = ?
+      `).all(startDate) as any[];
+
+      const normCity = city.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const normTitle = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const dup = sameDayRows.find((r) => {
+        const rCity = String(r.city || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const rTitle = String(r.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (rCity && normCity && rCity === normCity) return true;
+        if (rTitle && normTitle && (rTitle === normTitle || rTitle.includes(normTitle) || normTitle.includes(rTitle))) return true;
+        if (validLat !== null && validLon !== null && r.lat != null && r.lon != null) {
+          return haversineMiles(validLat, validLon, Number(r.lat), Number(r.lon)) <= 30;
+        }
+        return false;
+      });
+      if (dup) {
+        res.status(409).json({
+          error: 'A show on this date near this town is already posted. Click RSVP on the existing show instead of posting a duplicate.',
+          duplicateShow: hydrateUpcomingShows([dup], uid, validLat, validLon)[0],
+        });
+        return;
+      }
+    }
+
+    const showTypes = normalizeShowTypes(b.showTypes, b.showType);
+    const startTime = String(b.startTime || '').trim().slice(0, 20);
+    const endTime = String(b.endTime || '').trim().slice(0, 20);
 
     db.prepare(`
       INSERT INTO upcoming_shows (
-        id, user_id, title, club_name, show_type, start_date, end_date,
+        id, user_id, title, club_name, show_type, show_types_json, start_date, start_time, end_date, end_time,
         city, venue_name, address, lat, lon, sanctioned_breeds_json,
         entry_deadline, entry_fee_text, secretary_name, secretary_email,
         catalog_url, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       uid,
       title.slice(0, 140),
       String(b.clubName || '').trim().slice(0, 120),
-      String(b.showType || 'arba_all_breed'),
+      showTypes[0],
+      JSON.stringify(showTypes),
       startDate,
+      startTime,
       endDate,
+      endTime,
       city.slice(0, 120),
       String(b.venueName || '').trim().slice(0, 160),
       String(b.address || '').trim().slice(0, 240),
-      Number.isFinite(lat) ? lat : null,
-      Number.isFinite(lon) ? lon : null,
+      validLat,
+      validLon,
       JSON.stringify(sanctionedBreeds),
       b.entryDeadline ? String(b.entryDeadline).trim() : null,
       String(b.entryFeeText || '').trim().slice(0, 80),
@@ -257,9 +374,13 @@ export function createShowsRouter(db: DB): Router {
     const lat = b.lat !== undefined ? (b.lat !== null && b.lat !== '' ? Number(b.lat) : null) : existing.lat;
     const lon = b.lon !== undefined ? (b.lon !== null && b.lon !== '' ? Number(b.lon) : null) : existing.lon;
 
+    const showTypes = b.showTypes !== undefined || b.showType !== undefined
+      ? normalizeShowTypes(b.showTypes, b.showType ?? existing.show_type)
+      : normalizeShowTypes(JSON.parse(existing.show_types_json || '[]'), existing.show_type);
+
     db.prepare(`
       UPDATE upcoming_shows SET
-        title = ?, club_name = ?, show_type = ?, start_date = ?, end_date = ?,
+        title = ?, club_name = ?, show_type = ?, show_types_json = ?, start_date = ?, start_time = ?, end_date = ?, end_time = ?,
         city = ?, venue_name = ?, address = ?, lat = ?, lon = ?,
         sanctioned_breeds_json = ?, entry_deadline = ?, entry_fee_text = ?,
         secretary_name = ?, secretary_email = ?, catalog_url = ?, notes = ?
@@ -267,9 +388,12 @@ export function createShowsRouter(db: DB): Router {
     `).run(
       b.title ?? existing.title,
       b.clubName ?? existing.club_name,
-      b.showType ?? existing.show_type,
+      showTypes[0],
+      JSON.stringify(showTypes),
       nextStart,
+      b.startTime !== undefined ? String(b.startTime || '').trim().slice(0, 20) : (existing.start_time || ''),
       nextEnd,
+      b.endTime !== undefined ? String(b.endTime || '').trim().slice(0, 20) : (existing.end_time || ''),
       b.city ?? existing.city,
       b.venueName ?? existing.venue_name,
       b.address ?? existing.address,
@@ -292,6 +416,146 @@ export function createShowsRouter(db: DB): Router {
       WHERE u.id = ?
     `).get(existing.id);
     res.json(hydrateUpcomingShows([row], uid, null, null)[0]);
+  });
+
+  // Upload show flyer / banner photo
+  router.post('/shows/upcoming/:id/photo', showPhotoUpload.any(), (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT id FROM upcoming_shows WHERE id = ? AND user_id = ?').get(req.params.id, uid);
+    if (!existing) {
+      res.status(404).json({ error: 'Upcoming show not found' });
+      return;
+    }
+    const files = (req.files as Express.Multer.File[] | undefined) || [];
+    const file = files[0] || (req as any).file;
+    if (!file) {
+      res.status(400).json({ error: 'Show photo file is required' });
+      return;
+    }
+    const photoUrl = `/uploads/${file.filename}`;
+    db.prepare('UPDATE upcoming_shows SET photo_url = ? WHERE id = ? AND user_id = ?').run(photoUrl, req.params.id, uid);
+    res.json({ photoUrl });
+  });
+
+  // ==========================
+  // PRIVATE PER-USER SHOW ENTRY LISTS (printable per-show rabbit/cavy lists)
+  // ==========================
+  router.get('/shows/entries', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const showId = req.query.showId ? String(req.query.showId) : null;
+    const rows = db.prepare(`
+      SELECT e.*, r.prefix, r.name as rabbit_name, r.species, r.tattoo, r.breed, r.variety, r.sex, r.weight_grams
+      FROM show_entries e
+      JOIN rabbits r ON r.id = e.rabbit_id AND r.user_id = ?
+      WHERE e.user_id = ? ${showId ? 'AND e.show_id = ?' : ''}
+      ORDER BY e.created_at ASC
+    `).all(...(showId ? [uid, uid, showId] : [uid, uid])) as any[];
+
+    const items: ShowEntryItem[] = rows.map((row) => ({
+      id: row.id,
+      showId: row.show_id,
+      userId: row.user_id,
+      rabbitId: row.rabbit_id,
+      rabbitName: row.rabbit_name,
+      prefix: row.prefix || '',
+      species: row.species === 'cavy' ? 'cavy' : 'rabbit',
+      tattoo: row.tattoo || '',
+      breed: row.breed || '',
+      variety: row.variety || '',
+      sex: row.sex || 'unknown',
+      weightGrams: row.weight_grams !== null && row.weight_grams !== undefined ? Number(row.weight_grams) : null,
+      entryClass: row.entry_class || '',
+      notes: row.notes || '',
+      createdAt: row.created_at,
+    }));
+    res.json(items);
+  });
+
+  router.post('/shows/upcoming/:id/entries', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const show = db.prepare('SELECT id FROM upcoming_shows WHERE id = ?').get(req.params.id);
+    if (!show) {
+      res.status(404).json({ error: 'Upcoming show not found' });
+      return;
+    }
+    const b = req.body || {};
+    const rabbitIds: string[] = Array.isArray(b.rabbitIds)
+      ? b.rabbitIds.map(String).filter(Boolean)
+      : b.rabbitId
+        ? [String(b.rabbitId)]
+        : [];
+    if (rabbitIds.length === 0) {
+      res.status(400).json({ error: 'At least one rabbitId is required' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const checkRab = db.prepare('SELECT id FROM rabbits WHERE id = ? AND user_id = ?');
+    const insert = db.prepare(`
+      INSERT OR IGNORE INTO show_entries (id, show_id, user_id, rabbit_id, entry_class, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const rid of rabbitIds) {
+      if (!checkRab.get(rid, uid)) continue;
+      insert.run(
+        newId('sen'),
+        req.params.id,
+        uid,
+        rid,
+        String(b.entryClass || '').trim().slice(0, 60),
+        String(b.notes || '').trim().slice(0, 300),
+        now
+      );
+    }
+
+    // Also sync RSVP bringing_count if user already RSVP'd Going
+    const countRow = db
+      .prepare('SELECT COUNT(*) as c FROM show_entries WHERE show_id = ? AND user_id = ?')
+      .get(req.params.id, uid) as any;
+    db.prepare('UPDATE show_rsvps SET bringing_count = ? WHERE show_id = ? AND user_id = ?').run(
+      Number(countRow?.c || 0),
+      req.params.id,
+      uid
+    );
+
+    res.status(201).json({ ok: true, count: Number(countRow?.c || 0) });
+  });
+
+  router.put('/shows/entries/:entryId', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT * FROM show_entries WHERE id = ? AND user_id = ?').get(req.params.entryId, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Show entry not found' });
+      return;
+    }
+    const b = req.body || {};
+    db.prepare('UPDATE show_entries SET entry_class = ?, notes = ? WHERE id = ? AND user_id = ?').run(
+      b.entryClass !== undefined ? String(b.entryClass).trim().slice(0, 60) : existing.entry_class,
+      b.notes !== undefined ? String(b.notes).trim().slice(0, 300) : existing.notes,
+      existing.id,
+      uid
+    );
+    res.json({ ok: true });
+  });
+
+  router.delete('/shows/entries/:entryId', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const existing = db.prepare('SELECT show_id FROM show_entries WHERE id = ? AND user_id = ?').get(req.params.entryId, uid) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Show entry not found' });
+      return;
+    }
+    db.prepare('DELETE FROM show_entries WHERE id = ? AND user_id = ?').run(req.params.entryId, uid);
+    const countRow = db
+      .prepare('SELECT COUNT(*) as c FROM show_entries WHERE show_id = ? AND user_id = ?')
+      .get(existing.show_id, uid) as any;
+    db.prepare('UPDATE show_rsvps SET bringing_count = ? WHERE show_id = ? AND user_id = ?').run(
+      Number(countRow?.c || 0),
+      existing.show_id,
+      uid
+    );
+    res.json({ ok: true });
   });
 
   router.delete('/shows/upcoming/:id', (req: AuthRequest, res) => {

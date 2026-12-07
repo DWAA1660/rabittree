@@ -607,6 +607,18 @@ export function runMigrations(db: DB, dbPath?: string): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_pellet_logs_rabbit ON pellet_logs(rabbit_id, recorded_at ASC, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS show_entries (
+      id TEXT PRIMARY KEY,
+      show_id TEXT NOT NULL REFERENCES upcoming_shows(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      rabbit_id TEXT NOT NULL REFERENCES rabbits(id) ON DELETE CASCADE,
+      entry_class TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(show_id, user_id, rabbit_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_show_entries_user_show ON show_entries(user_id, show_id);
   `);
 
   // Safe additive column migrations for existing databases
@@ -637,6 +649,10 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('public_inquiries', 'rabbit_id', 'TEXT');
   ensureColumn('route_reservations', 'pickup_city', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('pickup_handoffs', 'task_id', 'TEXT REFERENCES tasks(id) ON DELETE SET NULL');
+  ensureColumn('upcoming_shows', 'show_types_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn('upcoming_shows', 'start_time', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('upcoming_shows', 'end_time', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('upcoming_shows', 'photo_url', 'TEXT');
 
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_rt_number ON rabbitry_settings(rabbitree_number);');
 

@@ -4,14 +4,19 @@ import {
   AlertCircle,
   Award,
   Calendar,
+  Camera,
   CheckCircle2,
+  ClipboardList,
+  Clock,
   Compass,
   ExternalLink,
+  Lock,
   Mail,
   MapPin,
   Navigation,
   Pencil,
   Plus,
+  Printer,
   Search,
   Star,
   Trash2,
@@ -21,16 +26,18 @@ import {
 } from 'lucide-react';
 import {
   ARBA_BREEDS,
+  formatSexLabel,
+  formatWeight,
   SHOW_PLACEMENTS,
   type Rabbit,
+  type ShowEntryItem,
   type ShowRecord,
   type UpcomingShow,
   type UpcomingShowType,
 } from '@rabbittree/shared';
-import { apiFetch } from '../lib/api';
+import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
-import { FlightDateRangePicker } from '../components/FlightDateRangePicker';
 
 interface ShowsResponse {
   records: ShowRecord[];
@@ -63,8 +70,13 @@ const DISTANCE_OPTIONS = [
 ];
 
 export function ShowsPage() {
-  const { user } = useAuth();
-  const [tab, setTab] = useState<'upcoming' | 'results'>('upcoming');
+  const { user, settings } = useAuth();
+  const [tab, setTab] = useState<'upcoming' | 'entries' | 'results'>('upcoming');
+
+  // Private per-show entry lists state
+  const [myEntries, setMyEntries] = useState<ShowEntryItem[]>([]);
+  const [selectedEntryShowId, setSelectedEntryShowId] = useState<string>('');
+  const [entrySearch, setEntrySearch] = useState('');
 
   // Past results & GC tracker state
   const [data, setData] = useState<ShowsResponse>({ records: [], gcTracker: [] });
@@ -105,13 +117,18 @@ export function ShowsPage() {
   const [showPostModal, setShowPostModal] = useState(false);
   const [editingUpcomingId, setEditingUpcomingId] = useState<string | null>(null);
   const [postError, setPostError] = useState('');
+  const [duplicateCandidate, setDuplicateCandidate] = useState<UpcomingShow | null>(null);
+  const [showPhotoFile, setShowPhotoFile] = useState<File | null>(null);
+  const [showPhotoPreview, setShowPhotoPreview] = useState<string | null>(null);
   const [breedPickerVal, setBreedPickerVal] = useState('');
   const [postForm, setPostForm] = useState({
     title: '',
     clubName: '',
-    showType: 'arba_all_breed' as UpcomingShowType,
+    showTypes: ['arba_all_breed'] as UpcomingShowType[],
     startDate: new Date().toISOString().slice(0, 10),
+    startTime: '08:30',
     endDate: '',
+    endTime: '',
     city: '',
     cityVerified: false,
     cityLat: null as number | null,
@@ -140,6 +157,15 @@ export function ShowsPage() {
     if (r.length && !form.rabbitId) setForm((f) => ({ ...f, rabbitId: r[0].id }));
   }
 
+  async function loadMyEntries() {
+    try {
+      const list = await apiFetch<ShowEntryItem[]>('/shows/entries');
+      setMyEntries(list);
+    } catch {
+      setMyEntries([]);
+    }
+  }
+
   async function loadUpcoming() {
     const qs = new URLSearchParams();
     if (searchQ.trim()) qs.set('q', searchQ.trim());
@@ -152,14 +178,19 @@ export function ShowsPage() {
       if (radiusMiles) qs.set('radiusMiles', radiusMiles);
       qs.set('sort', sortBy);
     } else {
-      qs.set('sort', 'date');
+      qs.set('sort', sortBy);
     }
     const list = await apiFetch<UpcomingShow[]>(`/shows/upcoming?${qs.toString()}`);
     setUpcomingShows(list);
+    if (!selectedEntryShowId && list.length > 0) {
+      const firstGoing = list.find((s) => s.myRsvp === 'going') || list[0];
+      setSelectedEntryShowId(firstGoing.id);
+    }
   }
 
   useEffect(() => {
     loadResults();
+    loadMyEntries();
   }, []);
 
   useEffect(() => {
@@ -205,12 +236,17 @@ export function ShowsPage() {
     const today = new Date().toISOString().slice(0, 10);
     setEditingUpcomingId(null);
     setPostError('');
+    setDuplicateCandidate(null);
+    setShowPhotoFile(null);
+    setShowPhotoPreview(null);
     setPostForm({
       title: '',
       clubName: '',
-      showType: 'arba_all_breed',
+      showTypes: ['arba_all_breed'],
       startDate: today,
+      startTime: '08:30',
       endDate: '',
+      endTime: '',
       city: '',
       cityVerified: false,
       cityLat: null,
@@ -234,12 +270,17 @@ export function ShowsPage() {
   function openEditUpcomingModal(sh: UpcomingShow) {
     setEditingUpcomingId(sh.id);
     setPostError('');
+    setDuplicateCandidate(null);
+    setShowPhotoFile(null);
+    setShowPhotoPreview(sh.photoUrl ? apiUrl(sh.photoUrl) : null);
     setPostForm({
       title: sh.title,
       clubName: sh.clubName,
-      showType: sh.showType,
+      showTypes: sh.showTypes?.length ? sh.showTypes : [sh.showType],
       startDate: sh.startDate,
+      startTime: sh.startTime || '',
       endDate: sh.endDate || '',
+      endTime: sh.endTime || '',
       city: sh.city,
       cityVerified: true,
       cityLat: sh.lat,
@@ -260,12 +301,23 @@ export function ShowsPage() {
     setShowPostModal(true);
   }
 
-  async function handleSaveUpcomingShow(e: React.FormEvent) {
-    e.preventDefault();
+  function toggleShowType(t: UpcomingShowType) {
+    setPostForm((f) => {
+      const exists = f.showTypes.includes(t);
+      if (exists && f.showTypes.length === 1) return f; // keep at least 1 selected
+      return {
+        ...f,
+        showTypes: exists ? f.showTypes.filter((x) => x !== t) : [...f.showTypes, t],
+      };
+    });
+  }
+
+  async function submitUpcomingShow(forceCreate = false) {
     setPostError('');
+    setDuplicateCandidate(null);
 
     if (!postForm.cityVerified || !postForm.city.trim()) {
-      setPostError('Please search and click a verified Town / City so breeders can filter by distance.');
+      setPostError('Please search and click a verified Town / City so breeders can see distance from their location.');
       return;
     }
     if (postForm.endDate && postForm.endDate < postForm.startDate) {
@@ -278,9 +330,12 @@ export function ShowsPage() {
     const payload = {
       title: postForm.title.trim(),
       clubName: postForm.clubName.trim(),
-      showType: postForm.showType,
+      showType: postForm.showTypes[0] || 'arba_all_breed',
+      showTypes: postForm.showTypes,
       startDate: postForm.startDate,
+      startTime: postForm.startTime.trim(),
       endDate: postForm.endDate || null,
+      endTime: postForm.endTime.trim(),
       city: postForm.city.trim(),
       venueName: postForm.venueName.trim(),
       address: postForm.address.trim(),
@@ -293,20 +348,148 @@ export function ShowsPage() {
       secretaryEmail: postForm.secretaryEmail.trim(),
       catalogUrl: postForm.catalogUrl.trim(),
       notes: postForm.notes.trim(),
+      forceCreate,
     };
 
     try {
+      let savedShow: UpcomingShow;
       if (editingUpcomingId) {
-        await apiFetch(`/shows/upcoming/${editingUpcomingId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        savedShow = await apiFetch<UpcomingShow>(`/shows/upcoming/${editingUpcomingId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
       } else {
-        await apiFetch('/shows/upcoming', { method: 'POST', body: JSON.stringify(payload) });
+        const token = localStorage.getItem('rabbittree_token');
+        const resp = await fetch(apiUrl('/api/v1/shows/upcoming'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+        const body = await resp.json().catch(() => ({}));
+        if (resp.status === 409 && body?.duplicateShow) {
+          setDuplicateCandidate(body.duplicateShow);
+          setPostError(body.error || 'A similar show is already posted.');
+          return;
+        }
+        if (!resp.ok) {
+          throw new Error(body?.error || 'Could not save upcoming show');
+        }
+        savedShow = body as UpcomingShow;
       }
+
+      if (showPhotoFile && savedShow?.id) {
+        const fd = new FormData();
+        fd.append('photo', showPhotoFile);
+        await apiFetch(`/shows/upcoming/${savedShow.id}/photo`, { method: 'POST', body: fd });
+      }
+
       setShowPostModal(false);
       setEditingUpcomingId(null);
+      setShowPhotoFile(null);
+      setShowPhotoPreview(null);
       loadUpcoming();
     } catch (err: any) {
       setPostError(err.message || 'Could not save upcoming show');
     }
+  }
+
+  async function handleSaveUpcomingShow(e: React.FormEvent) {
+    e.preventDefault();
+    await submitUpcomingShow(false);
+  }
+
+  async function toggleRabbitForShow(showId: string, rabbitId: string) {
+    const existing = myEntries.find((e) => e.showId === showId && e.rabbitId === rabbitId);
+    if (existing) {
+      await apiFetch(`/shows/entries/${existing.id}`, { method: 'DELETE' });
+    } else {
+      await apiFetch(`/shows/upcoming/${showId}/entries`, {
+        method: 'POST',
+        body: JSON.stringify({ rabbitId }),
+      });
+    }
+    await Promise.all([loadMyEntries(), loadUpcoming()]);
+  }
+
+  async function updateShowEntryField(entryId: string, patch: { entryClass?: string; notes?: string }) {
+    setMyEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, ...patch } : e)));
+    await apiFetch(`/shows/entries/${entryId}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  function printShowEntryList(show: UpcomingShow, entries: ShowEntryItem[]) {
+    const win = window.open('', '_blank', 'width=900,height=720');
+    if (!win) return;
+    const esc = (s: string) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    const rowsHtml = entries
+      .map(
+        (e, idx) => `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${esc(`${e.prefix ? `${e.prefix} ` : ''}${e.rabbitName}`)}</strong></td>
+          <td style="font-family:monospace;">${esc(e.tattoo || '—')}</td>
+          <td>${esc(e.breed || '—')}</td>
+          <td>${esc(e.variety || '—')}</td>
+          <td>${esc(formatSexLabel(e.sex, e.species))}</td>
+          <td>${esc(formatWeight(e.weightGrams, settings?.weightUnit))}</td>
+          <td>${esc(e.entryClass || '—')}</td>
+          <td>${esc(e.notes || '')}</td>
+          <td style="text-align:center;">☐</td>
+        </tr>`
+      )
+      .join('');
+
+    win.document.write(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Show Entry List — ${esc(show.title)}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color: #111827; padding: 24px; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  .meta { font-size: 12px; color: #4B5563; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid #D1D5DB; padding: 6px 8px; text-align: left; }
+  th { background: #F3F4F6; font-weight: 700; }
+  @media print { body { padding: 0; } }
+</style>
+</head>
+<body>
+  <h1>${esc(show.title)} — Private Show Entry List</h1>
+  <div class="meta">
+    <strong>Date:</strong> ${esc(show.startDate)}${show.startTime ? ` at ${esc(show.startTime)} (1st show)` : ''}${show.endDate && show.endDate !== show.startDate ? ` – ${esc(show.endDate)}${show.endTime ? ` ${esc(show.endTime)}` : ''}` : ''}<br/>
+    <strong>Location:</strong> ${esc([show.venueName, show.address, show.city].filter(Boolean).join(' • '))}<br/>
+    <strong>Exhibitor:</strong> ${esc(settings?.name || user?.ownerName || '')} • <strong>Total Animals:</strong> ${entries.length}
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Animal</th>
+        <th>Ear # / Tag</th>
+        <th>Breed</th>
+        <th>Variety / Color</th>
+        <th>Sex</th>
+        <th>Weight</th>
+        <th>Class</th>
+        <th>Notes</th>
+        <th>Cooped</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="10">No animals selected for this show.</td></tr>'}</tbody>
+  </table>
+  <script>window.onload = () => window.print();</script>
+</body>
+</html>`);
+    win.document.close();
   }
 
   async function handleDeleteUpcoming(id: string) {
@@ -396,7 +579,7 @@ export function ShowsPage() {
       </div>
 
       {/* Main Tab Switcher */}
-      <div className="inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1 w-full sm:w-auto">
+      <div className="inline-flex flex-wrap bg-white rounded-xl border border-[#E5E2D8] p-1 w-full sm:w-auto gap-1">
         <button
           onClick={() => setTab('upcoming')}
           className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
@@ -404,6 +587,14 @@ export function ShowsPage() {
           }`}
         >
           <Calendar className="w-3.5 h-3.5" /> Upcoming Shows ({upcomingShows.length})
+        </button>
+        <button
+          onClick={() => setTab('entries')}
+          className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+            tab === 'entries' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
+          }`}
+        >
+          <Lock className="w-3.5 h-3.5" /> My Show Entries ({myEntries.length})
         </button>
         <button
           onClick={() => setTab('results')}
@@ -596,14 +787,32 @@ export function ShowsPage() {
                     className="bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col justify-between space-y-4 shadow-2xs"
                   >
                     <div className="space-y-2.5">
+                      {sh.photoUrl && (
+                        <div className="rounded-xl overflow-hidden border border-stone-200 bg-stone-50 max-h-48">
+                          <img
+                            src={apiUrl(sh.photoUrl)}
+                            alt={sh.title}
+                            className="w-full h-44 object-cover"
+                          />
+                        </div>
+                      )}
+
                       {/* Badges + Edit/Delete */}
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${meta.color}`}>
-                            {meta.label}
-                          </span>
+                          {(sh.showTypes?.length ? sh.showTypes : [sh.showType]).map((st) => {
+                            const stMeta = SHOW_TYPE_META[st] || meta;
+                            return (
+                              <span key={st} className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${stMeta.color}`}>
+                                {stMeta.label}
+                              </span>
+                            );
+                          })}
                           {sh.distanceMiles !== null && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900"
+                              title={sh.distanceOriginLabel ? `Distance from ${sh.distanceOriginLabel}` : undefined}
+                            >
                               <Navigation className="w-2.5 h-2.5" /> {sh.distanceMiles} mi away
                             </span>
                           )}
@@ -638,11 +847,13 @@ export function ShowsPage() {
 
                       {/* Date & Venue */}
                       <div className="space-y-1 text-xs text-stone-700">
-                        <div className="flex items-center gap-1.5 font-semibold">
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold">
                           <Calendar className="w-3.5 h-3.5 text-[#1B4332] shrink-0" />
                           <span>
                             {sh.startDate}
+                            {sh.startTime ? ` at ${sh.startTime}` : ''}
                             {sh.endDate && sh.endDate !== sh.startDate ? ` – ${sh.endDate}` : ''}
+                            {sh.endTime ? ` (${sh.endTime})` : ''}
                           </span>
                           {sh.entryDeadline && (
                             <span className="text-[11px] font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full">
@@ -778,12 +989,24 @@ export function ShowsPage() {
                         </button>
                       </div>
 
-                      <Link
-                        to="/deliveries"
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1B4332] hover:underline"
-                      >
-                        <Truck className="w-3.5 h-3.5" /> Plan Show Run →
-                      </Link>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedEntryShowId(sh.id);
+                            setTab('entries');
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1B4332] bg-[#EDF6F0] hover:bg-[#D8F3DC] px-2.5 py-1 rounded-lg cursor-pointer"
+                        >
+                          <ClipboardList className="w-3.5 h-3.5" /> My List ({sh.myEntriesCount || 0})
+                        </button>
+                        <Link
+                          to="/deliveries"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1B4332] hover:underline"
+                        >
+                          <Truck className="w-3.5 h-3.5" /> Show Run →
+                        </Link>
+                      </div>
                     </div>
                   </div>
                 );
@@ -793,7 +1016,224 @@ export function ShowsPage() {
         </div>
       )}
 
-      {/* TAB 2: MY SHOW RESULTS & ARBA GRAND CHAMPION LEGS */}
+      {/* TAB 2: PRIVATE PER-USER SHOW ENTRY LISTS */}
+      {tab === 'entries' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-lg text-[#1C241E] flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[#1B4332]" /> My Private Show Entry Lists
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Private to your account — choose which specific rabbits or guinea pigs you&apos;re bringing to each show and print a simple checklist.
+                </p>
+              </div>
+              {(() => {
+                const activeShow = upcomingShows.find((s) => s.id === selectedEntryShowId);
+                const showEntries = myEntries.filter((e) => e.showId === selectedEntryShowId);
+                return activeShow ? (
+                  <button
+                    type="button"
+                    onClick={() => printShowEntryList(activeShow, showEntries)}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    <Printer className="w-4 h-4" /> Print Show List ({showEntries.length})
+                  </button>
+                ) : null;
+              })()}
+            </div>
+
+            {upcomingShows.length === 0 ? (
+              <div className="p-8 text-center text-sm text-stone-500 bg-stone-50 rounded-xl">
+                No upcoming shows posted yet. Post a show or RSVP to an upcoming show first.
+              </div>
+            ) : (
+              <div className="grid lg:grid-cols-12 gap-5">
+                {/* Left: Show Selector */}
+                <div className="lg:col-span-4 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                    Select Show
+                  </div>
+                  <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+                    {upcomingShows.map((sh) => {
+                      const count = myEntries.filter((e) => e.showId === sh.id).length;
+                      const active = sh.id === selectedEntryShowId;
+                      return (
+                        <button
+                          key={sh.id}
+                          type="button"
+                          onClick={() => setSelectedEntryShowId(sh.id)}
+                          className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+                            active
+                              ? 'border-[#1B4332] bg-[#EDF6F0]/60 ring-2 ring-[#1B4332]/15'
+                              : 'border-stone-200 hover:border-stone-400 bg-white'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="font-bold text-xs text-[#1C241E] leading-snug">{sh.title}</div>
+                            <span className="px-2 py-0.5 rounded-full bg-[#1B4332] text-white text-[10px] font-bold shrink-0">
+                              {count}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-stone-500 mt-1">
+                            {sh.startDate} • {sh.city}
+                            {sh.distanceMiles !== null ? ` (${sh.distanceMiles} mi)` : ''}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Right: Selected Show's Animals + Picker */}
+                <div className="lg:col-span-8 space-y-4">
+                  {(() => {
+                    const activeShow = upcomingShows.find((s) => s.id === selectedEntryShowId);
+                    if (!activeShow) return null;
+                    const showEntries = myEntries.filter((e) => e.showId === activeShow.id);
+                    const enteredIds = new Set(showEntries.map((e) => e.rabbitId));
+                    const activeHerd = rabbits.filter((r) => {
+                      if (r.status === 'deceased' || r.status === 'butchered' || r.status === 'sold') return false;
+                      if (!entrySearch.trim()) return true;
+                      const q = entrySearch.trim().toLowerCase();
+                      return (
+                        r.name.toLowerCase().includes(q) ||
+                        r.tattoo.toLowerCase().includes(q) ||
+                        r.breed.toLowerCase().includes(q) ||
+                        r.variety.toLowerCase().includes(q)
+                      );
+                    });
+
+                    return (
+                      <>
+                        {/* Current Show Entry List */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <div className="text-xs font-bold text-[#1C241E]">
+                              Entered for {activeShow.title} ({showEntries.length})
+                            </div>
+                          </div>
+                          {showEntries.length === 0 ? (
+                            <div className="p-4 rounded-xl bg-stone-50 border border-dashed border-stone-200 text-xs text-stone-500">
+                              No rabbits or guinea pigs selected for this show yet. Check animals from your herd below to add them.
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {showEntries.map((entry) => (
+                                <div
+                                  key={entry.id}
+                                  className="p-3 rounded-xl border border-[#DCE8E0] bg-[#FAFDFB] flex flex-col sm:flex-row sm:items-center gap-2.5"
+                                >
+                                  <div className="flex-1 min-w-0">
+                                    <div className="font-bold text-xs text-[#1C241E]">
+                                      {entry.species === 'cavy' ? '🐹 ' : '🐇 '}
+                                      {entry.prefix ? `${entry.prefix} ` : ''}{entry.rabbitName}
+                                      {entry.tattoo && (
+                                        <span className="ml-1.5 font-mono text-[11px] text-stone-500">
+                                          ({entry.tattoo})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-stone-600">
+                                      {entry.breed || '—'} • {entry.variety || '—'} • {formatSexLabel(entry.sex, entry.species)} • {formatWeight(entry.weightGrams, settings?.weightUnit)}
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <select
+                                      value={entry.entryClass}
+                                      onChange={(e) => updateShowEntryField(entry.id, { entryClass: e.target.value })}
+                                      className="px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
+                                    >
+                                      <option value="">Class...</option>
+                                      <option value="Senior Buck">Senior Buck</option>
+                                      <option value="Senior Doe">Senior Doe</option>
+                                      <option value="Intermediate Buck">Intermediate Buck</option>
+                                      <option value="Intermediate Doe">Intermediate Doe</option>
+                                      <option value="Junior Buck">Junior Buck</option>
+                                      <option value="Junior Doe">Junior Doe</option>
+                                      <option value="Senior Boar">Senior Boar</option>
+                                      <option value="Senior Sow">Senior Sow</option>
+                                      <option value="Junior Boar">Junior Boar</option>
+                                      <option value="Junior Sow">Junior Sow</option>
+                                    </select>
+                                    <input
+                                      placeholder="Note (e.g. Open + Youth)"
+                                      value={entry.notes}
+                                      onChange={(e) => updateShowEntryField(entry.id, { notes: e.target.value })}
+                                      className="w-36 px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleRabbitForShow(activeShow.id, entry.rabbitId)}
+                                      className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                      title="Remove from show list"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Add from Herd Picker */}
+                        <div className="pt-3 border-t border-stone-100 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-stone-700">
+                              Pick Rabbits / Guinea Pigs from Your Herd
+                            </span>
+                            <input
+                              value={entrySearch}
+                              onChange={(e) => setEntrySearch(e.target.value)}
+                              placeholder="Filter herd by name, tattoo, breed..."
+                              className="w-full sm:w-56 px-2.5 py-1 rounded-lg border border-stone-300 text-xs"
+                            />
+                          </div>
+                          <div className="grid sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                            {activeHerd.map((r) => {
+                              const checked = enteredIds.has(r.id);
+                              return (
+                                <label
+                                  key={r.id}
+                                  className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition ${
+                                    checked
+                                      ? 'border-[#1B4332] bg-[#EDF6F0]/60'
+                                      : 'border-stone-200 hover:border-stone-400 bg-white'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleRabbitForShow(activeShow.id, r.id)}
+                                    className="accent-[#1B4332]"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-[#1C241E] truncate">
+                                      {r.species === 'cavy' ? '🐹 ' : ''}{r.prefix ? `${r.prefix} ` : ''}{r.name}
+                                      {r.tattoo ? ` (${r.tattoo})` : ''}
+                                    </div>
+                                    <div className="text-[10.5px] text-stone-500 truncate">
+                                      {r.breed} • {r.variety || '—'} • {formatSexLabel(r.sex, r.species)}
+                                    </div>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: MY SHOW RESULTS & ARBA GRAND CHAMPION LEGS */}
       {tab === 'results' && (
         <div className="space-y-6">
           {/* Grand Champion Leg Tracker */}
@@ -1004,31 +1444,77 @@ export function ShowsPage() {
             </div>
 
             {postError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" /> {postError}
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold space-y-2">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" /> {postError}
+                </div>
+                {duplicateCandidate && (
+                  <div className="p-2.5 rounded-lg bg-white border border-amber-200 text-stone-800 space-y-2">
+                    <div className="font-bold text-xs text-[#1C241E]">
+                      Existing Show: {duplicateCandidate.title} ({duplicateCandidate.startDate} • {duplicateCandidate.city})
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await handleRsvp(duplicateCandidate.id, 'going');
+                          setShowPostModal(false);
+                          setDuplicateCandidate(null);
+                          loadUpcoming();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1B4332] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        RSVP Going to Existing Show
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => submitUpcomingShow(true)}
+                        className="px-3 py-1.5 rounded-lg border border-stone-300 bg-stone-50 text-stone-700 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Post Anyway (Different Show)
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             <form onSubmit={handleSaveUpcomingShow} className="space-y-3.5">
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-stone-700 mb-1">Show Title *</label>
                 <input
                   required
-                  placeholder="Show Title * (e.g. Front Range Spring Double Open)"
+                  placeholder="e.g. Front Range Spring Double Open & 4-H"
                   value={postForm.title}
                   onChange={(e) => setPostForm({ ...postForm, title: e.target.value })}
-                  className="sm:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm font-semibold"
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-semibold"
                 />
-                <select
-                  value={postForm.showType}
-                  onChange={(e) => setPostForm({ ...postForm, showType: e.target.value as UpcomingShowType })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                >
-                  {(Object.keys(SHOW_TYPE_META) as UpcomingShowType[]).map((k) => (
-                    <option key={k} value={k}>
-                      {SHOW_TYPE_META[k].label}
-                    </option>
-                  ))}
-                </select>
+              </div>
+
+              {/* Multi-Select Show Types (can select ARBA + 4-H + Specialty at once!) */}
+              <div>
+                <label className="block text-[11px] font-bold text-stone-700 mb-1.5">
+                  Show Type(s) — select all that apply (e.g. ARBA + 4-H)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.keys(SHOW_TYPE_META) as UpcomingShowType[]).map((k) => {
+                    const selected = postForm.showTypes.includes(k);
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => toggleShowType(k)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                          selected
+                            ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                            : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'
+                        }`}
+                      >
+                        {selected ? '✓ ' : ''}{SHOW_TYPE_META[k].label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <input
@@ -1038,14 +1524,92 @@ export function ShowsPage() {
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
 
-              {/* Flight-Style Show Start & End Date Range Picker */}
-              <FlightDateRangePicker
-                departureDate={postForm.startDate}
-                returnDate={postForm.endDate}
-                onChange={({ departureDate, returnDate }) =>
-                  setPostForm((f) => ({ ...f, startDate: departureDate, endDate: returnDate }))
-                }
-              />
+              {/* Start Date & Start Time + End Date & End Time */}
+              <div className="grid sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200">
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-700 mb-1">Start Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={postForm.startDate}
+                      onChange={(e) => setPostForm({ ...postForm, startDate: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-700 mb-1 flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-[#1B4332]" /> Start Time
+                    </label>
+                    <input
+                      type="time"
+                      value={postForm.startTime}
+                      onChange={(e) => setPostForm({ ...postForm, startTime: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                    />
+                    <p className="text-[10.5px] text-stone-500 mt-0.5">
+                      Start time of first show (judging / check-in start)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-700 mb-1">End Date (optional)</label>
+                    <input
+                      type="date"
+                      min={postForm.startDate}
+                      value={postForm.endDate}
+                      onChange={(e) => setPostForm({ ...postForm, endDate: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-700 mb-1 flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-stone-500" /> End Time (optional)
+                    </label>
+                    <input
+                      type="time"
+                      value={postForm.endTime}
+                      onChange={(e) => setPostForm({ ...postForm, endTime: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Optional Show Flyer / Picture */}
+              <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-stone-50 border border-stone-200">
+                {showPhotoPreview ? (
+                  <img
+                    src={showPhotoPreview}
+                    alt="Show flyer preview"
+                    className="w-20 h-16 rounded-lg object-cover border border-stone-300 shrink-0"
+                  />
+                ) : (
+                  <div className="w-20 h-16 rounded-lg bg-white border border-dashed border-stone-300 flex items-center justify-center text-stone-400 shrink-0">
+                    <Camera className="w-5 h-5" />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <div className="text-xs font-bold text-stone-700">Show Flyer or Picture (optional)</div>
+                  <p className="text-[11px] text-stone-500">Upload a show flyer, banner, or fairgrounds photo.</p>
+                </div>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-100 text-xs font-bold text-stone-700 cursor-pointer">
+                  <Camera className="w-3.5 h-3.5" /> {showPhotoPreview ? 'Change Photo' : 'Add Photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      setShowPhotoFile(f);
+                      setShowPhotoPreview(URL.createObjectURL(f));
+                    }}
+                  />
+                </label>
+              </div>
 
               {/* Verified Town & Fairgrounds / Venue Search */}
               <div className="grid sm:grid-cols-2 gap-3">
@@ -1092,12 +1656,13 @@ export function ShowsPage() {
                 </label>
                 <VerifiedPlaceInput
                   kind="address"
+                  allowManual
                   near={postForm.city}
                   nearLat={postForm.cityLat}
                   nearLon={postForm.cityLon}
                   value={postForm.address}
                   verified={postForm.addressVerified}
-                  placeholder="Search fairgrounds, expo center, or street address..."
+                  placeholder="Search fairgrounds, expo center, or type street address..."
                   onChange={(res) =>
                     setPostForm((f) => ({
                       ...f,

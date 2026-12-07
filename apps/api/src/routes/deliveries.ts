@@ -405,10 +405,14 @@ export function createDeliveriesRouter(db: DB): Router {
       ]);
 
       const combined: GeoSuggestion[] = [];
+      const fallbackNearby: GeoSuggestion[] = [];
       const seen = new Set<string>();
+      const seenFallback = new Set<string>();
 
       const pushUnique = (item: GeoSuggestion | null, meta?: { towns: string[]; state: string }) => {
         if (!item || !item.label) return;
+        const key = item.label.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!key) return;
         if (targetTown && targetTown.town) {
           const matches = matchesTargetTown(
             {
@@ -425,10 +429,22 @@ export function createDeliveriesRouter(db: DB): Router {
               nearLon: hasBias ? nearLon : undefined,
             }
           );
-          if (!matches) return;
+          if (!matches) {
+            // Keep same-state venues/fairgrounds within ~35km as a fallback if strict town-limit match finds nothing
+            if (hasBias && Number.isFinite(item.lat) && Number.isFinite(item.lon)) {
+              const distKm = approxDistanceKm(nearLat, nearLon, item.lat, item.lon);
+              const targetState = targetTown.state;
+              const candState = (meta?.state || '').toLowerCase().trim();
+              const stateOk = !targetState || !candState || candState === targetState || item.label.toLowerCase().includes(targetState);
+              if (distKm <= 35 && stateOk && !seenFallback.has(key)) {
+                seenFallback.add(key);
+                fallbackNearby.push(item);
+              }
+            }
+            return;
+          }
         }
-        const key = item.label.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (!key || seen.has(key)) return;
+        if (seen.has(key)) return;
         seen.add(key);
         combined.push(item);
       };
@@ -479,14 +495,17 @@ export function createDeliveriesRouter(db: DB): Router {
         }
       }
 
+      // If strict town-limit filtering found nothing, use same-state venues/fairgrounds within 35km
+      const activeList = combined.length > 0 ? combined : fallbackNearby;
+
       // If we have a town coordinate bias, sort closer venues/streets first!
-      if (kind === 'address' && hasBias && combined.length > 1) {
-        combined.sort(
+      if (kind === 'address' && hasBias && activeList.length > 1) {
+        activeList.sort(
           (a, b) => approxDistanceKm(nearLat, nearLon, a.lat, a.lon) - approxDistanceKm(nearLat, nearLon, b.lat, b.lon)
         );
       }
 
-      const finalResults = combined.slice(0, 8);
+      const finalResults = activeList.slice(0, 8);
       geoCache.set(cacheKey, { ts: Date.now(), results: finalResults });
       res.json(finalResults);
     } catch {

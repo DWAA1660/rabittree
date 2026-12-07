@@ -846,8 +846,12 @@ export interface UpcomingShow {
   title: string;
   clubName: string;
   showType: UpcomingShowType;
+  showTypes: UpcomingShowType[];
   startDate: string;
+  startTime: string;
   endDate: string | null;
+  endTime: string;
+  photoUrl: string | null;
   city: string;
   venueName: string;
   address: string;
@@ -863,7 +867,9 @@ export interface UpcomingShow {
   attendeesCount: number;
   interestedCount: number;
   myRsvp: 'going' | 'interested' | null;
+  myEntriesCount?: number;
   distanceMiles: number | null;
+  distanceOriginLabel?: string;
   attendees: Array<{
     userId: string;
     rabbitryName: string;
@@ -871,5 +877,23 @@ export interface UpcomingShow {
     status: 'going' | 'interested';
     bringingCount: number;
   }>;
+  createdAt: string;
+}
+
+export interface ShowEntryItem {
+  id: string;
+  showId: string;
+  userId: string;
+  rabbitId: string;
+  rabbitName: string;
+  prefix: string;
+  species: Species;
+  tattoo: string;
+  breed: string;
+  variety: string;
+  sex: Sex;
+  weightGrams: number | null;
+  entryClass: string;
+  notes: string;
   createdAt: string;
 }
