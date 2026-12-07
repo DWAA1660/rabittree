@@ -20,14 +20,13 @@ const OVERVIEW_ITEM: NavItem = { to: '/', label: 'Overview', icon: LayoutDashboa
 const NAV_DROPDOWNS: NavDropdownGroup[] = [
   {
     id: 'breeding',
-    title: 'Breeding & Shows',
+    title: 'Breeding',
     icon: Rabbit,
     items: [
       { to: '/rabbits', label: 'Herd', icon: Rabbit },
       { to: '/litters', label: 'Litters', icon: Baby },
       { to: '/pedigrees', label: 'Pedigrees & Genetics', icon: GitFork },
       { to: '/ocr-import', label: 'Import Pedigrees', icon: ScanLine },
-      { to: '/shows', label: 'Shows & Legs', icon: Award },
     ],
   },
   {
@@ -52,6 +51,7 @@ const NAV_DROPDOWNS: NavDropdownGroup[] = [
       { to: '/finances', label: 'Finances & Contacts', icon: DollarSign },
       { to: '/messages', label: 'Messages', icon: Mail },
       { to: '/community', label: 'Community', icon: MessageSquare },
+      { to: '/shows', label: 'Shows & Legs', icon: Award },
     ],
   },
   {

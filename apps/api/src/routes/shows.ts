@@ -73,7 +73,7 @@ export function createShowsRouter(db: DB): Router {
     const rsvpStmt = db.prepare(`
       SELECT sr.*, s.name as rabbitry_name, s.slug as rabbitry_slug
       FROM show_rsvps sr
-      JOIN rabbitry_settings s ON s.user_id = sr.user_id
+      LEFT JOIN rabbitry_settings s ON s.user_id = sr.user_id
       WHERE sr.show_id = ?
       ORDER BY CASE sr.status WHEN 'going' THEN 0 ELSE 1 END, sr.created_at ASC
     `);
@@ -106,8 +106,8 @@ export function createShowsRouter(db: DB): Router {
         if (r.user_id === uid) myRsvp = r.status;
         return {
           userId: r.user_id,
-          rabbitryName: r.rabbitry_name,
-          slug: r.rabbitry_slug,
+          rabbitryName: r.rabbitry_name || 'RabbitTree Member',
+          slug: r.rabbitry_slug || '',
           status: r.status as 'going' | 'interested',
           bringingCount: Number(r.bringing_count || 0),
         };
@@ -188,15 +188,17 @@ export function createShowsRouter(db: DB): Router {
       }
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    // Use a 1-day UTC buffer so today's shows never disappear early in US timezones,
+    // and treat empty-string end_date the same as NULL via NULLIF.
+    const cutoffDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const rows = db.prepare(`
       SELECT u.*, s.name as host_rabbitry_name, s.slug as host_slug, s.owner_name as host_owner_name
       FROM upcoming_shows u
       LEFT JOIN rabbitry_settings s ON s.user_id = u.user_id
-      ${includePast ? '' : "WHERE COALESCE(u.end_date, u.start_date) >= ?"}
+      ${includePast ? '' : "WHERE COALESCE(NULLIF(u.end_date, ''), u.start_date) >= ?"}
       ORDER BY u.start_date ASC
       LIMIT 200
-    `).all(...(includePast ? [] : [today]));
+    `).all(...(includePast ? [] : [cutoffDate]));
 
     let shows = hydrateUpcomingShows(rows, uid, originLat, originLon, originLabel);
 

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRightLeft,
+  Award,
   Camera,
   Check,
   CheckCircle2,
@@ -45,6 +46,7 @@ import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { triggerNotificationsRefresh } from '../components/NotificationsMenu';
 import { SellTransferModal } from '../components/SellTransferModal';
+import { ShowsPage } from './ShowsPage';
 
 interface BreedGroup {
   breed: string;
@@ -116,11 +118,11 @@ function Avatar({
   );
 }
 
-export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | 'directory' | 'messages' }) {
+export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | 'shows' | 'directory' | 'messages' }) {
   const { user, settings, setSettings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get('tab') as 'feed' | 'directory' | 'messages') || defaultTab;
-  const [section, setSection] = useState<'feed' | 'directory' | 'messages'>(initialTab);
+  const initialTab = (searchParams.get('tab') as 'feed' | 'shows' | 'directory' | 'messages') || defaultTab;
+  const [section, setSection] = useState<'feed' | 'shows' | 'directory' | 'messages'>(initialTab);
 
   // Feed & Breed Groups state
   const [posts, setPosts] = useState<CommunityPost[]>([]);
@@ -194,8 +196,8 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
 
   // Stay synced whenever user clicks a Notification, Messages nav, or external Marketplace link
   useEffect(() => {
-    const tabParam = searchParams.get('tab') as 'feed' | 'directory' | 'messages' | null;
-    if (tabParam && ['feed', 'directory', 'messages'].includes(tabParam)) {
+    const tabParam = searchParams.get('tab') as 'feed' | 'shows' | 'directory' | 'messages' | null;
+    if (tabParam && ['feed', 'shows', 'directory', 'messages'].includes(tabParam)) {
       setSection(tabParam);
     } else if (defaultTab === 'messages') {
       setSection('messages');
@@ -536,7 +538,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
           </p>
         </div>
 
-        <div className="grid grid-cols-3 sm:inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1 w-full sm:w-auto sm:self-start">
+        <div className="grid grid-cols-2 sm:inline-flex bg-white rounded-xl border border-[#E5E2D8] p-1 w-full sm:w-auto sm:self-start gap-1">
           <button
             onClick={() => { setSection('feed'); setSearchParams({ tab: 'feed' }); }}
             className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer text-center ${
@@ -544,6 +546,14 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
             }`}
           >
             Barn Feed
+          </button>
+          <button
+            onClick={() => { setSection('shows'); setSearchParams({ tab: 'shows' }); }}
+            className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              section === 'shows' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
+            }`}
+          >
+            <Award className="w-3.5 h-3.5" /> Shows
           </button>
           <button
             onClick={() => { setSection('directory'); setSearchParams({ tab: 'directory' }); }}
@@ -568,6 +578,9 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
           </button>
         </div>
       </div>
+
+      {/* SECTION: SHOWS & LEGS */}
+      {section === 'shows' && <ShowsPage embedded />}
 
       {/* SECTION 1: BARN FEED + SOCIAL PROFILE CARD + BREED GROUPS */}
       {section === 'feed' && (

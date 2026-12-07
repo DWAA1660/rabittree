@@ -138,11 +138,10 @@ export function createPublicRouter(db: DB): Router {
         rs.weight_unit, rs.currency,
         (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) as legs_count
       FROM rabbits r
-      JOIN rabbitry_settings rs ON rs.user_id = r.user_id
+      LEFT JOIN rabbitry_settings rs ON rs.user_id = r.user_id
       LEFT JOIN rabbits s ON s.id = r.sire_id
       LEFT JOIN rabbits d ON d.id = r.dam_id
-      WHERE rs.public_profile_enabled = 1
-        AND r.origin != 'external'
+      WHERE r.origin != 'external'
         AND (r.is_public_for_sale = 1 OR r.status = 'for_sale')
         AND r.status NOT IN ('sold', 'butchered', 'deceased', 'archived')
       ORDER BY r.updated_at DESC
@@ -189,10 +188,10 @@ export function createPublicRouter(db: DB): Router {
 
       return {
         ...rabbit,
-        rabbitryName: row.rabbitry_name,
-        rabbitrySlug: row.rabbitry_slug,
+        rabbitryName: row.rabbitry_name || 'RabbitTree Member',
+        rabbitrySlug: row.rabbitry_slug || '',
         rabbitreeNumber: row.rabbitree_number || '',
-        rabbitryOwner: row.rabbitry_owner,
+        rabbitryOwner: row.rabbitry_owner || '',
         rabbitryLocation: row.rabbitry_location || '',
         sellerLocationLat: sellerLat,
         sellerLocationLon: sellerLon,

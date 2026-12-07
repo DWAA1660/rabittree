@@ -69,7 +69,7 @@ const DISTANCE_OPTIONS = [
   { value: '500', label: 'Within 500 mi' },
 ];
 
-export function ShowsPage() {
+export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user, settings } = useAuth();
   const [tab, setTab] = useState<'upcoming' | 'entries' | 'results'>('upcoming');
 
@@ -564,7 +564,11 @@ export function ShowsPage() {
       {/* Header + Main CTA */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#1C241E]">Shows &amp; Legs</h1>
+          {embedded ? (
+            <h2 className="text-lg font-bold text-[#1C241E]">Shows &amp; Legs</h2>
+          ) : (
+            <h1 className="text-2xl font-bold text-[#1C241E]">Shows &amp; Legs</h1>
+          )}
           <p className="text-sm text-stone-600">
             Find nearby upcoming ARBA &amp; specialty shows by distance, RSVP to plan with fellow breeders, and track Grand Champion legs.
           </p>

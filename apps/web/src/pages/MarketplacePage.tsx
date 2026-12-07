@@ -64,28 +64,14 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [onlyMine, setOnlyMine] = useState(false);
   const [onlyWithRoutes, setOnlyWithRoutes] = useState(false);
 
-  // Two-sided buyer location filter (auto-filled from signed-in user's saved town on load)
+  // Two-sided buyer location filter (optional — all for-sale listings from everyone are shown by default)
   const [buyerCity, setBuyerCity] = useState('');
   const [buyerCityVerified, setBuyerCityVerified] = useState(false);
   const [buyerLat, setBuyerLat] = useState<number | null>(null);
   const [buyerLon, setBuyerLon] = useState<number | null>(null);
   const [buyerMaxMiles, setBuyerMaxMiles] = useState(50);
-  const buyerAutoInitRef = useRef(false);
 
   const hasActiveBuyerFilter = Boolean(buyerCity.trim() && (buyerCityVerified || (buyerLat !== null && buyerLon !== null)));
-
-  useEffect(() => {
-    if (buyerAutoInitRef.current) return;
-    if (user && settings?.location) {
-      buyerAutoInitRef.current = true;
-      setBuyerCity(settings.location);
-      setBuyerLat(settings.locationLat ?? null);
-      setBuyerLon(settings.locationLon ?? null);
-      setBuyerCityVerified(true);
-      setBuyerMaxMiles(50);
-      setSort('closest');
-    }
-  }, [user, settings?.location, settings?.locationLat, settings?.locationLon]);
 
   // Available Routes Modal & Quick Listing Inquiry Modal
   const [routesModalListing, setRoutesModalListing] = useState<MarketplaceListing | null>(null);

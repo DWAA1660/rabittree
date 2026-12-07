@@ -184,9 +184,6 @@ export function createCommunityRouter(db: DB): Router {
     if (type !== 'all' && VALID_POST_TYPES.includes(type as CommunityPostType)) {
       conditions.push('p.post_type = ?');
       params.push(type);
-    } else if (type === 'all') {
-      // Keep the social posts feed cleanly separated from For-Sale marketplace listings
-      conditions.push("p.post_type != 'for_sale'");
     }
 
     if (q) {
