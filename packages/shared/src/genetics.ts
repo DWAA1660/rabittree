@@ -277,88 +277,167 @@ export function predictOffspringColors(
 export interface RabbitVarietyEntry {
   name: string;
   genotype: string;
-  group: 'Self' | 'Shaded' | 'Agouti' | 'Wide Band' | 'Tan Pattern' | 'Ticked / Steel' | 'Harlequin / Tricolor' | 'Broken';
+  group:
+    | 'Self'
+    | 'Shaded'
+    | 'Agouti'
+    | 'Wide Band'
+    | 'Tan Pattern'
+    | 'Ticked / Steel'
+    | 'Harlequin / Tricolor'
+    | 'Marked / Patterned'
+    | 'Broken';
   aliases?: string[];
   allowBrokenPrefix?: boolean;
 }
 
 export const RABBIT_VARIETY_CATALOG: RabbitVarietyEntry[] = [
-  // Self
+  // ── Self ──────────────────────────────────────────────────────────────────
   { name: 'Black', genotype: 'aa B_ C_ D_ E_', group: 'Self', aliases: ['Self Black'], allowBrokenPrefix: true },
   { name: 'Blue', genotype: 'aa B_ C_ dd E_', group: 'Self', aliases: ['Self Blue'], allowBrokenPrefix: true },
   { name: 'Chocolate', genotype: 'aa bb C_ D_ E_', group: 'Self', aliases: ['Self Chocolate'], allowBrokenPrefix: true },
   { name: 'Lilac', genotype: 'aa bb C_ dd E_', group: 'Self', aliases: ['Self Lilac'], allowBrokenPrefix: true },
   { name: 'Ruby-Eyed White (REW)', genotype: '__ __ cc __ __', group: 'Self', aliases: ['REW', 'Ruby-Eyed White', 'Ruby Eyed White', 'White (REW)', 'Albino'], allowBrokenPrefix: false },
+  { name: 'White', genotype: '__ __ cc __ __', group: 'Self', aliases: ['New Zealand White', 'Florida White', 'Flemish White'], allowBrokenPrefix: false },
   { name: 'Blue-Eyed White (BEW)', genotype: '__ __ __ __ __ vv', group: 'Self', aliases: ['BEW', 'Blue-Eyed White', 'Blue Eyed White', 'White (BEW)'], allowBrokenPrefix: false },
 
-  // Shaded & Tort
+  // ── Shaded & Tortoiseshell ────────────────────────────────────────────────
   { name: 'Black Tort', genotype: 'aa B_ C_ D_ ee', group: 'Shaded', aliases: ['Tort', 'Tortoiseshell', 'Black Tortoiseshell'], allowBrokenPrefix: true },
   { name: 'Blue Tort', genotype: 'aa B_ C_ dd ee', group: 'Shaded', aliases: ['Blue Tortoiseshell'], allowBrokenPrefix: true },
   { name: 'Chocolate Tort', genotype: 'aa bb C_ D_ ee', group: 'Shaded', aliases: ['Chocolate Tortoiseshell'], allowBrokenPrefix: true },
   { name: 'Lilac Tort', genotype: 'aa bb C_ dd ee', group: 'Shaded', aliases: ['Lilac Tortoiseshell'], allowBrokenPrefix: true },
-  { name: 'Siamese Sable', genotype: 'aa B_ cchl_ D_ E_', group: 'Shaded', aliases: ['Sable'], allowBrokenPrefix: true },
+  { name: 'Siamese Sable', genotype: 'aa B_ cchl_ D_ E_', group: 'Shaded', aliases: ['Sable', 'American Sable'], allowBrokenPrefix: true },
+  { name: 'Siamese', genotype: 'aa B_ cchl_ D_ E_', group: 'Shaded', aliases: ['Satin Siamese'], allowBrokenPrefix: true },
   { name: 'Seal', genotype: 'aa B_ cchlcchl D_ E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Blue Seal', genotype: 'aa B_ cchlcchl dd E_', group: 'Shaded', allowBrokenPrefix: true },
   { name: 'Smoke Pearl', genotype: 'aa B_ cchl_ dd E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Chocolate Sable', genotype: 'aa bb cchl_ D_ E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Lilac Sable', genotype: 'aa bb cchl_ dd E_', group: 'Shaded', allowBrokenPrefix: true },
   { name: 'Sable Point', genotype: 'aa B_ cchl_ D_ ee', group: 'Shaded', aliases: ['Siamese Sable Point'], allowBrokenPrefix: true },
   { name: 'Smoke Pearl Point', genotype: 'aa B_ cchl_ dd ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Chocolate Sable Point', genotype: 'aa bb cchl_ D_ ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Lilac Sable Point', genotype: 'aa bb cchl_ dd ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Pearl', genotype: 'A_ B_ cchl_ D_ ee', group: 'Shaded', aliases: ['Satin Pearl', 'Angora Pearl'], allowBrokenPrefix: true },
   { name: 'Frosty', genotype: 'A_ B_ cchd_ D_ ee', group: 'Shaded', aliases: ['Ermine', 'Frosted Pearl', 'Frosty (Ermine)'], allowBrokenPrefix: true },
-  { name: 'Sallander', genotype: 'aa B_ cchd_ D_ ee', group: 'Shaded', allowBrokenPrefix: true },
-  { name: 'Black Pointed White', genotype: 'aa B_ ch_ D_ E_', group: 'Shaded', aliases: ['Himalayan', 'Black Himalayan', 'Californian', 'Pointed White'], allowBrokenPrefix: true },
-  { name: 'Blue Pointed White', genotype: 'aa B_ ch_ dd E_', group: 'Shaded', aliases: ['Blue Himalayan'], allowBrokenPrefix: true },
-  { name: 'Chocolate Pointed White', genotype: 'aa bb ch_ D_ E_', group: 'Shaded', aliases: ['Chocolate Himalayan'], allowBrokenPrefix: true },
-  { name: 'Lilac Pointed White', genotype: 'aa bb ch_ dd E_', group: 'Shaded', aliases: ['Lilac Himalayan'], allowBrokenPrefix: true },
+  { name: 'Blue Frosty', genotype: 'A_ B_ cchd_ dd ee', group: 'Shaded', aliases: ['Blue Ermine'], allowBrokenPrefix: true },
+  { name: 'Chocolate Frosty', genotype: 'A_ bb cchd_ D_ ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Lilac Frosty', genotype: 'A_ bb cchd_ dd ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Sallander', genotype: 'aa B_ cchd_ D_ ee', group: 'Shaded', aliases: ['Black Sallander'], allowBrokenPrefix: true },
+  { name: 'Blue Sallander', genotype: 'aa B_ cchd_ dd ee', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Californian', genotype: 'aa B_ ch_ D_ E_', group: 'Shaded', aliases: ['Californian Black'], allowBrokenPrefix: true },
+  { name: 'Black Pointed White', genotype: 'aa B_ ch_ D_ E_', group: 'Shaded', aliases: ['Pointed White'], allowBrokenPrefix: true },
+  { name: 'Blue Pointed White', genotype: 'aa B_ ch_ dd E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Chocolate Pointed White', genotype: 'aa bb ch_ D_ E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Lilac Pointed White', genotype: 'aa bb ch_ dd E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Black Himalayan', genotype: 'aa B_ ch_ D_ E_', group: 'Shaded', aliases: ['Himalayan'], allowBrokenPrefix: true },
+  { name: 'Blue Himalayan', genotype: 'aa B_ ch_ dd E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Chocolate Himalayan', genotype: 'aa bb ch_ D_ E_', group: 'Shaded', allowBrokenPrefix: true },
+  { name: 'Lilac Himalayan', genotype: 'aa bb ch_ dd E_', group: 'Shaded', allowBrokenPrefix: true },
 
-  // Agouti
-  { name: 'Chestnut Agouti', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Chestnut', 'Castor', 'Agouti', 'Chestnut Agouti / Castor'], allowBrokenPrefix: true },
+  // ── Agouti (including all official ARBA breed-specific variety names) ─────
+  { name: 'Chestnut Agouti', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Chestnut', 'Agouti', 'Chestnut Agouti / Castor'], allowBrokenPrefix: true },
+  { name: 'Castor', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Castor Rex'], allowBrokenPrefix: true },
+  { name: 'Copper', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Copper Satin'], allowBrokenPrefix: true },
+  { name: 'Sandy', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Sandy Flemish'], allowBrokenPrefix: true },
+  { name: 'Light Gray', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Light Grey', 'Gray', 'Grey'], allowBrokenPrefix: true },
+  { name: 'Rufus', genotype: 'A_ B_ C_ D_ E_', group: 'Agouti', aliases: ['Belgian Hare Rufus', 'Rufus Red'], allowBrokenPrefix: true },
   { name: 'Opal', genotype: 'A_ B_ C_ dd E_', group: 'Agouti', aliases: ['Blue Agouti'], allowBrokenPrefix: true },
-  { name: 'Chocolate Agouti', genotype: 'A_ bb C_ D_ E_', group: 'Agouti', aliases: ['Amber', 'Cinnamon Agouti', 'Chocolate Agouti / Amber'], allowBrokenPrefix: true },
-  { name: 'Lynx', genotype: 'A_ bb C_ dd E_', group: 'Agouti', aliases: ['Lilac Agouti'], allowBrokenPrefix: true },
-  { name: 'Chinchilla', genotype: 'A_ B_ cchd_ D_ E_', group: 'Agouti', aliases: ['Black Chinchilla', 'Chin'], allowBrokenPrefix: true },
+  { name: 'Chocolate Agouti', genotype: 'A_ bb C_ D_ E_', group: 'Agouti', aliases: ['Chocolate Agouti / Amber'], allowBrokenPrefix: true },
+  { name: 'Amber', genotype: 'A_ bb C_ D_ E_', group: 'Agouti', aliases: ['Amber Rex'], allowBrokenPrefix: true },
+  { name: 'Cinnamon', genotype: 'A_ bb C_ D_ E_', group: 'Agouti', aliases: ['Cinnamon Agouti'], allowBrokenPrefix: true },
+  { name: 'Lynx', genotype: 'A_ bb C_ dd E_', group: 'Agouti', aliases: ['Lilac Agouti', 'Palomino Lynx'], allowBrokenPrefix: true },
+  { name: 'Chinchilla', genotype: 'A_ B_ cchd_ D_ E_', group: 'Agouti', aliases: ['Black Chinchilla', 'Chin', 'Standard Chinchilla'], allowBrokenPrefix: true },
   { name: 'Squirrel', genotype: 'A_ B_ cchd_ dd E_', group: 'Agouti', aliases: ['Blue Chinchilla'], allowBrokenPrefix: true },
   { name: 'Chocolate Chinchilla', genotype: 'A_ bb cchd_ D_ E_', group: 'Agouti', aliases: ['Chocolate Chin'], allowBrokenPrefix: true },
   { name: 'Lilac Chinchilla', genotype: 'A_ bb cchd_ dd E_', group: 'Agouti', aliases: ['Lilac Chin'], allowBrokenPrefix: true },
-  { name: 'Sable Agouti', genotype: 'A_ B_ cchl_ D_ E_', group: 'Agouti', aliases: ['Sable Chin'], allowBrokenPrefix: true },
+  { name: 'Sable Agouti', genotype: 'A_ B_ cchl_ D_ E_', group: 'Agouti', aliases: ['Sable Chin', 'Sable Chinchilla'], allowBrokenPrefix: true },
   { name: 'Smoke Pearl Agouti', genotype: 'A_ B_ cchl_ dd E_', group: 'Agouti', allowBrokenPrefix: true },
 
-  // Wide Band / Non-Extension Agouti
+  // ── Wide Band / Non-Extension Agouti ──────────────────────────────────────
   { name: 'Orange', genotype: 'A_ B_ C_ D_ ee', group: 'Wide Band', aliases: ['Orange / Red'], allowBrokenPrefix: true },
-  { name: 'Red', genotype: 'A_ B_ C_ D_ ee', group: 'Wide Band', allowBrokenPrefix: true },
-  { name: 'Fawn', genotype: 'A_ B_ C_ dd ee', group: 'Wide Band', aliases: ['Fawn / Cream'], allowBrokenPrefix: true },
+  { name: 'Red', genotype: 'A_ B_ C_ D_ ee', group: 'Wide Band', aliases: ['New Zealand Red', 'Thrianta', 'Satin Red'], allowBrokenPrefix: true },
+  { name: 'Golden', genotype: 'A_ B_ C_ D_ ee', group: 'Wide Band', aliases: ['Golden Palomino', 'Palomino Golden'], allowBrokenPrefix: true },
+  { name: 'Fawn', genotype: 'A_ B_ C_ dd ee', group: 'Wide Band', aliases: ['Fawn / Cream', 'Flemish Fawn'], allowBrokenPrefix: true },
   { name: 'Cream', genotype: 'A_ B_ C_ dd ee', group: 'Wide Band', allowBrokenPrefix: true },
   { name: 'Chocolate Orange', genotype: 'A_ bb C_ D_ ee', group: 'Wide Band', aliases: ['Chocolate Fawn'], allowBrokenPrefix: true },
+  { name: 'Lilac Orange', genotype: 'A_ bb C_ dd ee', group: 'Wide Band', aliases: ['Lilac Fawn', 'Lilac Cream'], allowBrokenPrefix: true },
 
-  // Tan Pattern (Otter / Marten / Fox)
+  // ── Tan Pattern (Otter / Tan / Marten / Fox) ──────────────────────────────
   { name: 'Black Otter', genotype: 'at_ B_ C_ D_ E_', group: 'Tan Pattern', aliases: ['Otter'], allowBrokenPrefix: true },
   { name: 'Blue Otter', genotype: 'at_ B_ C_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
   { name: 'Chocolate Otter', genotype: 'at_ bb C_ D_ E_', group: 'Tan Pattern', allowBrokenPrefix: true },
   { name: 'Lilac Otter', genotype: 'at_ bb C_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Black Tan', genotype: 'atat B_ C_ D_ E_', group: 'Tan Pattern', aliases: ['Black & Tan', 'Black and Tan'], allowBrokenPrefix: true },
+  { name: 'Blue Tan', genotype: 'atat B_ C_ dd E_', group: 'Tan Pattern', aliases: ['Blue & Tan'], allowBrokenPrefix: true },
+  { name: 'Chocolate Tan', genotype: 'atat bb C_ D_ E_', group: 'Tan Pattern', aliases: ['Chocolate & Tan'], allowBrokenPrefix: true },
+  { name: 'Lilac Tan', genotype: 'atat bb C_ dd E_', group: 'Tan Pattern', aliases: ['Lilac & Tan'], allowBrokenPrefix: true },
   { name: 'Black Silver Marten', genotype: 'at_ B_ cchd_ D_ E_', group: 'Tan Pattern', aliases: ['Silver Marten'], allowBrokenPrefix: true },
   { name: 'Blue Silver Marten', genotype: 'at_ B_ cchd_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
   { name: 'Chocolate Silver Marten', genotype: 'at_ bb cchd_ D_ E_', group: 'Tan Pattern', allowBrokenPrefix: true },
   { name: 'Lilac Silver Marten', genotype: 'at_ bb cchd_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
-  { name: 'Sable Marten', genotype: 'at_ B_ cchl_ D_ E_', group: 'Tan Pattern', allowBrokenPrefix: true },
-  { name: 'Smoke Pearl Marten', genotype: 'at_ B_ cchl_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
-  { name: 'Black Fox', genotype: 'at_ B_ C_ D_ ee', group: 'Tan Pattern', aliases: ['Fox'], allowBrokenPrefix: true },
-  { name: 'Blue Fox', genotype: 'at_ B_ C_ dd ee', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Sable Marten', genotype: 'at_ B_ cchl_ D_ E_', group: 'Tan Pattern', aliases: ['Black Sable Marten'], allowBrokenPrefix: true },
+  { name: 'Smoke Pearl Marten', genotype: 'at_ B_ cchl_ dd E_', group: 'Tan Pattern', aliases: ['Blue Sable Marten'], allowBrokenPrefix: true },
+  { name: 'Chocolate Sable Marten', genotype: 'at_ bb cchl_ D_ E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Lilac Sable Marten', genotype: 'at_ bb cchl_ dd E_', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Sable Point Marten', genotype: 'at_ B_ cchl_ D_ ee', group: 'Tan Pattern', allowBrokenPrefix: true },
+  { name: 'Black Fox', genotype: 'at_ B_ C_ D_ ee', group: 'Tan Pattern', aliases: ['Fox', 'Black Tort Otter'], allowBrokenPrefix: true },
+  { name: 'Blue Fox', genotype: 'at_ B_ C_ dd ee', group: 'Tan Pattern', aliases: ['Blue Tort Otter'], allowBrokenPrefix: true },
+  { name: 'Chocolate Fox', genotype: 'at_ bb C_ D_ ee', group: 'Tan Pattern', aliases: ['Chocolate Tort Otter'], allowBrokenPrefix: true },
+  { name: 'Lilac Fox', genotype: 'at_ bb C_ dd ee', group: 'Tan Pattern', aliases: ['Lilac Tort Otter'], allowBrokenPrefix: true },
 
-  // Ticked / Steel
+  // ── Ticked / Steel / Silver / D'Argent ────────────────────────────────────
   { name: 'Black Gold-Tipped Steel', genotype: 'A_ B_ C_ D_ Es_', group: 'Ticked / Steel', aliases: ['Black Steel', 'Gold-Tipped Steel', 'Gold Tipped Steel', 'Steel'], allowBrokenPrefix: true },
   { name: 'Black Silver-Tipped Steel', genotype: 'A_ B_ cchd_ D_ Es_', group: 'Ticked / Steel', aliases: ['Silver-Tipped Steel', 'Silver Tipped Steel'], allowBrokenPrefix: true },
+  { name: 'Steel Gray', genotype: 'A_ B_ C_ D_ Es_', group: 'Ticked / Steel', aliases: ['Steel Grey', 'Flemish Steel Gray'], allowBrokenPrefix: true },
   { name: 'Blue Steel', genotype: 'A_ B_ C_ dd Es_', group: 'Ticked / Steel', aliases: ['Blue Gold-Tipped Steel'], allowBrokenPrefix: true },
-  { name: 'Chocolate Steel', genotype: 'A_ bb C_ D_ Es_', group: 'Ticked / Steel', allowBrokenPrefix: true },
-  { name: 'Lilac Steel', genotype: 'A_ bb C_ dd Es_', group: 'Ticked / Steel', allowBrokenPrefix: true },
+  { name: 'Blue Silver-Tipped Steel', genotype: 'A_ B_ cchd_ dd Es_', group: 'Ticked / Steel', allowBrokenPrefix: true },
+  { name: 'Chocolate Steel', genotype: 'A_ bb C_ D_ Es_', group: 'Ticked / Steel', aliases: ['Chocolate Gold-Tipped Steel'], allowBrokenPrefix: true },
+  { name: 'Chocolate Silver-Tipped Steel', genotype: 'A_ bb cchd_ D_ Es_', group: 'Ticked / Steel', allowBrokenPrefix: true },
+  { name: 'Lilac Steel', genotype: 'A_ bb C_ dd Es_', group: 'Ticked / Steel', aliases: ['Lilac Gold-Tipped Steel'], allowBrokenPrefix: true },
+  { name: 'Lilac Silver-Tipped Steel', genotype: 'A_ bb cchd_ dd Es_', group: 'Ticked / Steel', allowBrokenPrefix: true },
+  { name: "Champagne d'Argent", genotype: 'aa B_ C_ D_ E_', group: 'Ticked / Steel', aliases: ['Champagne', 'Champagne DArgent'], allowBrokenPrefix: false },
+  { name: "Creme d'Argent", genotype: 'A_ B_ C_ D_ ee', group: 'Ticked / Steel', aliases: ['Creme', 'Creme DArgent'], allowBrokenPrefix: false },
+  { name: 'Argente Brun', genotype: 'aa bb C_ D_ E_', group: 'Ticked / Steel', aliases: ['Brun'], allowBrokenPrefix: false },
+  { name: 'Silver Black', genotype: 'aa B_ C_ D_ E_', group: 'Ticked / Steel', aliases: ['Silver Fox Black'], allowBrokenPrefix: false },
+  { name: 'Silver Brown', genotype: 'A_ B_ C_ D_ E_', group: 'Ticked / Steel', allowBrokenPrefix: false },
+  { name: 'Silver Fawn', genotype: 'A_ B_ C_ D_ ee', group: 'Ticked / Steel', allowBrokenPrefix: false },
+  { name: 'Silver Fox Chocolate', genotype: 'aa bb C_ D_ E_', group: 'Ticked / Steel', allowBrokenPrefix: false },
 
-  // Harlequin / Magpie / Tricolor
+  // ── Harlequin / Magpie / Tricolor ─────────────────────────────────────────
   { name: 'Black Harlequin', genotype: 'A_ B_ C_ D_ ej_', group: 'Harlequin / Tricolor', aliases: ['Harlequin', 'Black Japanese', 'Japanese Harlequin'], allowBrokenPrefix: true },
   { name: 'Blue Harlequin', genotype: 'A_ B_ C_ dd ej_', group: 'Harlequin / Tricolor', aliases: ['Blue Japanese'], allowBrokenPrefix: true },
-  { name: 'Chocolate Harlequin', genotype: 'A_ bb C_ D_ ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
-  { name: 'Lilac Harlequin', genotype: 'A_ bb C_ dd ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
+  { name: 'Chocolate Harlequin', genotype: 'A_ bb C_ D_ ej_', group: 'Harlequin / Tricolor', aliases: ['Chocolate Japanese'], allowBrokenPrefix: true },
+  { name: 'Lilac Harlequin', genotype: 'A_ bb C_ dd ej_', group: 'Harlequin / Tricolor', aliases: ['Lilac Japanese'], allowBrokenPrefix: true },
   { name: 'Black Magpie', genotype: 'A_ B_ cchd_ D_ ej_', group: 'Harlequin / Tricolor', aliases: ['Magpie'], allowBrokenPrefix: true },
   { name: 'Blue Magpie', genotype: 'A_ B_ cchd_ dd ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
+  { name: 'Chocolate Magpie', genotype: 'A_ bb cchd_ D_ ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
+  { name: 'Lilac Magpie', genotype: 'A_ bb cchd_ dd ej_', group: 'Harlequin / Tricolor', allowBrokenPrefix: true },
   { name: 'Black Tricolor', genotype: 'A_ B_ C_ D_ ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Tricolor', 'Tri', 'Black Tri'], allowBrokenPrefix: false },
   { name: 'Blue Tricolor', genotype: 'A_ B_ C_ dd ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Blue Tri'], allowBrokenPrefix: false },
   { name: 'Chocolate Tricolor', genotype: 'A_ bb C_ D_ ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Chocolate Tri'], allowBrokenPrefix: false },
   { name: 'Lilac Tricolor', genotype: 'A_ bb C_ dd ej_ Enen', group: 'Harlequin / Tricolor', aliases: ['Lilac Tri'], allowBrokenPrefix: false },
+
+  // ── Marked / Patterned Breeds (Dutch, English Spot, Checkered Giant, Hotot, Rhinelander) ──
+  { name: 'Black Dutch', genotype: 'aa B_ C_ D_ E_', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Blue Dutch', genotype: 'aa B_ C_ dd E_', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Chocolate Dutch', genotype: 'aa bb C_ D_ E_', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Chinchilla Dutch', genotype: 'A_ B_ cchd_ D_ E_', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Gray Dutch', genotype: 'A_ B_ C_ D_ E_', group: 'Marked / Patterned', aliases: ['Grey Dutch'], allowBrokenPrefix: false },
+  { name: 'Steel Dutch', genotype: 'A_ B_ C_ D_ Es_', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Tortoise Dutch', genotype: 'aa B_ C_ D_ ee', group: 'Marked / Patterned', aliases: ['Tort Dutch'], allowBrokenPrefix: false },
+  { name: 'Black English Spot', genotype: 'aa B_ C_ D_ E_ Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Blue English Spot', genotype: 'aa B_ C_ dd E_ Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Chocolate English Spot', genotype: 'aa bb C_ D_ E_ Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Lilac English Spot', genotype: 'aa bb C_ dd E_ Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Gold English Spot', genotype: 'A_ B_ C_ D_ ee Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Gray English Spot', genotype: 'A_ B_ C_ D_ E_ Enen', group: 'Marked / Patterned', aliases: ['Grey English Spot'], allowBrokenPrefix: false },
+  { name: 'Tortoise English Spot', genotype: 'aa B_ C_ D_ ee Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Black Checkered Giant', genotype: 'aa B_ C_ D_ E_ Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Blue Checkered Giant', genotype: 'aa B_ C_ dd E_ Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
+  { name: 'Black Band (Hotot)', genotype: 'aa B_ C_ D_ E_ EnEn', group: 'Marked / Patterned', aliases: ['Hotot', 'Blanc de Hotot', 'Dwarf Hotot Black'], allowBrokenPrefix: false },
+  { name: 'Chocolate Band (Hotot)', genotype: 'aa bb C_ D_ E_ EnEn', group: 'Marked / Patterned', aliases: ['Dwarf Hotot Chocolate'], allowBrokenPrefix: false },
+  { name: 'Black Rhinelander', genotype: 'A_ B_ C_ D_ ej_ Enen', group: 'Marked / Patterned', aliases: ['Rhinelander'], allowBrokenPrefix: false },
+  { name: 'Blue Rhinelander', genotype: 'A_ B_ C_ dd ej_ Enen', group: 'Marked / Patterned', allowBrokenPrefix: false },
 ];
 
 function normalizeVarietyKey(raw: string): string {

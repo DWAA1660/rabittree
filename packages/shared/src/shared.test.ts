@@ -10,6 +10,7 @@ import {
   formatRabbitAge,
   formatWeight,
   lbsOzToGrams,
+  RABBIT_VARIETY_CATALOG,
   type Rabbit,
 } from './index.js';
 
@@ -131,5 +132,27 @@ describe('formatRabbitAge', () => {
     expect(formatRabbitAge('2025-12-06', ref)).toBe('1 year');
     expect(formatRabbitAge('2024-11-01', ref)).toBe('2 years and 1 month');
     expect(formatRabbitAge('2024-12-02', ref)).toBe('2 years');
+  });
+});
+
+describe('ARBA recognized variety catalog & genotype sync', () => {
+  it('covers breed-specific ARBA varieties with accurate synced genotypes', () => {
+    expect(RABBIT_VARIETY_CATALOG.length).toBeGreaterThanOrEqual(110);
+    expect(lookupRabbitVariety('Castor')?.genotype).toBe('A_ B_ C_ D_ E_');
+    expect(lookupRabbitVariety('Copper')?.genotype).toBe('A_ B_ C_ D_ E_');
+    expect(lookupRabbitVariety('Sandy')?.genotype).toBe('A_ B_ C_ D_ E_');
+    expect(lookupRabbitVariety('Light Gray')?.genotype).toBe('A_ B_ C_ D_ E_');
+    expect(lookupRabbitVariety('Steel Gray')?.genotype).toBe('A_ B_ C_ D_ Es_');
+    expect(lookupRabbitVariety('Californian')?.genotype).toBe('aa B_ ch_ D_ E_');
+    expect(lookupRabbitVariety('Black Tan')?.genotype).toBe('atat B_ C_ D_ E_');
+    expect(lookupRabbitVariety("Champagne d'Argent")?.genotype).toBe('aa B_ C_ D_ E_');
+    expect(lookupRabbitVariety("Creme d'Argent")?.genotype).toBe('A_ B_ C_ D_ ee');
+    expect(lookupRabbitVariety('Argente Brun')?.genotype).toBe('aa bb C_ D_ E_');
+    expect(lookupRabbitVariety('Gray Dutch')?.genotype).toBe('A_ B_ C_ D_ E_');
+    expect(lookupRabbitVariety('Gold English Spot')?.genotype).toBe('A_ B_ C_ D_ ee Enen');
+    expect(lookupRabbitVariety('Black Band (Hotot)')?.genotype).toBe('aa B_ C_ D_ E_ EnEn');
+    expect(lookupRabbitVariety('Black Rhinelander')?.genotype).toBe('A_ B_ C_ D_ ej_ Enen');
+    expect(lookupRabbitVariety('Broken Castor')?.genotype).toBe('A_ B_ C_ D_ E_ Enen');
+    expect(lookupRabbitVariety('Charlie Black')?.genotype).toBe('aa B_ C_ D_ E_ EnEn');
   });
 });

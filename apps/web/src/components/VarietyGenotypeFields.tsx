@@ -36,7 +36,7 @@ export function VarietyGenotypeFields({
   );
   const isCustomOrDeveloping = Boolean(isRabbit && variety.trim().length > 0 && !matchedVariety);
   const suggestions = useMemo(
-    () => (isRabbit ? searchRabbitVarieties(variety, 18) : []),
+    () => (isRabbit ? searchRabbitVarieties(variety, 150) : []),
     [isRabbit, variety]
   );
 
@@ -199,6 +199,18 @@ export function VarietyGenotypeFields({
           <label className="block text-xs font-semibold text-stone-700">
             Genotype (A B C D E En V){isCustomOrDeveloping ? ' *' : ''}
           </label>
+          {isRabbit && matchedVariety && genotype.trim() !== matchedVariety.genotype && (
+            <button
+              type="button"
+              onClick={() => {
+                lastAutoGenotypeRef.current = matchedVariety.genotype;
+                onChange({ variety, genotype: matchedVariety.genotype });
+              }}
+              className="text-[10px] font-bold text-[#1B4332] bg-[#EDF6F0] hover:bg-[#D8F3DC] px-2 py-0.5 rounded-full cursor-pointer"
+            >
+              Sync to {matchedVariety.name}
+            </button>
+          )}
           {matchedVariety && genotype.trim() && (
             <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1B4332]">
               <Dna className="w-3 h-3" /> Auto-filled (editable)
