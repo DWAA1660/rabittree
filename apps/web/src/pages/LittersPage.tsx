@@ -129,13 +129,25 @@ export function LittersPage() {
               to={`/litters/${l.id}`}
               className="bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] hover:shadow-md transition p-4 space-y-2.5"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-base text-[#1C241E]">
                   {l.species === 'cavy' ? '🐹 ' : ''}{l.code}
                 </span>
-                <span className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
-                  {l.status}
-                </span>
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                  {l.palpationResult === 'positive' && (
+                    <span className="text-[10.5px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      Palpation: Positive
+                    </span>
+                  )}
+                  {l.palpationResult === 'negative' && (
+                    <span className="text-[10.5px] font-bold uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                      Palpation: Negative
+                    </span>
+                  )}
+                  <span className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
+                    {l.status}
+                  </span>
+                </div>
               </div>
               <div className="text-sm font-medium text-stone-700">
                 <span className="text-blue-700">

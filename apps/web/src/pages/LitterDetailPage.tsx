@@ -14,6 +14,7 @@ import {
 import { formatWeight, gramsToLbsOz, lbsOzToGramsExact, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 
 interface LitterDetailPayload {
   litter: Litter;
@@ -154,7 +155,12 @@ export function LitterDetailPage() {
   async function promoteKit(kit: Kit) {
     const res = await apiFetch<{ rabbit: { id: string } }>(`/kits/${kit.id}/promote`, {
       method: 'POST',
-      body: JSON.stringify({ name: kit.name, status: 'junior' }),
+      body: JSON.stringify({
+        name: kit.name,
+        status: 'junior',
+        variety: kit.variety,
+        genotype: kit.genotype,
+      }),
     });
     navigate(`/rabbits/${res.rabbit.id}`);
   }
@@ -381,7 +387,19 @@ export function LitterDetailPage() {
           </div>
           <div className="p-3 rounded-xl bg-stone-50">
             <div className="text-stone-500">Palpation</div>
-            <div className="font-bold text-sm mt-0.5 capitalize">{litter.palpationResult}</div>
+            <div className="mt-1">
+              {litter.palpationResult === 'positive' ? (
+                <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs">
+                  Positive{litter.palpationDate ? ` (${litter.palpationDate})` : ''}
+                </span>
+              ) : litter.palpationResult === 'negative' ? (
+                <span className="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold text-xs">
+                  Negative{litter.palpationDate ? ` (${litter.palpationDate})` : ''}
+                </span>
+              ) : (
+                <span className="font-bold text-sm text-stone-700 capitalize">{litter.palpationResult}</span>
+              )}
+            </div>
           </div>
           <div className="p-3 rounded-xl bg-stone-50">
             <div className="text-stone-500">Expected Due</div>
@@ -969,10 +987,12 @@ export function LitterDetailPage() {
                   <option value="died">Died</option>
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input placeholder="Variety / Color" value={editingKit.variety} onChange={(e) => setEditingKit({ ...editingKit, variety: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                <input placeholder="Genotype" value={editingKit.genotype} onChange={(e) => setEditingKit({ ...editingKit, genotype: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
-              </div>
+              <VarietyGenotypeFields
+                species={litter.species || 'rabbit'}
+                variety={editingKit.variety}
+                genotype={editingKit.genotype}
+                onChange={({ variety, genotype }) => setEditingKit({ ...editingKit, variety, genotype })}
+              />
               <textarea rows={2} placeholder="Notes" value={editingKit.notes} onChange={(e) => setEditingKit({ ...editingKit, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setEditingKit(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>

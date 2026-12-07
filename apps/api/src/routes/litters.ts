@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { addDays, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, type BreedChainStep } from '@rabbittree/shared';
+import { addDays, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapKit, mapKitWeight, mapLitter, mapRabbit } from '../mappers.js';
@@ -13,8 +13,13 @@ export function createLittersRouter(db: DB): Router {
     const uid = req.userId!;
     const status = req.query.status ? String(req.query.status) : 'all';
 
-    const where = status !== 'all' ? 'WHERE l.user_id = ? AND l.status = ?' : 'WHERE l.user_id = ?';
-    const params = status !== 'all' ? [uid, status] : [uid];
+    const where =
+      status === 'palpated'
+        ? "WHERE l.user_id = ? AND (l.status = 'palpated' OR l.palpation_result IN ('positive', 'negative'))"
+        : status !== 'all'
+          ? 'WHERE l.user_id = ? AND l.status = ?'
+          : 'WHERE l.user_id = ?';
+    const params = status !== 'all' && status !== 'palpated' ? [uid, status] : [uid];
 
     const rows = db.prepare(`
       SELECT l.*,
@@ -465,6 +470,10 @@ export function createLittersRouter(db: DB): Router {
     }
     const d = parsed.data;
     const now = new Date().toISOString();
+    const nextVariety = d.variety ?? existing.variety ?? '';
+    const rawGenotype = d.genotype !== undefined ? d.genotype : existing.genotype ?? '';
+    const matchedKitVariety = nextVariety ? lookupRabbitVariety(nextVariety) : null;
+    const nextGenotype = rawGenotype.trim() || matchedKitVariety?.genotype || '';
     db.prepare(`
       UPDATE kits SET
         name = ?, tattoo = ?, sex = ?, variety = ?, genotype = ?, status = ?,
@@ -475,8 +484,8 @@ export function createLittersRouter(db: DB): Router {
       d.name ?? existing.name,
       d.tattoo ?? existing.tattoo,
       d.sex ?? existing.sex,
-      d.variety ?? existing.variety,
-      d.genotype ?? existing.genotype,
+      nextVariety,
+      nextGenotype,
       d.status ?? existing.status,
       d.currentWeightGrams !== undefined ? d.currentWeightGrams : existing.current_weight_grams,
       d.liveWeightGrams !== undefined ? d.liveWeightGrams : existing.live_weight_grams,
@@ -559,6 +568,11 @@ export function createLittersRouter(db: DB): Router {
     const name = String(req.body?.name || kit.name || `Kit ${kit.tattoo || ''}`).trim();
     const status = req.body?.status || 'junior';
     const cage = String(req.body?.cage || litter?.cage || '');
+    const species = litter?.species === 'cavy' ? 'cavy' : 'rabbit';
+    const rawVariety = String(req.body?.variety ?? kit.variety ?? '').trim();
+    const matchedVariety = species === 'rabbit' && rawVariety ? lookupRabbitVariety(rawVariety) : null;
+    const finalVariety = matchedVariety ? matchedVariety.name : rawVariety;
+    const finalGenotype = String(req.body?.genotype ?? kit.genotype ?? '').trim() || matchedVariety?.genotype || '';
 
     db.prepare(`
       INSERT INTO rabbits (
@@ -567,8 +581,8 @@ export function createLittersRouter(db: DB): Router {
         sire_id, dam_id, litter_id, price_cents, notes, share_token, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'born_here', ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      rabbitId, uid, settings?.prefix || '', name, litter?.species === 'cavy' ? 'cavy' : 'rabbit', kit.tattoo || '',
-      kit.sex || 'unknown', litter?.breed || '', kit.variety || '', kit.genotype || '',
+      rabbitId, uid, settings?.prefix || '', name, species, kit.tattoo || '',
+      kit.sex || 'unknown', litter?.breed || '', finalVariety, finalGenotype,
       litter?.kindle_date || null, litter?.kindle_date || null, kit.current_weight_grams,
       cage, status, litter?.sire_id || null, litter?.dam_id || null, litter?.id || null,
       kit.sale_price_cents, kit.notes || '', newToken(), now, now
