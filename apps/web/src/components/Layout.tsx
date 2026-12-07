@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  Award, Baby, BarChart3, BookOpen, CalendarCheck, ChevronRight, CircleHelp, DollarSign,
+  Award, Baby, BarChart3, BookOpen, CalendarCheck, ChevronDown, ChevronRight, CircleHelp, DollarSign,
   ExternalLink, GitFork, Grid, HeartPulse, LayoutDashboard, LogOut, Mail, Menu,
   MessageSquare, QrCode, Rabbit, RefreshCw, Route, ScanLine, Settings, ShoppingBag, WifiOff, X,
 } from 'lucide-react';
@@ -12,34 +12,71 @@ import { PageHelpBanner } from './PageHelpBanner';
 import { RabbitTreeQrCard } from './RabbitTreeQrCard';
 import { NotificationsMenu } from './NotificationsMenu';
 
-const NAV_GROUPS = [
-  { items: [{ to: '/', label: 'Overview', icon: LayoutDashboard }] },
-  { title: 'Breeding', items: [
-    { to: '/rabbits', label: 'Herd', icon: Rabbit },
-    { to: '/litters', label: 'Litters', icon: Baby },
-    { to: '/pedigrees', label: 'Pedigrees & Genetics', icon: GitFork },
-    { to: '/ocr-import', label: 'Import Pedigrees', icon: ScanLine },
-    { to: '/shows', label: 'Shows & Legs', icon: Award },
-  ] },
-  { title: 'Barn management', items: [
-    { to: '/tasks', label: 'Tasks & Calendar', icon: CalendarCheck },
-    { to: '/barn', label: 'Cages & Feed', icon: Grid },
-    { to: '/health', label: 'Health', icon: HeartPulse },
-    { to: '/cage-cards', label: 'Cage Cards & QR', icon: QrCode },
-    { to: '/reports', label: 'Production Reports', icon: BarChart3 },
-  ] },
-  { title: 'Sales & transport', items: [
-    { to: '/marketplace', label: 'Marketplace', icon: ShoppingBag },
-    { to: '/deliveries', label: 'Transport', icon: Route },
-    { to: '/finances', label: 'Finances & Contacts', icon: DollarSign },
-    { to: '/messages', label: 'Messages', icon: Mail },
-    { to: '/community', label: 'Community', icon: MessageSquare },
-  ] },
+type NavItem = { to: string; label: string; icon: React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: boolean | 'true' | 'false' }>; isPlainLink?: boolean };
+type NavDropdownGroup = { id: string; title: string; icon: NavItem['icon']; items: NavItem[] };
+
+const OVERVIEW_ITEM: NavItem = { to: '/', label: 'Overview', icon: LayoutDashboard };
+
+const NAV_DROPDOWNS: NavDropdownGroup[] = [
+  {
+    id: 'breeding',
+    title: 'Breeding & Shows',
+    icon: Rabbit,
+    items: [
+      { to: '/rabbits', label: 'Herd', icon: Rabbit },
+      { to: '/litters', label: 'Litters', icon: Baby },
+      { to: '/pedigrees', label: 'Pedigrees & Genetics', icon: GitFork },
+      { to: '/ocr-import', label: 'Import Pedigrees', icon: ScanLine },
+      { to: '/shows', label: 'Shows & Legs', icon: Award },
+    ],
+  },
+  {
+    id: 'barn',
+    title: 'Barn & Health',
+    icon: CalendarCheck,
+    items: [
+      { to: '/tasks', label: 'Tasks & Calendar', icon: CalendarCheck },
+      { to: '/barn', label: 'Cages & Feed', icon: Grid },
+      { to: '/health', label: 'Health', icon: HeartPulse },
+      { to: '/cage-cards', label: 'Cage Cards & QR', icon: QrCode },
+      { to: '/reports', label: 'Production Reports', icon: BarChart3 },
+    ],
+  },
+  {
+    id: 'sales',
+    title: 'Sales & Community',
+    icon: ShoppingBag,
+    items: [
+      { to: '/marketplace', label: 'Marketplace', icon: ShoppingBag },
+      { to: '/deliveries', label: 'Transport', icon: Route },
+      { to: '/finances', label: 'Finances & Contacts', icon: DollarSign },
+      { to: '/messages', label: 'Messages', icon: Mail },
+      { to: '/community', label: 'Community', icon: MessageSquare },
+    ],
+  },
+  {
+    id: 'workspace',
+    title: 'Workspace',
+    icon: Settings,
+    items: [
+      { to: '/settings', label: 'Settings', icon: Settings },
+      { to: '/help', label: 'Help Center', icon: BookOpen, isPlainLink: true },
+    ],
+  },
 ];
 
-const NAV_ITEMS = NAV_GROUPS.flatMap(({ items }) => items);
+const NAV_ITEMS = [OVERVIEW_ITEM, ...NAV_DROPDOWNS.flatMap(({ items }) => items)];
 const MOBILE_PATHS = ['/', '/rabbits', '/litters', '/deliveries'];
 const TIPS_KEY = 'rabbittree_show_page_tips';
+
+function isPathInItem(pathname: string, to: string) {
+  return to === '/' ? pathname === '/' : (pathname === to || pathname.startsWith(`${to}/`));
+}
+
+function getActiveGroupId(pathname: string): string | null {
+  const match = NAV_DROPDOWNS.find((group) => group.items.some((item) => isPathInItem(pathname, item.to)));
+  return match?.id ?? null;
+}
 
 function Brand() {
   return (
@@ -58,19 +95,31 @@ export function Layout() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [msgUnreadCount, setMsgUnreadCount] = useState(0);
   const [showTips, setShowTips] = useState(() => localStorage.getItem(TIPS_KEY) === 'true');
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const active = getActiveGroupId(pathname);
+    return active ? { [active]: true } : {};
+  });
   const terms = getSpeciesTerms(settings?.speciesMode);
   const rabbitryName = settings?.name || `My ${terms.programLabel}`;
   const profileUrl = settings?.slug && settings.publicProfileEnabled
     ? (settings.rabbitreeNumber ? `/rt/${settings.rabbitreeNumber}` : `/r/${settings.slug}`)
     : null;
-  const currentItem = NAV_ITEMS.find(({ to }) => pathname === to || pathname.startsWith(`${to}/`));
+  const currentItem = NAV_ITEMS.find(({ to }) => isPathInItem(pathname, to));
   const currentLabel = currentItem?.label || (pathname.startsWith('/routes/') ? 'Shared Route' : 'Settings');
 
   useEffect(() => {
     toolsMenu.current?.close();
     setHelpOpen(false);
+    const activeGroup = getActiveGroupId(pathname);
+    if (activeGroup) {
+      setOpenGroups((prev) => (prev[activeGroup] ? prev : { [activeGroup]: true }));
+    }
     if (!window.location.hash) window.scrollTo(0, 0);
   }, [pathname]);
+
+  function toggleGroup(groupId: string) {
+    setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  }
 
   function toggleTips(next: boolean) {
     setShowTips(next);
@@ -78,26 +127,82 @@ export function Layout() {
   }
 
   function renderNav() {
+    const OverviewIcon = OVERVIEW_ITEM.icon;
     return (
-      <>
-        {NAV_GROUPS.map(({ title, items }) => (
-          <div key={title ?? 'overview'} className="workspace-nav-group">
-            {title && <div className="workspace-nav-label">{title}</div>}
-            {items.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} end={to === '/'} onClick={() => toolsMenu.current?.close()} className="workspace-nav-link">
-                <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
-                <span>{label}</span>
-                {to === '/messages' && msgUnreadCount > 0 && <span className="workspace-nav-count">{msgUnreadCount > 99 ? '99+' : msgUnreadCount}</span>}
-              </NavLink>
-            ))}
-          </div>
-        ))}
-        <div className="workspace-nav-group">
-          <div className="workspace-nav-label">Workspace</div>
-          <NavLink to="/settings" onClick={() => toolsMenu.current?.close()} className="workspace-nav-link"><Settings size={17} strokeWidth={1.8} /> <span>Settings</span></NavLink>
-          <Link to="/help" className="workspace-nav-link"><BookOpen size={17} strokeWidth={1.8} /> <span>Help Center</span></Link>
-        </div>
-      </>
+      <div className="workspace-nav-stack">
+        <NavLink
+          to={OVERVIEW_ITEM.to}
+          end
+          onClick={() => toolsMenu.current?.close()}
+          className="workspace-nav-link"
+        >
+          <OverviewIcon size={17} strokeWidth={1.8} aria-hidden="true" />
+          <span>{OVERVIEW_ITEM.label}</span>
+        </NavLink>
+
+        {NAV_DROPDOWNS.map((group) => {
+          const GroupIcon = group.icon;
+          const isOpen = !!openGroups[group.id];
+          const hasActiveChild = group.items.some((item) => isPathInItem(pathname, item.to));
+          const groupUnread = group.id === 'sales' ? msgUnreadCount : 0;
+
+          return (
+            <div key={group.id} className="workspace-nav-dropdown">
+              <button
+                type="button"
+                className="workspace-nav-dropdown-trigger"
+                aria-expanded={isOpen}
+                data-active={hasActiveChild ? 'true' : undefined}
+                onClick={() => toggleGroup(group.id)}
+              >
+                <GroupIcon size={17} strokeWidth={1.8} aria-hidden="true" />
+                <span className="truncate">{group.title}</span>
+                {!isOpen && groupUnread > 0 && (
+                  <span className="workspace-nav-count">{groupUnread > 99 ? '99+' : groupUnread}</span>
+                )}
+                <ChevronDown
+                  size={15}
+                  strokeWidth={2}
+                  aria-hidden="true"
+                  className={`workspace-nav-chevron ${isOpen ? 'is-open' : ''}`}
+                />
+              </button>
+
+              {isOpen && (
+                <div className="workspace-nav-dropdown-panel">
+                  {group.items.map(({ to, label, icon: Icon, isPlainLink }) =>
+                    isPlainLink ? (
+                      <Link
+                        key={to}
+                        to={to}
+                        onClick={() => toolsMenu.current?.close()}
+                        className="workspace-nav-link workspace-nav-sublink"
+                      >
+                        <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
+                        <span>{label}</span>
+                      </Link>
+                    ) : (
+                      <NavLink
+                        key={to}
+                        to={to}
+                        end={to === '/'}
+                        onClick={() => toolsMenu.current?.close()}
+                        className="workspace-nav-link workspace-nav-sublink"
+                      >
+                        <Icon size={15} strokeWidth={1.8} aria-hidden="true" />
+                        <span>{label}</span>
+                        {to === '/messages' && msgUnreadCount > 0 && (
+                          <span className="workspace-nav-count">{msgUnreadCount > 99 ? '99+' : msgUnreadCount}</span>
+                        )}
+                      </NavLink>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     );
   }
 
