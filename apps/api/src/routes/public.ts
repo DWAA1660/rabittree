@@ -212,15 +212,20 @@ export function createPublicRouter(db: DB): Router {
       listings = listings.filter((l) => l.availableRoutesCount > 0 || l.isLocalPickupEligible);
     }
 
-    const breedCountsMap = new Map<string, number>();
+    const breedCountsMap = new Map<string, { label: string; count: number }>();
     for (const l of listings) {
-      if (l.breed) {
-        breedCountsMap.set(l.breed, (breedCountsMap.get(l.breed) || 0) + 1);
+      const cleanBreed = (l.breed || '').trim();
+      if (cleanBreed) {
+        const key = cleanBreed.toLowerCase();
+        const existing = breedCountsMap.get(key);
+        if (existing) existing.count += 1;
+        else breedCountsMap.set(key, { label: cleanBreed, count: 1 });
       }
     }
 
     if (breed && breed !== 'all') {
-      listings = listings.filter((l) => l.breed.toLowerCase() === breed.toLowerCase());
+      const targetBreed = breed.trim().toLowerCase();
+      listings = listings.filter((l) => (l.breed || '').trim().toLowerCase() === targetBreed);
     }
     if (species === 'rabbit' || species === 'cavy') {
       listings = listings.filter((l) => l.species === species);
@@ -266,8 +271,8 @@ export function createPublicRouter(db: DB): Router {
       listings.sort((a, b) => bestBuyerDist(a) - bestBuyerDist(b));
     }
 
-    const breeds = Array.from(breedCountsMap.entries())
-      .map(([name, count]) => ({ breed: name, count }))
+    const breeds = Array.from(breedCountsMap.values())
+      .map(({ label, count }) => ({ breed: label, count }))
       .sort((a, b) => b.count - a.count || a.breed.localeCompare(b.breed));
 
     res.json({ listings, breeds });

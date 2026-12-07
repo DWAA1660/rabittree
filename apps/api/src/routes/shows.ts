@@ -223,7 +223,7 @@ export function createShowsRouter(db: DB): Router {
       shows = shows.filter(
         (sh) =>
           sh.sanctionedBreeds.length === 0 ||
-          sh.sanctionedBreeds.some((b) => b.toLowerCase() === breed)
+          sh.sanctionedBreeds.some((b) => b.trim().toLowerCase() === breed)
       );
     }
 

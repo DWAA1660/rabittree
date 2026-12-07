@@ -518,7 +518,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
   const totalUnread = dmUnread + inquiryUnread;
 
   const filteredDirectory = directory.filter((item) => {
-    if (dirBreed !== 'all' && !item.breeds.some((b) => b.toLowerCase() === dirBreed.toLowerCase())) {
+    if (dirBreed !== 'all' && !item.breeds.some((b) => b.trim().toLowerCase() === dirBreed.trim().toLowerCase())) {
       return false;
     }
     return true;
