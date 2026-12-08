@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { basename, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const app = 'com.rabbittree.app';
+const exec = promisify(execFile);
+
+async function command(tool, ...args) {
+  const { stdout } = await exec(tool, args, {
+    timeout: 120_000,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+  });
+  return stdout.trim();
+}
+
+// Exported for tests. Always use a dedicated, already-booted emulator.
+export async function androidSmoke(serial, apk, run = command, wait = sleep) {
+  assert.match(serial, /^emulator-\d+$/, 'Use an explicit Android emulator serial; physical devices are not supported.');
+  const adb = (...args) => run('adb', '-s', serial, ...args);
+  assert.equal(await adb('get-state'), 'device', 'The selected Android emulator is not ready.');
+  assert.equal(await adb('shell', 'getprop', 'sys.boot_completed'), '1', 'Wait for Android to finish booting.');
+  const packages = await adb('shell', 'pm', 'list', 'packages', app);
+  assert.ok(!packages.split(/\r?\n/).includes('package:' + app), 'Use a clean emulator; RabbitTree is already installed.');
+  const os = await adb('shell', 'getprop', 'ro.build.version.release');
+
+  assert.match(await adb('install', apk), /\bSuccess\b/, 'APK install did not report success.');
+  try {
+    const activity = (await adb('shell', 'cmd', 'package', 'resolve-activity', '--brief',
+      '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', app)).split(/\r?\n/).at(-1);
+    assert.match(activity, /^com\.rabbittree\.app\/[A-Za-z0-9_.$]+$/, 'RabbitTree launcher activity was not resolved.');
+    const launch = await adb('shell', 'am', 'start', '-W', '-n', activity);
+    assert.match(launch, /^Status: ok$/m, 'Android did not report a successful launch.');
+
+    const uiFile = '/data/local/tmp/rabbittree-launch-smoke.xml';
+    try {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        // Remove each snapshot before dumping so a failed dump cannot reuse stale UI.
+        await adb('shell', 'rm', '-f', uiFile);
+        try {
+          await adb('shell', 'uiautomator', 'dump', uiFile);
+          const tree = await adb('shell', 'cat', uiFile);
+          const heading = /\b(?:text|content-desc)="Everything your rabbitry needs\."/;
+          if (tree.includes('package="' + app + '"') && heading.test(tree)) {
+            return { platform: 'android-emulator', os, checks: ['installed', 'launched', 'signed-out landing page rendered'] };
+          }
+        } catch {
+          // Android may be between its splash screen and WebView accessibility.
+        }
+        if (attempt < 7) await wait(1500);
+      }
+      throw new Error('RabbitTree launcher opened but the signed-out landing page was not accessible. Ensure the emulator is unlocked.');
+    } finally {
+      await adb('shell', 'rm', '-f', uiFile);
+    }
+  } finally {
+    await adb('uninstall', app);
+  }
+}
+
+// simctl launch verifies the simulator process, not the contents of the WebView.
+export async function iosSmoke(udid, appPath, run = command) {
+  assert.match(udid, /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i, 'Pass the UDID of a dedicated booted iOS Simulator.');
+  const sim = (...args) => run('xcrun', 'simctl', ...args);
+  const { devices } = JSON.parse(await sim('list', 'devices', 'booted', '--json'));
+  const runtime = Object.entries(devices).find(([, members]) => members.some(
+    (device) => device.udid.toLowerCase() === udid.toLowerCase() && device.state === 'Booted' && device.isAvailable,
+  ))?.[0];
+  assert.ok(runtime?.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-'), 'Boot the selected iOS Simulator first.');
+  const version = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').replaceAll('-', '.');
+  const apps = await sim('listapps', udid);
+  assert.ok(!/\bcom\.rabbittree\.app["']?\s*[:=]/.test(apps), 'Use a clean simulator; RabbitTree is already installed.');
+  assert.equal(await run('plutil', '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(appPath, 'Info.plist')), app,
+    'This is not the RabbitTree simulator app.');
+  await sim('install', udid, appPath);
+  try {
+    const launch = await sim('launch', udid, app);
+    assert.match(launch, /^com\.rabbittree\.app:\s+\d+$/, 'iOS Simulator returned no RabbitTree process ID.');
+    return { platform: 'ios-simulator', os: version, checks: ['installed', 'launched'] };
+  } finally {
+    await sim('uninstall', udid, app);
+  }
+}
+
+async function main() {
+  const [platform, device, filename, ...rest] = process.argv.slice(2);
+  if (!['android', 'ios'].includes(platform) || !device || !filename || rest.length) {
+    throw new Error('Usage: node scripts/native-launch-smoke.mjs android emulator-5554 build.apk | ios SIMULATOR_UDID App.app');
+  }
+  const path = resolve(filename);
+  if (platform === 'android') assert.ok(path.endsWith('.apk') && (await stat(path)).isFile(), 'Pass the RabbitTree debug APK.');
+  else assert.ok(path.endsWith('.app') && (await stat(path)).isDirectory(), 'Unzip and pass the simulator App.app.');
+  const result = platform === 'android' ? await androidSmoke(device, path) : await iosSmoke(device, path);
+  const sha256 = platform === 'android' ? createHash('sha256').update(await readFile(path)).digest('hex') : undefined;
+  console.log(JSON.stringify({ ...result, artifact: basename(path), sha256, physicalDeviceVerified: false }, null, 2));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    // Avoid subprocess environment, UI dumps, and signing metadata in build logs.
+    console.error(error.message.split(/\r?\n/, 1)[0]);
+    process.exitCode = 1;
+  });
+}

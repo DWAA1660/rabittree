@@ -55,6 +55,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -w @rabbittree/shared && npm run build -w @rabbittree/api
+      - name: Check native launch runner
+        run: node --test scripts/native-launch-smoke.test.mjs
       - name: Exercise Android and iOS origin requests
         shell: bash
         run: |
@@ -113,3 +115,27 @@ jobs:
           path: native-artifacts/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Verify the packaged app launches in iOS Simulator
+        if: matrix.platform == 'ios'
+        shell: bash
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available --json | node -e '
+            const devices = JSON.parse(require("node:fs").readFileSync(0, "utf8")).devices;
+            const match = Object.entries(devices)
+              .filter(([runtime]) => runtime.startsWith("com.apple.CoreSimulator.SimRuntime.iOS-"))
+              .reverse()
+              .flatMap(([, group]) => group)
+              .find((device) => device.isAvailable && device.name.startsWith("iPhone"));
+            if (!match) throw new Error("No iPhone simulator is available on this runner.");
+            process.stdout.write(match.udid);
+          ')"
+          xcrun simctl bootstatus "$udid" -b
+          artifact=(native-artifacts/*-simulator.zip)
+          test "${#artifact[@]}" = 1 && test -f "${artifact[0]}"
+          extracted="$(mktemp -d)"
+          trap 'rm -rf "$extracted"' EXIT
+          ditto -x -k "${artifact[0]}" "$extracted"
+          node scripts/native-launch-smoke.mjs ios "$udid" "$extracted/App.app" | tee -a "$GITHUB_STEP_SUMMARY"
