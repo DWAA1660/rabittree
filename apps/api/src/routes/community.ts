@@ -687,6 +687,18 @@ export function createCommunityRouter(db: DB): Router {
     res.json({ ok: true });
   });
 
+  // A listing inquiry must be a sent attachment from this account to that listing's current owner.
+  router.get('/community/messages/listing-inquiries', (req: AuthRequest, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const inquiries = db.prepare(`
+      SELECT DISTINCT m.rabbit_id AS "rabbitId", m.recipient_user_id AS "sellerUserId"
+      FROM direct_messages m
+      INNER JOIN rabbits r ON r.id = m.rabbit_id AND r.user_id = m.recipient_user_id
+      WHERE m.sender_user_id = ?
+    `).all(req.userId!);
+    res.json(inquiries);
+  });
+
   // Direct Messages: List conversation threads (with latest attached rabbit listing!)
   router.get('/community/messages/threads', (req: AuthRequest, res) => {
     const uid = req.userId!;

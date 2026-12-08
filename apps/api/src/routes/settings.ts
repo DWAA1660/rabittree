@@ -76,7 +76,7 @@ const BACKUP_TABLES = {
   },
   transactions: {
     table: 'transactions', prefix: 'txn', owner: true,
-    fields: 'type category amount_cents date description created_at',
+    fields: 'type category amount_cents date description created_at health_expense_history',
   },
 } as const;
 
@@ -111,7 +111,7 @@ const linkFields: Partial<Record<BackupSection, string>> = {
   rabbits: 'sire_id dam_id litter_id', rabbitPhotos: 'rabbit_id', litters: 'sire_id dam_id chain_template_id',
   weightLogs: 'rabbit_id', kits: 'litter_id promoted_rabbit_id', kitWeightLogs: 'kit_id',
   tasks: 'rabbit_id litter_id health_record_id', healthRecords: 'rabbit_id', showRecords: 'rabbit_id',
-  transactions: 'rabbit_id litter_id contact_id',
+  transactions: 'rabbit_id litter_id contact_id health_record_id',
 };
 
 const conflictFields: Record<BackupSection, string[]> = {
@@ -333,6 +333,7 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreM
         rabbit_id: mapped('rabbits', row.rabbit_id),
         litter_id: mapped('litters', row.litter_id),
         contact_id: mapped('contacts', row.contact_id),
+        health_record_id: mapped('healthRecords', row.health_record_id),
       });
     }
 

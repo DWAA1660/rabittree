@@ -45,6 +45,48 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type PrepMode = 'contrast' | 'bw' | 'original';
 
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener('abort', cancel, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+  });
+}
+
+async function withPdf<T>(file: Blob, signal: AbortSignal, read: (pdf: pdfjsLib.PDFDocumentProxy) => Promise<T>): Promise<T> {
+  const buf = await abortable(file.arrayBuffer(), signal);
+  signal.throwIfAborted();
+  const loading = pdfjsLib.getDocument({ data: buf });
+  let closing: Promise<void> | undefined;
+  const close = () => { closing ??= loading.destroy().catch(() => {}); };
+  signal.addEventListener('abort', close, { once: true });
+  try {
+    const pdf = await abortable(loading.promise, signal);
+    signal.throwIfAborted();
+    return await abortable(read(pdf), signal);
+  } finally {
+    signal.removeEventListener('abort', close);
+    close();
+    await closing;
+  }
+}
+
+async function renderPdfPage(page: pdfjsLib.PDFPageProxy, scale: number, signal: AbortSignal) {
+  const viewport = page.getViewport({ scale });
+  const canvas = makeCanvas(viewport.width, viewport.height);
+  const canvasContext = canvas.getContext('2d')!;
+  const render = page.render({ canvasContext, viewport, canvas, background: '#fff' });
+  const cancel = () => render.cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    await abortable(render.promise, signal);
+    return { canvas, viewport };
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 interface ParseResponse {
   pedigree: OcrRabbitDraft;
   detectedMode: string;
@@ -217,12 +259,13 @@ async function readPedigreeBoxes(
   page: HTMLCanvasElement,
   boxes: OcrPedigreeBox[],
   mode: PrepMode,
-  onBox: (read: number, total: number) => void
+  onBox: (read: number, total: number) => void,
+  signal: AbortSignal
 ): Promise<{ rawText: string; cells: OcrPedigreeCell[] }> {
   const headerHeight = Math.min(...boxes.map((box) => box.y0)) - page.height * 0.012;
   const total = boxes.length + Number(headerHeight > page.height * 0.05);
   const cells: OcrPedigreeCell[] = [];
-  await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+  await abortable(worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK }), signal);
   for (const box of boxes) {
     // Keep the thin gray borders and branch connectors out of the text image.
     const insetX = Math.max(1, (box.x1 - box.x0) * 0.013);
@@ -236,13 +279,13 @@ async function readPedigreeBoxes(
     // Preserve anti-aliased small print. Whole-page contrast settings can erase thin strokes.
     if (mode === 'bw') enhanceContrast(crop, mode, 1);
     onBox(cells.length, total);
-    const result = await worker.recognize(crop);
+    const result = await abortable(worker.recognize(crop), signal);
     let text = result.data.text.trim();
     const weight = readPedigreeCellWeight(text);
     if (mode === 'contrast' && weight?.hasNumber && weight.grams === null) {
       // Try a second rendering only for an incomplete numeric weight. Keep the other fields from the first pass.
       enhanceContrast(crop, mode, 1.12);
-      const retry = await worker.recognize(crop);
+      const retry = await abortable(worker.recognize(crop), signal);
       const clearerWeight = readPedigreeCellWeight(retry.data.text);
       if (clearerWeight?.grams != null) text = text.replace(weight.line, clearerWeight.line);
     }
@@ -252,9 +295,9 @@ async function readPedigreeBoxes(
   let header = '';
   if (total > boxes.length) {
     onBox(cells.length, total);
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    await abortable(worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT }), signal);
     const crop = drawCrop(page, { x0: 0, y0: 0, x1: page.width, y1: headerHeight }, Math.max(1, 2000 / page.width));
-    header = (await worker.recognize(crop)).data.text.trim();
+    header = (await abortable(worker.recognize(crop), signal)).data.text.trim();
   }
   return { rawText: formatBoxText(header, cells), cells };
 }
@@ -313,35 +356,13 @@ function extractSplitOcrLines(recognized: RecognizeResult, imageWidth: number): 
   return results;
 }
 
-/**
- * Load a PDF pedigree: renders page 1 to a crisp image preview AND extracts native PDF text
- * with exact bounding boxes (or falls back to OCR if the PDF is a scanned photo).
- */
-async function extractPdfPedigree(file: Blob): Promise<{
-  previewBlob: Blob;
-  width: number;
-  height: number;
-  nativeText: string;
-  nativeLines: OcrLineInput[];
-  cells: OcrPedigreeCell[];
-}> {
-  const buf = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: buf });
-  const pdf = await loadingTask.promise;
-  const page = await pdf.getPage(1);
-
+/** Render and extract the selected PDF page; scanned pages use the OCR fallback. */
+async function extractPdfPedigree(pdf: pdfjsLib.PDFDocumentProxy, pageNumber: number, signal: AbortSignal) {
+  const page = await pdf.getPage(pageNumber);
+  signal.throwIfAborted();
   const baseViewport = page.getViewport({ scale: 1 });
-  const renderScale = Math.min(2.5, Math.max(1.5, 1900 / Math.max(baseViewport.width, baseViewport.height)));
-  const viewport = page.getViewport({ scale: renderScale });
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(viewport.width);
-  canvas.height = Math.round(viewport.height);
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+  const renderScale = Math.min(2.5, 2400 / Math.max(baseViewport.width, baseViewport.height));
+  const { canvas, viewport } = await renderPdfPage(page, renderScale, signal);
 
   // Extract native PDF text items with bounding boxes mapped into viewport coordinates
   const textContent = await page.getTextContent();
@@ -398,10 +419,10 @@ async function extractPdfPedigree(file: Blob): Promise<{
     ? nativeLines.filter((line) => line.bbox!.y1 < Math.min(...boxes.map((box) => box.y0))).map(({ text }) => text).join('\n')
     : '';
   const hasBoxText = cells.filter(({ text }) => text).length >= 3;
-  await loadingTask.destroy();
 
   return {
     previewBlob,
+    previewUrl: canvas.toDataURL('image/jpeg', 0.9),
     width: canvas.width,
     height: canvas.height,
     nativeText: hasBoxText ? formatBoxText(header, cells) : nativeLines.map((line) => line.text).join('\n'),
@@ -426,6 +447,11 @@ export function OcrPhotoImport() {
   const [prepMode, setPrepMode] = useState<PrepMode>('contrast');
   const [rotation, setRotation] = useState(0);
   const [batchMode, setBatchMode] = useState(false);
+  const [pdfSource, setPdfSource] = useState<{ file: Blob; pages: number } | null>(null);
+  const [pdfPage, setPdfPage] = useState(1);
+  const [pdfThumb, setPdfThumb] = useState<{ page: number; url: string } | null>(null);
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const activeScan = useRef<AbortController | null>(null);
 
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -470,52 +496,125 @@ export function OcrPhotoImport() {
     return () => window.removeEventListener('paste', onPaste);
   }, [prepMode, scanning, importing]);
 
-  async function runOcrOnImageBlob(blob: Blob, mode: PrepMode, rotDeg: number) {
+  useEffect(() => () => activeScan.current?.abort(), []);
+  useEffect(() => {
+    if (!pdfSource?.pages) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setPdfThumb(null);
+    setThumbFailed(false);
+    void withPdf(pdfSource.file, signal, async (pdf) => {
+      const page = await pdf.getPage(pdfPage);
+      signal.throwIfAborted();
+      const size = page.getViewport({ scale: 1 });
+      const { canvas } = await renderPdfPage(page, Math.min(1, 480 / Math.max(size.width, size.height)), signal);
+      return canvas.toDataURL('image/jpeg', 0.85);
+    }).then((url) => {
+      if (!signal.aborted) setPdfThumb({ page: pdfPage, url });
+    }).catch(() => {
+      if (!signal.aborted) setThumbFailed(true);
+    });
+    return () => controller.abort();
+  }, [pdfSource, pdfPage]);
+
+  function clearResult() {
+    setDraft(null);
+    setMeta(null);
+    setRawText('');
+  }
+
+  async function runScan(initial: string, task: (signal: AbortSignal) => Promise<void>) {
+    if (activeScan.current || importing) return;
+    const controller = new AbortController();
+    activeScan.current = controller;
     setError('');
     setImportedBanner(null);
     setScanning(true);
-    setProgress(8);
-    setStatusText('Upscaling & preparing image for OCR...');
-
-    let worker: Worker | undefined;
+    setProgress(0);
+    setStatusText(initial);
     try {
-      const page = await loadPedigreeImage(blob, rotDeg);
-      const boxes = findPedigreeBoxes(page);
-      setPreviewUrl(page.toDataURL('image/jpeg', 0.92));
-      setStatusText('Starting OCR…');
-      setProgress(18);
+      await task(controller.signal);
+    } catch (err) {
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not scan this pedigree. Try a different image or paste the text.');
+    } finally {
+      if (activeScan.current === controller) {
+        activeScan.current = null;
+        if (!controller.signal.aborted) setScanning(false);
+      }
+    }
+  }
 
-      let read = 0;
-      let total = 1;
-      worker = await createWorker('eng', 1, {
-        logger: (entry) => {
-          if (entry.status === 'recognizing text') {
-            setProgress((previous) => Math.max(previous, Math.round(20 + ((read + entry.progress) / total) * 65)));
-          }
-        },
-      });
+  function cancelScan() {
+    const controller = activeScan.current;
+    if (!controller) return;
+    activeScan.current = null;
+    controller.abort();
+    setScanning(false);
+    setProgress(0);
+    setStatusText('Scan canceled. Your source is still here.');
+  }
 
-      let scan: {
-        rawText: string;
-        cells?: OcrPedigreeCell[];
-        lines?: OcrLineInput[];
-        imageSize?: { width: number; height: number };
-        imageDataUrl?: string;
-      };
+  async function parseScan(input: Record<string, unknown>, signal: AbortSignal, engine?: string) {
+    signal.throwIfAborted();
+    setProgress(90);
+    setStatusText('Building the pedigree preview…');
+    const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
+      method: 'POST', body: JSON.stringify(input), signal,
+    });
+    signal.throwIfAborted();
+    setRawText(input.rawText as string);
+    setDraft(parsed.pedigree);
+    setSelectedPosition('root');
+    setMeta({ mode: parsed.detectedMode, engine: engine || parsed.engine, warnings: parsed.warnings || [] });
+    setProgress(100);
+    setStatusText('Ready to preview, edit & import');
+  }
+
+  async function runOcrOnImageBlob(blob: Blob, mode: PrepMode, rotDeg: number, signal: AbortSignal) {
+    setProgress(8);
+    setStatusText('Upscaling & preparing image for OCR…');
+
+    const page = await abortable(loadPedigreeImage(blob, rotDeg), signal);
+    signal.throwIfAborted();
+    const boxes = findPedigreeBoxes(page);
+    setPreviewUrl(page.toDataURL('image/jpeg', 0.92));
+    setStatusText('Starting OCR…');
+    setProgress(18);
+
+    let read = 0;
+    let total = 1;
+    const workerPromise = createWorker('eng', 1, {
+      logger: (entry) => {
+        if (!signal.aborted && entry.status === 'recognizing text') {
+          setProgress((previous) => Math.max(previous, Math.round(20 + ((read + entry.progress) / total) * 65)));
+        }
+      },
+    });
+    let worker: Worker | undefined;
+    let closing: Promise<unknown> | undefined;
+    const close = () => { closing ??= workerPromise.then((ready) => ready.terminate()).catch(() => {}); };
+    signal.addEventListener('abort', close, { once: true });
+    try {
+      worker = await abortable(workerPromise, signal);
+      signal.throwIfAborted();
+      let scan: { rawText: string; cells?: OcrPedigreeCell[]; lines?: OcrLineInput[];
+        imageSize?: { width: number; height: number }; imageDataUrl?: string };
       if (boxes.length) {
         scan = await readPedigreeBoxes(worker, page, boxes, mode, (index, count) => {
           read = index;
           total = count;
           setStatusText(index < boxes.length ? `Reading pedigree box ${index + 1} of ${boxes.length}…` : 'Reading the pedigree heading…');
-        });
+        }, signal);
       } else {
         const longest = Math.max(page.width, page.height);
         const scale = longest < 1500 ? Math.min(2.5, 2000 / longest) : Math.min(1, 2400 / longest);
         const fullPage = drawCrop(page, { x0: 0, y0: 0, x1: page.width, y1: page.height }, scale);
         enhanceContrast(fullPage, mode, 1.5);
-        await worker.setParameters({ tessedit_pageseg_mode: fullPage.width > fullPage.height ? PSM.SPARSE_TEXT : PSM.AUTO });
+        await abortable(worker.setParameters({ tessedit_pageseg_mode: fullPage.width > fullPage.height ? PSM.SPARSE_TEXT : PSM.AUTO }), signal);
+        signal.throwIfAborted();
         setStatusText('Reading the full page…');
-        const result = await worker.recognize(fullPage, {}, { blocks: true });
+        const result = await abortable(worker.recognize(fullPage, {}, { blocks: true }), signal);
+        signal.throwIfAborted();
         scan = {
           rawText: result.data.text,
           lines: extractSplitOcrLines(result, fullPage.width),
@@ -523,167 +622,118 @@ export function OcrPhotoImport() {
           imageDataUrl: fullPage.toDataURL('image/jpeg', 0.9),
         };
       }
-
-      setRawText(scan.rawText);
-      setProgress(90);
-      setStatusText('Building the pedigree preview…');
-      const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
-        method: 'POST',
-        body: JSON.stringify(scan),
-      });
-
-      setDraft(parsed.pedigree);
-      setSelectedPosition('root');
-      setMeta({
-        mode: parsed.detectedMode,
-        engine: parsed.engine,
-        warnings: parsed.warnings || [],
-      });
-      setProgress(100);
-      setStatusText('Ready to preview, edit & import');
-    } catch (err: any) {
-      setError(err.message || 'OCR scan failed. Try rotating the image, changing contrast mode, or pasting text.');
+      await parseScan(scan, signal);
     } finally {
-      await worker?.terminate().catch(() => {});
-      setScanning(false);
+      signal.removeEventListener('abort', close);
+      close();
+      // Initialization may still be pending after cancellation; terminate as soon as it resolves.
+      if (worker && !signal.aborted) await closing;
     }
   }
 
-  async function handleAnyFile(file: Blob, fileName = '') {
+  async function scanPdf(pdf: pdfjsLib.PDFDocumentProxy, pageNumber: number, signal: AbortSignal) {
+    setProgress(15);
+    setStatusText(`Rendering PDF page ${pageNumber}…`);
+    const result = await extractPdfPedigree(pdf, pageNumber, signal);
+    signal.throwIfAborted();
+    setSourceBlob(result.previewBlob);
+    setPreviewUrl(result.previewUrl);
+    if (result.nativeText.trim().length >= 40) {
+      await parseScan({
+        rawText: result.nativeText, lines: result.nativeLines, cells: result.cells,
+        imageSize: { width: result.width, height: result.height },
+      }, signal, 'pdf-digital');
+    } else {
+      await runOcrOnImageBlob(result.previewBlob, prepMode, 0, signal);
+    }
+  }
+
+  function handleAnyFile(file: Blob, fileName = '') {
+    if (activeScan.current || importing) return;
     const name = fileName || (file instanceof File ? file.name : '');
     const lower = name.toLowerCase();
     const mime = (file.type || '').toLowerCase();
 
-    setError('');
-    setImportedBanner(null);
-    setDraft(null);
-    setMeta(null);
-    setRawText('');
+    clearResult();
     setPreviewUrl(null);
     setSourceBlob(null);
     setSourceName(name);
     setRotation(0);
+    setPdfSource(null);
+    setPdfPage(1);
 
-    // 1. Structured text / JSON / CSV / HTML / TXT files -> instant zero-OCR parse!
-    const isTextLike =
-      mime.includes('json') ||
-      mime.includes('csv') ||
-      mime.includes('text/') ||
-      mime.includes('html') ||
-      /\.(json|csv|tsv|txt|html?)$/i.test(lower);
+    if (mime === 'application/pdf' || lower.endsWith('.pdf')) {
+      setPdfSource({ file, pages: 0 });
+      openPdf(file);
+      return;
+    }
 
+    const isTextLike = /json|csv|text\/|html/.test(mime) || /\.(json|csv|tsv|txt|html?)$/.test(lower);
     if (isTextLike) {
-      setScanning(true);
-      setProgress(40);
-      setStatusText(`Reading ${name || 'pedigree file'}...`);
-      try {
-        const text = await file.text();
-        setRawText(text);
-        setPreviewUrl(null);
-        setSourceBlob(null);
-        const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
-          method: 'POST',
-          body: JSON.stringify({ rawText: text }),
-        });
-        setDraft(parsed.pedigree);
-        setSelectedPosition('root');
-        setMeta({ mode: parsed.detectedMode, engine: 'file-parser', warnings: parsed.warnings || [] });
-        setProgress(100);
-        setStatusText('Ready to preview, edit & import');
-      } catch (err: any) {
-        setError(err.message || 'Could not parse file');
-      } finally {
-        setScanning(false);
-      }
+      void runScan(`Reading ${name || 'pedigree file'}…`, async (signal) => {
+        const text = await abortable(file.text(), signal);
+        await parseScan({ rawText: text }, signal, 'file-parser');
+      });
       return;
     }
-
-    // 2. PDF Pedigrees -> native PDF text + exact coordinates, OR auto-fallback to OCR on scanned PDFs!
-    const isPdf = mime === 'application/pdf' || lower.endsWith('.pdf');
-    if (isPdf) {
-      setScanning(true);
-      setProgress(15);
-      setStatusText('Rendering PDF pedigree & extracting text...');
-      try {
-        const pdfResult = await extractPdfPedigree(file);
-        setSourceBlob(pdfResult.previewBlob);
-        setPreviewUrl(URL.createObjectURL(pdfResult.previewBlob));
-
-        if (pdfResult.nativeText.trim().length >= 40) {
-          // Digital PDF (Everbreed, Evans, Kintraks, ARBA PDF) -> 100% crisp text coordinates!
-          setRawText(pdfResult.nativeText);
-          setProgress(80);
-          setStatusText('Parsing digital PDF pedigree layout...');
-          const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
-            method: 'POST',
-            body: JSON.stringify({
-              rawText: pdfResult.nativeText,
-              lines: pdfResult.nativeLines,
-              cells: pdfResult.cells,
-              imageSize: { width: pdfResult.width, height: pdfResult.height },
-            }),
-          });
-          setDraft(parsed.pedigree);
-          setSelectedPosition('root');
-          setMeta({
-            mode: parsed.detectedMode,
-            engine: 'pdf-digital',
-            warnings: parsed.warnings || [],
-          });
-          setProgress(100);
-          setStatusText('Ready to preview, edit & import');
-          setScanning(false);
-          return;
-        }
-
-        // Scanned image PDF -> run Tesseract OCR on the rendered high-res page!
-        await runOcrOnImageBlob(pdfResult.previewBlob, prepMode, 0);
-      } catch (err: any) {
-        setError(err.message || 'Could not read PDF pedigree. Try saving as PNG/JPG or pasting text.');
-        setScanning(false);
-      }
-      return;
-    }
-
-    // 3. Any image format (JPG, PNG, WebP, GIF, BMP, TIFF, AVIF, SVG)
     setSourceBlob(file);
-    await runOcrOnImageBlob(file, prepMode, 0);
+    void runScan('Preparing image…', (signal) => runOcrOnImageBlob(file, prepMode, 0, signal));
+  }
+
+  function openPdf(file: Blob) {
+    void runScan('Opening PDF…', (signal) => withPdf(file, signal, async (pdf) => {
+      signal.throwIfAborted();
+      setPdfSource({ file, pages: pdf.numPages });
+      if (pdf.numPages === 1) await scanPdf(pdf, 1, signal);
+      else setStatusText('Choose the page you want to scan.');
+    }));
   }
 
   function handleSelectedFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
-    if (file && !scanning && !importing) void handleAnyFile(file, file.name);
+    if (file) handleAnyFile(file, file.name);
+  }
+
+  function selectPdfPage(page: number) {
+    if (!pdfSource || activeScan.current || importing || page < 1 || page > pdfSource.pages || page === pdfPage) return;
+    setPdfPage(page);
+    clearResult();
+    setPreviewUrl(null);
+    setSourceBlob(null);
+    setRotation(0);
+    setStatusText('Choose Scan selected page when you’re ready.');
+    setError('');
+  }
+
+  function scanSelectedPage() {
+    if (!pdfSource?.pages || activeScan.current || importing) return;
+    clearResult();
+    setRotation(0);
+    void runScan(`Preparing PDF page ${pdfPage}…`, (signal) => withPdf(pdfSource.file, signal, (pdf) => scanPdf(pdf, pdfPage, signal)));
+  }
+
+  function scanCurrentImage(nextMode: PrepMode, nextRotation: number) {
+    if (!sourceBlob || activeScan.current || importing) return;
+    clearResult();
+    void runScan('Preparing image…', (signal) => runOcrOnImageBlob(sourceBlob, nextMode, nextRotation, signal));
   }
 
   function handleRotateAndRescan(deltaDeg: number) {
-    if (!sourceBlob || scanning) return;
+    if (!sourceBlob || activeScan.current || importing) return;
     const nextRot = (rotation + deltaDeg + 360) % 360;
     setRotation(nextRot);
-    runOcrOnImageBlob(sourceBlob, prepMode, nextRot);
+    scanCurrentImage(prepMode, nextRot);
   }
 
   function handlePrepModeChange(nextMode: PrepMode) {
     setPrepMode(nextMode);
-    if (sourceBlob && !scanning) {
-      runOcrOnImageBlob(sourceBlob, nextMode, rotation);
-    }
+    scanCurrentImage(nextMode, rotation);
   }
 
-  async function reparseRawText() {
+  function reparseRawText() {
     if (!rawText.trim()) return;
-    setError('');
-    try {
-      const parsed = await apiFetch<ParseResponse>('/pedigrees/ocr-parse', {
-        method: 'POST',
-        body: JSON.stringify({ rawText }),
-      });
-      setDraft(parsed.pedigree);
-      setSelectedPosition('root');
-      setMeta({ mode: parsed.detectedMode, engine: parsed.engine, warnings: parsed.warnings || [] });
-    } catch (err: any) {
-      setError(err.message);
-    }
+    void runScan('Reading pasted text…', (signal) => parseScan({ rawText }, signal));
   }
 
   function updateNodeAtPosition(pos: string, patch: Partial<OcrRabbitDraft> | null) {
@@ -732,7 +782,7 @@ export function OcrPhotoImport() {
 
   async function handleAutoImport(e: React.FormEvent) {
     e.preventDefault();
-    if (scanning || importing) return;
+    if (activeScan.current || importing) return;
     if (!draft || (!targetRabbitId && !draft.name.trim())) {
       setError('Please enter the subject rabbit name before importing.');
       setSelectedPosition('root');
@@ -768,6 +818,7 @@ export function OcrPhotoImport() {
         setDraft(null);
         setPreviewUrl(null);
         setSourceBlob(null);
+        setPdfSource(null);
         setRawText('');
         setMeta(null);
       } else {
@@ -866,7 +917,7 @@ export function OcrPhotoImport() {
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <button
             type="button"
-            disabled={scanning}
+            disabled={scanning || importing}
             onClick={() => cameraInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
@@ -874,7 +925,7 @@ export function OcrPhotoImport() {
           </button>
           <button
             type="button"
-            disabled={scanning}
+            disabled={scanning || importing}
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 border border-stone-300 text-[#1C241E] text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
@@ -882,6 +933,7 @@ export function OcrPhotoImport() {
           </button>
           <button
             type="button"
+            disabled={scanning || importing}
             onClick={() => {
               setShowRawText(true);
               if (!draft) setDraft(createEmptyDraft('unknown'));
@@ -910,8 +962,9 @@ export function OcrPhotoImport() {
 
         <div className="flex flex-wrap items-center justify-center gap-4 pt-1 text-xs text-stone-600">
           <div className="inline-flex items-center gap-1.5">
-            <span className="font-semibold">OCR Scan Filter:</span>
+            <label htmlFor="ocr-filter" className="font-semibold">OCR Scan Filter:</label>
             <select
+              id="ocr-filter"
               value={prepMode}
               disabled={scanning || importing}
               onChange={(e) => handlePrepModeChange(e.target.value as PrepMode)}
@@ -941,11 +994,60 @@ export function OcrPhotoImport() {
               </span>
               <span>{progress}%</span>
             </div>
-            <div className="h-2 rounded-full bg-stone-100 overflow-hidden">
+            <div role="progressbar" aria-label="Pedigree scan" aria-valuenow={progress} className="h-2 rounded-full bg-stone-100 overflow-hidden">
               <div
                 className="h-full bg-[#1B4332] transition-all duration-200"
                 style={{ width: `${progress}%` }}
               />
+            </div>
+            <button type="button" onClick={cancelScan} className="min-h-11 rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold">
+              Cancel scan
+            </button>
+          </div>
+        )}
+        {!scanning && statusText.startsWith('Scan canceled.') && <p role="status" className="text-sm text-stone-700">{statusText}</p>}
+        {!scanning && pdfSource && pdfSource.pages === 0 && (
+          <button type="button" disabled={importing} onClick={() => openPdf(pdfSource.file)}
+            className="min-h-11 rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold">Reopen selected PDF</button>
+        )}
+        {!!pdfSource?.pages && (
+          <section aria-label="PDF page picker" className="space-y-3 border-t border-stone-200 pt-4">
+            <div className="flex flex-wrap justify-center items-center gap-2">
+              <button type="button" disabled={pdfPage <= 1 || scanning || importing} onClick={() => selectPdfPage(pdfPage - 1)}
+                className="min-h-11 rounded-lg border border-stone-300 px-3 text-sm disabled:opacity-50">Previous page</button>
+              <label htmlFor="ocr-pdf-page" className="text-sm font-semibold">PDF page</label>
+              <select id="ocr-pdf-page" value={pdfPage} disabled={scanning || importing}
+                onChange={(e) => selectPdfPage(Number(e.target.value))}
+                className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-sm">
+                {Array.from({ length: pdfSource.pages }, (_, index) => (
+                  <option key={index + 1} value={index + 1}>{index + 1} of {pdfSource.pages}</option>
+                ))}
+              </select>
+              <button type="button" disabled={pdfPage >= pdfSource.pages || scanning || importing} onClick={() => selectPdfPage(pdfPage + 1)}
+                className="min-h-11 rounded-lg border border-stone-300 px-3 text-sm disabled:opacity-50">Next page</button>
+            </div>
+            {pdfThumb?.page === pdfPage ? (
+              <img src={pdfThumb.url} alt={`Preview of PDF page ${pdfPage}`} className="mx-auto max-h-64 max-w-full rounded-lg border border-stone-200 object-contain" />
+            ) : (
+              <p role="status" className="text-xs text-stone-600">
+                {thumbFailed ? 'Could not show this page preview. You can still try scanning it.' : 'Loading page preview…'}
+              </p>
+            )}
+            <button type="button" disabled={scanning || importing} onClick={scanSelectedPage}
+              className="min-h-11 rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Scan selected page</button>
+          </section>
+        )}
+        {!scanning && !draft && sourceBlob && (
+          <div className="space-y-2">
+            {previewUrl && !pdfSource && <img src={previewUrl} alt="Source pedigree image"
+              className="mx-auto max-h-64 max-w-full rounded-lg border border-stone-200 object-contain" />}
+            <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" disabled={importing} onClick={() => handleRotateAndRescan(-90)}
+              className="min-h-11 rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold">Rotate left &amp; scan</button>
+            <button type="button" disabled={importing} onClick={() => scanCurrentImage(prepMode, rotation)}
+              className="min-h-11 rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold">Scan source image</button>
+            <button type="button" disabled={importing} onClick={() => handleRotateAndRescan(90)}
+              className="min-h-11 rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold">Rotate right &amp; scan</button>
             </div>
           </div>
         )}
@@ -1099,7 +1201,7 @@ export function OcrPhotoImport() {
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          disabled={scanning}
+                          disabled={scanning || importing}
                           onClick={() => handleRotateAndRescan(-90)}
                           title="Rotate 90° Left & Re-Scan"
                           className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-700 cursor-pointer disabled:opacity-50"
@@ -1108,7 +1210,7 @@ export function OcrPhotoImport() {
                         </button>
                         <button
                           type="button"
-                          disabled={scanning}
+                          disabled={scanning || importing}
                           onClick={() => handleRotateAndRescan(90)}
                           title="Rotate 90° Right & Re-Scan"
                           className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-700 cursor-pointer disabled:opacity-50"
@@ -1153,6 +1255,7 @@ export function OcrPhotoImport() {
                     />
                     <button
                       type="button"
+                      disabled={scanning || importing}
                       onClick={reparseRawText}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold cursor-pointer"
                     >

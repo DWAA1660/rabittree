@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
@@ -29,9 +29,10 @@ import {
   type MarketplaceListing,
   type Rabbit,
   type RabbitrySettings,
-  type Species,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { apiFetch, apiUrl, getToken } from '../lib/api';
+import { readMarketplaceFilters, writeMarketplaceFilters, type MarketplaceFilters } from '../lib/marketplaceFilters';
+import { publicUrl } from '../lib/publicUrl';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
@@ -56,24 +57,45 @@ const ROUTE_MILE_PRESETS = [
 
 export function MarketplacePage({ standalone = false }: { standalone?: boolean }) {
   const { user, settings, setSettings } = useAuth();
+  const userId = user?.id;
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters = readMarketplaceFilters(searchParams);
+  const { breed: selectedBreed, species: speciesFilter, sex, hasRoutes: onlyWithRoutes } = filters;
+  const [q, setQ] = useState(filters.q);
+  const [maxPrice, setMaxPrice] = useState(filters.maxPrice);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [closestFirst, setClosestFirst] = useState(false);
+  const [shareMode, setShareMode] = useState<'hidden' | 'copied' | 'manual'>('hidden');
+  const filterQuery = writeMarketplaceFilters(filters).toString();
+  const shareUrl = publicUrl(filterQuery ? `/marketplace?${filterQuery}` : '/marketplace');
+
+  useEffect(() => { setQ(filters.q); }, [filters.q]);
+  useEffect(() => { setMaxPrice(filters.maxPrice); }, [filters.maxPrice]);
+  useEffect(() => { setShareMode('hidden'); }, [filterQuery]);
+
+  function updateFilters(changes: Partial<MarketplaceFilters>) {
+    const next = writeMarketplaceFilters({ ...filters, ...changes });
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
+  }
+
+  async function copySearch() {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareMode('copied');
+    } catch {
+      setShareMode('manual');
+    }
+  }
   const [data, setData] = useState<MarketplaceResponse>({ listings: [], breeds: [] });
   const [resultBuyerMatch, setResultBuyerMatch] = useState<BuyerMatch | null>(null);
   const [herdCache, setHerdCache] = useState<HerdCache | null>(null);
   const [herdRequestedFor, setHerdRequestedFor] = useState<string>();
   const [searchStatus, setSearchStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [searchVersion, setSearchVersion] = useState(0);
+  const [settledQuery, setSettledQuery] = useState<string>();
   const [herdVersion, setHerdVersion] = useState(0);
-
-  // Filters
-  const [selectedBreed, setSelectedBreed] = useState('all');
-  const [speciesFilter, setSpeciesFilter] = useState<'all' | Species>('all');
-  const [sex, setSex] = useState('all');
-  const [maxPrice, setMaxPrice] = useState('');
-  const [sort, setSort] = useState('newest');
-  const [q, setQ] = useState('');
-  const [submitted, setSubmitted] = useState({ q: '', maxPrice: '' });
-  const [onlyMine, setOnlyMine] = useState(false);
-  const [onlyWithRoutes, setOnlyWithRoutes] = useState(false);
 
   // Two-sided buyer location filter (optional — all for-sale listings from everyone are shown by default)
   const [buyerCity, setBuyerCity] = useState('');
@@ -84,37 +106,54 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   const hasActiveBuyerFilter = buyerCityVerified && Boolean(buyerCity.trim()) &&
     Number.isFinite(buyerLat) && Number.isFinite(buyerLon);
+  const sort = closestFirst && hasActiveBuyerFilter ? 'closest' : filters.sort;
   const matchingBuyerCity = hasActiveBuyerFilter ? buyerCity.trim() : '';
   const matchingBuyerMaxMiles = hasActiveBuyerFilter ? buyerMaxMiles : null;
 
   // Available Routes Modal & Quick Listing Inquiry Modal
   const [routesModalListing, setRoutesModalListing] = useState<{ listing: MarketplaceListing; buyerMatch: BuyerMatch | null } | null>(null);
   const [messageModalTarget, setMessageModalTarget] = useState<MarketplaceMessageTarget | null>(null);
-  const [messagedIds, setMessagedIds] = useState<Record<string, boolean>>({});
+  const [inquiries, setInquiries] = useState<{ userId: string; sellersByRabbit: Map<string, string> } | null>(null);
+  const [inquiryVersion, setInquiryVersion] = useState(0);
+  useEffect(() => {
+    const token = getToken();
+    if (!userId || !token) return;
+    const request = new AbortController();
+    // Do not retain inquiry history in the shared/offline request cache.
+    void fetch(apiUrl('/api/v1/community/messages/listing-inquiries'), {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      signal: request.signal,
+    }).then(async (response) => {
+      if (!response.ok) return;
+      const rows: Array<{ rabbitId: string; sellerUserId: string }> = await response.json();
+      if (!Array.isArray(rows) || request.signal.aborted) return;
+      setInquiries({ userId, sellersByRabbit: new Map(rows.map((row) => [row.rabbitId, row.sellerUserId])) });
+    }).catch(() => { /* A failed lookup is not evidence of a sent message. */ });
+    return () => request.abort();
+  }, [userId, inquiryVersion]);
 
   useEffect(() => {
-    if (!user?.id) {
-      setMessagedIds({});
-      return;
-    }
-    try {
-      const saved = JSON.parse(localStorage.getItem(`rabbittree_messaged_listings_${user.id}`) || '{}');
-      setMessagedIds(saved && typeof saved === 'object' ? saved : {});
-    } catch {
-      setMessagedIds({});
-    }
-  }, [user?.id]);
+    if (!userId) return;
+    const refresh = () => setInquiryVersion((version) => version + 1);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [userId]);
 
-  function markListingMessaged(rabbitId: string) {
-    setMessagedIds((prev) => {
-      const next = { ...prev, [rabbitId]: true };
-      if (user?.id) {
-        try {
-          localStorage.setItem(`rabbittree_messaged_listings_${user.id}`, JSON.stringify(next));
-        } catch {}
-      }
-      return next;
-    });
+  function hasSentInquiry(listing: MarketplaceListing) {
+    return inquiries?.userId === userId && inquiries?.sellersByRabbit.get(listing.id) === listing.userId;
+  }
+
+  function markListingMessaged(rabbitId: string, sellerUserId: string) {
+    if (!userId) return;
+    setInquiries((previous) => ({
+      userId,
+      sellersByRabbit: new Map([
+        ...(previous?.userId === userId ? previous.sellersByRabbit : []),
+        [rabbitId, sellerUserId],
+      ]),
+    }));
+    setInquiryVersion((version) => version + 1);
   }
 
   // Quick List / Edit Sale Listing Modal
@@ -174,10 +213,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   if (selectedBreed !== 'all') params.set('breed', selectedBreed);
   if (speciesFilter !== 'all') params.set('species', speciesFilter);
   if (sex !== 'all') params.set('sex', sex);
-  if (Number(submitted.maxPrice) > 0) params.set('maxPriceCents', String(Math.round(Number(submitted.maxPrice) * 100)));
+  if (Number(filters.maxPrice) > 0) params.set('maxPriceCents', String(Math.round(Number(filters.maxPrice) * 100)));
   if (onlyWithRoutes) params.set('hasRoutes', 'true');
   if (sort !== 'newest') params.set('sort', sort);
-  if (submitted.q.trim()) params.set('q', submitted.q.trim());
+  if (filters.q.trim()) params.set('q', filters.q.trim());
   if (hasActiveBuyerFilter) {
     params.set('buyerCity', buyerCity.trim());
     if (buyerLat !== null && buyerLon !== null) {
@@ -202,6 +241,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
         setResultBuyerMatch(matchingBuyerMaxMiles !== null
           ? { city: matchingBuyerCity, maxMiles: matchingBuyerMaxMiles }
           : null);
+        setSettledQuery(marketplaceQuery);
         setSearchStatus('ready');
       })
       .catch(() => {
@@ -210,7 +250,33 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     return () => request.abort();
   }, [marketplaceQuery, searchVersion, matchingBuyerCity, matchingBuyerMaxMiles]);
 
-  const userId = user?.id;
+  const scrollKey = `rabbittree_market_scroll:${location.key}:${filterQuery}`;
+  const scrollEntry = useRef<{ key: string; restored: boolean } | null>(null);
+  useEffect(() => {
+    if (scrollEntry.current?.key !== scrollKey) scrollEntry.current = { key: scrollKey, restored: false };
+    const saveScroll = () => {
+      if (!scrollEntry.current?.restored || scrollEntry.current.key !== scrollKey) return;
+      try { sessionStorage.setItem(scrollKey, String(window.scrollY)); } catch {}
+    };
+    window.addEventListener('scroll', saveScroll, { passive: true });
+    return () => window.removeEventListener('scroll', saveScroll);
+  }, [scrollKey]);
+
+  useEffect(() => {
+    const entry = scrollEntry.current;
+    if (!entry || entry.key !== scrollKey || entry.restored) return;
+    if (searchStatus !== 'ready' || settledQuery !== marketplaceQuery) return;
+    const frame = window.requestAnimationFrame(() => {
+      entry.restored = true;
+      if (navigationType !== 'POP') return;
+      try {
+        const offset = sessionStorage.getItem(scrollKey);
+        if (offset !== null) window.scrollTo(0, Number(offset));
+      } catch {}
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollKey, navigationType, searchStatus, settledQuery, marketplaceQuery]);
+
   const currentHerd = userId && herdCache?.userId === userId && herdCache.version === herdVersion
     ? herdCache
     : null;
@@ -248,7 +314,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     setBuyerCityVerified(false);
     setBuyerLat(null);
     setBuyerLon(null);
-    if (sort === 'closest') setSort('newest');
+    setClosestFirst(false);
   }
 
   function applyMyTown() {
@@ -257,7 +323,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     setBuyerLat(settings.locationLat ?? null);
     setBuyerLon(settings.locationLon ?? null);
     setBuyerCityVerified(true);
-    setSort('closest');
+    setClosestFirst(true);
   }
 
   function initSellerLocationFields() {
@@ -396,7 +462,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               </h2>
               {selectedBreed !== 'all' && (
                 <button
-                  onClick={() => setSelectedBreed('all')}
+                  onClick={() => updateFilters({ breed: 'all' })}
                   className="text-[11px] font-semibold text-[#1B4332] hover:underline cursor-pointer"
                 >
                   All
@@ -406,7 +472,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
             <select
               value={selectedBreed}
-              onChange={(e) => setSelectedBreed(e.target.value)}
+              onChange={(e) => updateFilters({ breed: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold bg-white"
             >
               <option value="all">🌐 All Breeds</option>
@@ -419,7 +485,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
             <div className="space-y-1">
               <button
-                onClick={() => setSelectedBreed('all')}
+                onClick={() => updateFilters({ breed: 'all' })}
                 className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
                   selectedBreed === 'all' ? 'bg-[#1B4332] text-white' : 'text-stone-700 hover:bg-stone-100'
                 }`}
@@ -430,7 +496,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               {data.breeds.map((b) => (
                 <button
                   key={b.breed}
-                  onClick={() => setSelectedBreed(b.breed)}
+                  onClick={() => updateFilters({ breed: b.breed })}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
                     selectedBreed.toLowerCase() === b.breed.toLowerCase()
                       ? 'bg-[#1B4332] text-white'
@@ -503,8 +569,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       setBuyerCityVerified(res.verified);
                       setBuyerLat(res.lat ?? null);
                       setBuyerLon(res.lon ?? null);
-                      if (res.verified) setSort('closest');
-                      else if (sort === 'closest') setSort('newest');
+                      setClosestFirst(res.verified);
                     }}
                   />
                 </div>
@@ -554,7 +619,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setSubmitted({ q, maxPrice });
+              updateFilters({ q, maxPrice });
               setSearchVersion((version) => version + 1);
             }}
             className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap items-center gap-2.5"
@@ -572,15 +637,18 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               aria-label="Breed"
               className="lg:hidden max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white"
               value={selectedBreed}
-              onChange={(event) => setSelectedBreed(event.target.value)}
+              onChange={(event) => updateFilters({ breed: event.target.value })}
             >
               <option value="all">All breeds</option>
+              {selectedBreed !== 'all' && !data.breeds.some(({ breed }) => breed === selectedBreed) && (
+                <option value={selectedBreed}>{selectedBreed}</option>
+              )}
               {data.breeds.map(({ breed }) => <option key={breed} value={breed}>{breed}</option>)}
             </select>
             <select
               aria-label="Species"
               value={speciesFilter}
-              onChange={(e) => setSpeciesFilter(e.target.value as 'all' | Species)}
+              onChange={(e) => updateFilters({ species: e.target.value as MarketplaceFilters['species'] })}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="all">All Species</option>
@@ -590,7 +658,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             <select
               aria-label="Sex"
               value={sex}
-              onChange={(e) => setSex(e.target.value)}
+              onChange={(e) => updateFilters({ sex: e.target.value as MarketplaceFilters['sex'] })}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="all">All Sexes</option>
@@ -611,7 +679,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             <select
               aria-label="Sort listings"
               value={sort}
-              onChange={(e) => setSort(e.target.value)}
+              onChange={(e) => {
+                setClosestFirst(e.target.value === 'closest');
+                if (e.target.value !== 'closest') updateFilters({ sort: e.target.value as MarketplaceFilters['sort'] });
+              }}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               {hasActiveBuyerFilter && <option value="closest">Closest to Me</option>}
@@ -624,7 +695,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               <input
                 type="checkbox"
                 checked={onlyWithRoutes}
-                onChange={(e) => setOnlyWithRoutes(e.target.checked)}
+                onChange={(e) => updateFilters({ hasRoutes: e.target.checked })}
                 className="accent-[#1B4332]"
               />
               <Truck className="w-3.5 h-3.5" /> Has Routes
@@ -643,6 +714,18 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             <button type="submit" className="px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">
               Filter
             </button>
+            <button type="button" onClick={copySearch} className="px-3.5 py-1.5 rounded-xl border border-stone-300 text-xs font-bold">
+              Copy search link
+            </button>
+            <p className="text-xs text-stone-600">Buyer town and radius aren’t included.</p>
+            {shareMode === 'copied' && <p role="status" className="text-xs text-[#1B4332]">Search link copied.</p>}
+            {shareMode === 'manual' && (
+              <label className="w-full text-xs font-semibold">
+                Copy this search link
+                <input readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()}
+                  className="w-full px-2 py-1 rounded border border-stone-300" />
+              </label>
+            )}
           </form>
 
           {/* Listings Grid */}
@@ -694,6 +777,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               {visibleListings.map((r, index) => {
                 const displayName = [r.prefix, r.name].filter(Boolean).join(' ') || 'Unnamed animal';
                 const listingPrice = r.priceCents ? formatCurrency(r.priceCents, r.currency) : 'price on request';
+                const inquirySent = hasSentInquiry(r);
+                const actionDetail = `${displayName}, ${r.breed || (r.species === 'cavy' ? 'Cavy' : 'Rabbit')}, ${listingPrice}, listing ${index + 1}`;
                 const isMine = user && r.userId === user.id;
                 return (
                   <div
@@ -916,10 +1001,18 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             <CheckCircle2 className="w-3.5 h-3.5" /> Sold
                           </button>
                         </>
-                      ) : user ? (
+                      ) : user ? inquirySent ? (
+                        <Link
+                          to={`/community?tab=messages&message=${encodeURIComponent(r.userId)}&rabbit=${encodeURIComponent(r.id)}`}
+                          aria-label={`Open conversation: ${actionDetail}`}
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" /> Open Conversation
+                        </Link>
+                      ) : (
                         <button
                           type="button"
-                          aria-label={`${messagedIds[r.id] ? 'Message Sent' : 'Message Seller'}: ${displayName}, ${r.breed || (r.species === 'cavy' ? 'Cavy' : 'Rabbit')}, ${listingPrice}, listing ${index + 1}`}
+                          aria-label={`Message Seller: ${actionDetail}`}
                           onClick={() =>
                             setMessageModalTarget({
                               rabbitId: r.id,
@@ -937,21 +1030,9 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                               availableRoutesCount: r.availableRoutesCount,
                             })
                           }
-                          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-                            messagedIds[r.id]
-                              ? 'bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800'
-                              : 'bg-[#1B4332] hover:bg-[#2D6A4F] text-white'
-                          }`}
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-bold cursor-pointer bg-[#1B4332] hover:bg-[#2D6A4F] text-white"
                         >
-                          {messagedIds[r.id] ? (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Message Sent
-                            </>
-                          ) : (
-                            <>
-                              <MessageSquare className="w-3.5 h-3.5" /> Message Seller
-                            </>
-                          )}
+                          <MessageSquare className="w-3.5 h-3.5" /> Message Seller
                         </button>
                       ) : (
                         <Link
@@ -1207,7 +1288,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           currency={routesModalListing.listing.currency}
           isSignedIn={Boolean(user)}
           isOwner={Boolean(user && user.id === routesModalListing.listing.userId)}
-          hasDiscussedWithSeller={Boolean(messagedIds[routesModalListing.listing.id])}
+          hasDiscussedWithSeller={hasSentInquiry(routesModalListing.listing)}
           onMessageSeller={() => {
             const r = routesModalListing.listing;
             setRoutesModalListing(null);
