@@ -11,7 +11,7 @@
     "dev": "concurrently -n api,web -c cyan,green \"npm run dev -w @rabbittree/api\" \"npm run dev -w @rabbittree/web\"",
     "build": "npm run build -w @rabbittree/shared && npm run build -w @rabbittree/web && npm run build -w @rabbittree/api",
     "start": "node apps/api/dist/index.js",
-    "test": "npm run test -w @rabbittree/shared && npm run test -w @rabbittree/api",
+    "test": "npm run test -w @rabbittree/shared && npm run test -w @rabbittree/api && node --test scripts/native-deep-links.test.mjs",
     "typecheck": "npm run typecheck -w @rabbittree/shared && npm run typecheck -w @rabbittree/api && npm run typecheck -w @rabbittree/web",
     "cap:sync": "npm run build -w @rabbittree/web && npm run cap:sync -w @rabbittree/web",
     "test:web": "vitest run apps/web/src/lib apps/web/src/components",
