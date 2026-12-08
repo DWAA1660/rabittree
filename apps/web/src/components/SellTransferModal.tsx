@@ -1,3 +1,4 @@
+import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { ArrowRightLeft, Check, Copy, ExternalLink, Search, X } from 'lucide-react';
 import type { BreederDirectoryItem, PedigreeTransfer, Rabbit } from '@rabbittree/shared';
@@ -100,7 +101,7 @@ export function SellTransferModal({
     }
   }
 
-  const claimUrl = created ? `${window.location.origin}/transfer/${created.transferToken}` : '';
+  const claimUrl = created ? publicUrl(`/transfer/${created.transferToken}`) : '';
 
   function copyClaimUrl() {
     if (!claimUrl) return;

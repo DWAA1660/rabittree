@@ -75,6 +75,7 @@ export interface RabbitrySettings {
   coverUrl: string | null;
   weightUnit: WeightUnit;
   currency: string;
+  timeZone?: string | null;
   publicProfileEnabled: boolean;
   calendarToken: string;
   createdAt: string;

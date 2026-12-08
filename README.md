@@ -96,6 +96,10 @@ The `apps/web` frontend is pre-configured with Capacitor (`com.rabbittree.app`).
    cd apps/web
    VITE_API_BASE_URL=https://your-rabbittree-domain.com npm run build
    ```
+   Use the publicly reachable HTTPS origin for this setting. If the public website and API use
+   different origins, also set `VITE_PUBLIC_URL=https://your-public-rabbittree-domain.com` so
+   shared links and printed QR codes point at the public website. Calendar subscriptions use
+   the configured API host.
 2. Add native platforms (one-time):
    ```bash
    npm install @capacitor/ios @capacitor/android

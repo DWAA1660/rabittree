@@ -1,3 +1,4 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -182,7 +183,7 @@ export function HomePage() {
   const geneticsOutcomes = useMemo(() => predictOffspringColors(sireGeno, damGeno), [sireGeno, damGeno]);
 
   // Interactive Breed Chain Demo state
-  const [bredDate, setBredDate] = useState(new Date().toISOString().slice(0, 10));
+  const [bredDate, setBredDate] = useState(localDateKey());
   const [chainIdx, setChainIdx] = useState(0);
 
   // Interactive OCR Demo state

@@ -1,20 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import { localDateKey } from '@rabbittree/shared';
+import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, CheckCircle2, Circle, Copy, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
 import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { apiFetch } from '../lib/api';
+import { publicCalendarUrl } from '../lib/publicUrl';
 import { useAuth } from '../context/AuthContext';
 import { CompleteTaskModal, getTaskCompletionKind } from '../components/CompleteTaskModal';
+
+type LoadState = 'loading' | 'loaded' | 'failed';
+
+function LoadNotice({ state, label, retry }: { state: LoadState; label: string; retry: () => void }) {
+  if (state === 'loading') return <div role="status" className="p-4 text-sm text-stone-600">Loading {label}…</div>;
+  if (state === 'loaded') return null;
+  return (
+    <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-800 flex flex-wrap items-center gap-3">
+      <span role="alert">Could not load {label}.</span>
+      <button type="button" className="font-semibold underline" onClick={retry}>Retry {label}</button>
+    </div>
+  );
+}
 
 export function TasksPage() {
   const { settings } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [chains, setChains] = useState<BreedChainTemplate[]>([]);
+  const [taskLoad, setTaskLoad] = useState<LoadState>('loading');
+  const [chainLoad, setChainLoad] = useState<LoadState>('loading');
+  const taskRequest = useRef(0);
+  const chainRequest = useRef(0);
   const [tab, setTab] = useState<'pending' | 'completed' | 'chains'>('pending');
   const [copiedIcs, setCopiedIcs] = useState(false);
 
   const [newTask, setNewTask] = useState({
     title: '',
-    dueDate: new Date().toISOString().slice(0, 10),
+    dueDate: localDateKey(undefined, settings?.timeZone ?? undefined),
     category: 'chore',
     priority: 'normal' as 'low' | 'normal' | 'high',
     recurrence: 'none' as Task['recurrence'],
@@ -30,17 +49,39 @@ export function TasksPage() {
     steps: BreedChainStep[];
   } | null>(null);
 
-  async function load() {
-    const [t, c] = await Promise.all([
-      apiFetch<Task[]>('/tasks'),
-      apiFetch<BreedChainTemplate[]>('/breed-chains'),
-    ]);
-    setTasks(t);
-    setChains(c);
+  async function loadTasks() {
+    const generation = ++taskRequest.current;
+    setTaskLoad('loading');
+    try {
+      const data = await apiFetch<Task[]>('/tasks');
+      if (generation !== taskRequest.current) return;
+      setTasks(data);
+      setTaskLoad('loaded');
+    } catch {
+      if (generation === taskRequest.current) setTaskLoad('failed');
+    }
+  }
+
+  async function loadChains() {
+    const generation = ++chainRequest.current;
+    setChainLoad('loading');
+    try {
+      const data = await apiFetch<BreedChainTemplate[]>('/breed-chains');
+      if (generation !== chainRequest.current) return;
+      setChains(data);
+      setChainLoad('loaded');
+    } catch {
+      if (generation === chainRequest.current) setChainLoad('failed');
+    }
   }
 
   useEffect(() => {
-    load();
+    void loadTasks();
+    void loadChains();
+    return () => {
+      taskRequest.current++;
+      chainRequest.current++;
+    };
   }, []);
 
   async function handleAddTask(e: React.FormEvent) {
@@ -50,7 +91,7 @@ export function TasksPage() {
       body: JSON.stringify(newTask),
     });
     setNewTask({ ...newTask, title: '', notes: '' });
-    load();
+    void loadTasks();
   }
 
   async function toggleTask(t: Task) {
@@ -62,12 +103,12 @@ export function TasksPage() {
       method: 'PUT',
       body: JSON.stringify({ status: t.status === 'completed' ? 'pending' : 'completed' }),
     });
-    load();
+    void loadTasks();
   }
 
   async function deleteTask(id: string) {
     await apiFetch(`/tasks/${id}`, { method: 'DELETE' });
-    load();
+    void loadTasks();
   }
 
   async function saveEditTask(e: React.FormEvent) {
@@ -85,7 +126,7 @@ export function TasksPage() {
       }),
     });
     setEditingTask(null);
-    load();
+    void loadTasks();
   }
 
   async function saveChain(e: React.FormEvent) {
@@ -103,21 +144,21 @@ export function TasksPage() {
       await apiFetch('/breed-chains', { method: 'POST', body: JSON.stringify(payload) });
     }
     setEditingChain(null);
-    load();
+    void loadChains();
   }
 
   async function deleteChain(id: string) {
     if (!confirm('Delete this Breed Chain template?')) return;
     await apiFetch(`/breed-chains/${id}`, { method: 'DELETE' });
-    load();
+    void loadChains();
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateKey(undefined, settings?.timeZone ?? undefined);
   const pending = tasks.filter((t) => t.status === 'pending');
   const completed = tasks.filter((t) => t.status === 'completed');
 
   const icsUrl = settings?.calendarToken
-    ? `${window.location.origin}${apiUrl(`/api/v1/calendar/${settings.calendarToken}.ics`)}`
+    ? publicCalendarUrl(settings.calendarToken)
     : '';
 
   return (
@@ -207,7 +248,7 @@ export function TasksPage() {
             tab === 'pending' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
           }`}
         >
-          Pending ({pending.length})
+          Pending{taskLoad === 'loaded' || tasks.length ? ` (${pending.length})` : ''}
         </button>
         <button
           onClick={() => setTab('completed')}
@@ -215,7 +256,7 @@ export function TasksPage() {
             tab === 'completed' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
           }`}
         >
-          Completed ({completed.length})
+          Completed{taskLoad === 'loaded' || tasks.length ? ` (${completed.length})` : ''}
         </button>
         <button
           onClick={() => setTab('chains')}
@@ -223,15 +264,21 @@ export function TasksPage() {
             tab === 'chains' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
           }`}
         >
-          Breed Chain Templates ({chains.length})
+          Breed Chain Templates{chainLoad === 'loaded' || chains.length ? ` (${chains.length})` : ''}
         </button>
       </div>
+
+      <LoadNotice
+        state={tab === 'chains' ? chainLoad : taskLoad}
+        label={tab === 'chains' ? 'breed chain templates' : 'tasks'}
+        retry={tab === 'chains' ? loadChains : loadTasks}
+      />
 
       {/* Tasks List */}
       {(tab === 'pending' || tab === 'completed') && (
         <div className="bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
           {(tab === 'pending' ? pending : completed).length === 0 ? (
-            <div className="p-10 text-center text-stone-500 text-sm">No tasks in this list.</div>
+            taskLoad === 'loaded' && <div className="p-10 text-center text-stone-500 text-sm">No tasks in this list.</div>
           ) : (
             (tab === 'pending' ? pending : completed).map((t) => {
               const isOverdue = t.status === 'pending' && t.dueDate < today;
@@ -436,7 +483,7 @@ export function TasksPage() {
           onClose={() => setCompletingTask(null)}
           onCompleted={() => {
             setCompletingTask(null);
-            load();
+            void loadTasks();
           }}
         />
       )}

@@ -2,11 +2,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { addDays, DEFAULT_BREED_CHAINS } from '@rabbittree/shared';
+import { addDays, DEFAULT_BREED_CHAINS, localDateKey } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId, newToken, requireAuth, slugify, type AuthRequest } from '../auth.js';
 import { mapLitter, mapSettings, mapTask } from '../mappers.js';
+
+function resolveTimeZone(value: unknown): string | null | undefined {
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || !/^[A-Za-z][A-Za-z0-9_+/-]{0,99}$/.test(value)) return undefined;
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
 
 function csvEscape(val: unknown): string {
   const s = val === null || val === undefined ? '' : String(val);
@@ -107,6 +117,11 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
   if (backup.settings != null && !isBackupRow(backup.settings)) throw new InvalidBackup('Invalid settings section');
   const now = new Date().toISOString();
   const settings = isBackupRow(backup.settings) ? backupFields(backup.settings, BACKUP_SETTINGS) : {};
+  if (isBackupRow(backup.settings) && Object.hasOwn(backup.settings, 'time_zone')) {
+    const zone = resolveTimeZone(backup.settings.time_zone);
+    if (zone === undefined) throw new InvalidBackup('Invalid workspace time zone');
+    settings.time_zone = zone;
+  }
   const count = (section: BackupSection) => rows.get(section)!.length;
 
   function mapped(section: BackupSection, id: unknown, required = false): string | null {
@@ -318,13 +333,18 @@ export function createSettingsRouter(db: DB): Router {
         ? body.speciesMode
         : (current.species_mode || 'rabbits');
 
+    const nextTimeZone = body.timeZone === undefined ? current.time_zone : resolveTimeZone(body.timeZone);
+    if (nextTimeZone === undefined && body.timeZone !== undefined) {
+      res.status(400).json({ error: 'Enter a valid time zone such as America/Denver, or leave it blank to use your device.' });
+      return;
+    }
     const now = new Date().toISOString();
     db.prepare(`
       UPDATE rabbitry_settings SET
         name = ?, slug = ?, species_mode = ?, prefix = ?, arba_number = ?, owner_name = ?,
         email = ?, phone = ?, location = ?, location_lat = ?, location_lon = ?,
         max_route_meet_miles = ?, website = ?, bio = ?,
-        weight_unit = ?, currency = ?, public_profile_enabled = ?, updated_at = ?
+        weight_unit = ?, currency = ?, time_zone = ?, public_profile_enabled = ?, updated_at = ?
       WHERE user_id = ?
     `).run(
       body.name ?? current.name,
@@ -343,6 +363,7 @@ export function createSettingsRouter(db: DB): Router {
       body.bio ?? current.bio,
       body.weightUnit ?? current.weight_unit,
       body.currency ?? current.currency,
+      nextTimeZone ?? null,
       body.publicProfileEnabled === undefined ? current.public_profile_enabled : body.publicProfileEnabled ? 1 : 0,
       now,
       req.userId
@@ -378,7 +399,15 @@ export function createSettingsRouter(db: DB): Router {
 
   router.get('/dashboard', (req: AuthRequest, res) => {
     const uid = req.userId!;
-    const today = new Date().toISOString().slice(0, 10);
+    const rawDate = req.get('X-RabbitTree-Local-Date');
+    const requestedDate = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? new Date(`${rawDate}T00:00:00Z`) : null;
+    const workspace = db.prepare('SELECT time_zone FROM rabbitry_settings WHERE user_id = ?').get(uid) as { time_zone?: string } | undefined;
+    const zone = resolveTimeZone(workspace?.time_zone);
+    const clientDate = requestedDate && Number.isFinite(requestedDate.getTime()) && requestedDate.toISOString().slice(0, 10) === rawDate
+      ? rawDate
+      : new Date().toISOString().slice(0, 10);
+    const today = zone ? localDateKey(new Date(), zone) : clientDate;
+    res.vary('X-RabbitTree-Local-Date');
     const in14Days = addDays(today, 14);
     const monthStart = `${today.slice(0, 7)}-01`;
 

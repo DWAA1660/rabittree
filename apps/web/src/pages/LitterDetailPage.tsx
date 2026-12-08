@@ -1,3 +1,4 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowUpRight, ClipboardList, Pencil, Plus, Printer, Scale, Trash2, X } from 'lucide-react';
@@ -55,7 +56,7 @@ export function LitterDetailPage() {
   const navigate = useNavigate();
   const { settings } = useAuth();
   const [data, setData] = useState<LitterDetailPayload | null>(null);
-  const [kindleDate, setKindleDate] = useState(new Date().toISOString().slice(0, 10));
+  const [kindleDate, setKindleDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [bornAlive, setBornAlive] = useState('6');
   const [bornDead, setBornDead] = useState('0');
   const [weightKitId, setWeightKitId] = useState<string | null>(null);
@@ -67,14 +68,14 @@ export function LitterDetailPage() {
 
   // Batch Weigh state (lbs & oz per kit, no rounding)
   const [showBatchWeigh, setShowBatchWeigh] = useState(false);
-  const [batchDate, setBatchDate] = useState(new Date().toISOString().slice(0, 10));
+  const [batchDate, setBatchDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [batchValues, setBatchValues] = useState<Record<string, { lbs: string; oz: string }>>({});
 
   // Litter Journal Log state
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [logForm, setLogForm] = useState({
     eventType: 'note' as LitterLogEventType,
-    eventDate: new Date().toISOString().slice(0, 10),
+    eventDate: localDateKey(undefined, settings?.timeZone ?? undefined),
     title: '',
     notes: '',
   });
@@ -98,7 +99,7 @@ export function LitterDetailPage() {
       method: 'PUT',
       body: JSON.stringify({
         palpationResult: result,
-        palpationDate: new Date().toISOString().slice(0, 10),
+        palpationDate: localDateKey(undefined, settings?.timeZone ?? undefined),
       }),
     });
     load();
@@ -123,7 +124,7 @@ export function LitterDetailPage() {
     if (!id) return;
     await apiFetch(`/litters/${id}`, {
       method: 'PUT',
-      body: JSON.stringify({ weanDate: new Date().toISOString().slice(0, 10), status: 'weaned' }),
+      body: JSON.stringify({ weanDate: localDateKey(undefined, settings?.timeZone ?? undefined), status: 'weaned' }),
     });
     load();
   }
@@ -254,7 +255,7 @@ export function LitterDetailPage() {
       }
     }
     setBatchValues(init);
-    setBatchDate(new Date().toISOString().slice(0, 10));
+    setBatchDate(localDateKey(undefined, settings?.timeZone ?? undefined));
     setShowBatchWeigh(true);
   }
 
@@ -285,7 +286,7 @@ export function LitterDetailPage() {
     } else {
       await apiFetch(`/litters/${id}/logs`, { method: 'POST', body: JSON.stringify(logForm) });
     }
-    setLogForm({ eventType: 'note', eventDate: new Date().toISOString().slice(0, 10), title: '', notes: '' });
+    setLogForm({ eventType: 'note', eventDate: localDateKey(undefined, settings?.timeZone ?? undefined), title: '', notes: '' });
     load();
   }
 
@@ -708,7 +709,7 @@ export function LitterDetailPage() {
                 type="button"
                 onClick={() => {
                   setEditingLogId(null);
-                  setLogForm({ eventType: 'note', eventDate: new Date().toISOString().slice(0, 10), title: '', notes: '' });
+                  setLogForm({ eventType: 'note', eventDate: localDateKey(undefined, settings?.timeZone ?? undefined), title: '', notes: '' });
                 }}
                 className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer"
               >

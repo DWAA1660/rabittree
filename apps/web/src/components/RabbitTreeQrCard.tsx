@@ -1,3 +1,4 @@
+import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Download, ExternalLink, Printer, QrCode } from 'lucide-react';
@@ -29,8 +30,8 @@ export function RabbitTreeQrCard({
 
   const terms = getSpeciesTerms(speciesMode);
   const scanUrl = rabbitreeNumber
-    ? `${window.location.origin}/rt/${rabbitreeNumber}`
-    : `${window.location.origin}/r/${slug}`;
+    ? publicUrl(`/rt/${rabbitreeNumber}`)
+    : publicUrl(`/r/${slug}`);
 
   useEffect(() => {
     let active = true;

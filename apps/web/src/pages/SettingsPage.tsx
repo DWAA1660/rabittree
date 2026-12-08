@@ -1,3 +1,4 @@
+import { publicCalendarUrl, publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
 import type { RabbitrySettings, SpeciesMode } from '@rabbittree/shared';
@@ -80,8 +81,8 @@ export function SettingsPage() {
     }
   }
 
-  const publicUrl = `${window.location.origin}/r/${form.slug}`;
-  const icsUrl = `${window.location.origin}${apiUrl(`/api/v1/calendar/${form.calendarToken}.ics`)}`;
+  const showcaseUrl = publicUrl(`/r/${form.slug}`);
+  const icsUrl = publicCalendarUrl(form.calendarToken);
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -303,6 +304,29 @@ export function SettingsPage() {
         </div>
 
         <div>
+          <label htmlFor="workspace-time-zone" className="block text-xs font-semibold text-stone-700 mb-1">Workspace time zone</label>
+          <input
+            id="workspace-time-zone"
+            list="workspace-time-zone-choices"
+            autoComplete="off"
+            value={form.timeZone ?? ''}
+            onChange={(e) => setForm({ ...form, timeZone: e.target.value })}
+            placeholder="Use this device's time zone"
+            aria-describedby="workspace-time-zone-help"
+            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+          />
+          <datalist id="workspace-time-zone-choices">
+            {Array.from(new Set([
+              Intl.DateTimeFormat().resolvedOptions().timeZone, 'America/New_York', 'America/Chicago',
+              'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage',
+              'Pacific/Honolulu', 'America/Toronto', 'America/Vancouver', 'Europe/London',
+              'Europe/Paris', 'Australia/Sydney', 'Pacific/Auckland', 'UTC',
+            ])).map((zone) => <option key={zone} value={zone} />)}
+          </datalist>
+          <p id="workspace-time-zone-help" className="mt-1 text-xs text-stone-600">Set your barn’s time zone (for example America/Denver) to keep dates consistent when traveling.</p>
+        </div>
+
+        <div>
           <label className="block text-xs font-semibold text-stone-700 mb-1">Public Rabbitry Bio</label>
           <textarea
             rows={2}
@@ -325,7 +349,7 @@ export function SettingsPage() {
 
         <div className="pt-2 flex items-center justify-between">
           <a
-            href={publicUrl}
+            href={showcaseUrl}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] hover:underline"

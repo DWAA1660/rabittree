@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import {
+  ALL_BREEDS,
   analyzePedigree,
   buildPedigreeTree,
   type Rabbit,
@@ -21,6 +22,12 @@ import {
 
 const publicGeoCache = new Map<string, { ts: number; results: Array<{ label: string; secondary: string; lat: number; lon: number }> }>();
 const PUBLIC_GEO_TTL_MS = 1000 * 60 * 30;
+
+function marketplaceBreedKey(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+const marketplaceBreedLabels = new Map(ALL_BREEDS.map((label) => [marketplaceBreedKey(label), label]));
 
 function icsEscape(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
@@ -104,7 +111,7 @@ export function createPublicRouter(db: DB): Router {
 
   // Public RabbitTree Marketplace — all rabbits & cavies marked for sale across public rabbitries/caviaries
   router.get('/public/marketplace', (req, res) => {
-    const breed = String(req.query.breed || '').trim();
+    const breed = marketplaceBreedKey(String(req.query.breed || ''));
     const species = String(req.query.species || 'all');
     const sex = String(req.query.sex || 'all');
     const q = String(req.query.q || '').trim().toLowerCase();
@@ -197,6 +204,7 @@ export function createPublicRouter(db: DB): Router {
 
       return {
         ...rabbit,
+        breed: marketplaceBreedLabels.get(marketplaceBreedKey(rabbit.breed)) ?? rabbit.breed,
         rabbitryName: row.rabbitry_name || 'RabbitTree Member',
         rabbitrySlug: row.rabbitry_slug || '',
         rabbitreeNumber: row.rabbitree_number || '',
@@ -224,18 +232,19 @@ export function createPublicRouter(db: DB): Router {
 
     const breedCountsMap = new Map<string, { label: string; count: number }>();
     for (const l of listings) {
-      const cleanBreed = (l.breed || '').trim();
-      if (cleanBreed) {
-        const key = cleanBreed.toLowerCase();
+      const key = marketplaceBreedKey(l.breed || '');
+      if (key) {
         const existing = breedCountsMap.get(key);
         if (existing) existing.count += 1;
-        else breedCountsMap.set(key, { label: cleanBreed, count: 1 });
+        else breedCountsMap.set(key, {
+          label: marketplaceBreedLabels.get(key) ?? l.breed.trim().replace(/\s+/gu, ' '),
+          count: 1,
+        });
       }
     }
 
     if (breed && breed !== 'all') {
-      const targetBreed = breed.trim().toLowerCase();
-      listings = listings.filter((l) => (l.breed || '').trim().toLowerCase() === targetBreed);
+      listings = listings.filter((l) => marketplaceBreedKey(l.breed || '') === breed);
     }
     if (species === 'rabbit' || species === 'cavy') {
       listings = listings.filter((l) => l.species === species);

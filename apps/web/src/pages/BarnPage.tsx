@@ -1,3 +1,4 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -45,7 +46,7 @@ export function BarnPage() {
     section: 'Show Row A',
     cageType: 'breeder_doe' as CageType,
     dimensions: '30" x 36"',
-    lastSanitizedAt: new Date().toISOString().slice(0, 10),
+    lastSanitizedAt: localDateKey(undefined, settings?.timeZone ?? undefined),
     status: 'active' as BarnCage['status'],
     notes: '',
   });
@@ -108,7 +109,7 @@ export function BarnPage() {
   async function markSanitizedToday(cageId: string) {
     await apiFetch(`/barn/cages/${cageId}`, {
       method: 'PUT',
-      body: JSON.stringify({ lastSanitizedAt: new Date().toISOString().slice(0, 10) }),
+      body: JSON.stringify({ lastSanitizedAt: localDateKey(undefined, settings?.timeZone ?? undefined) }),
     });
     load();
   }

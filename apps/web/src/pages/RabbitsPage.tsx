@@ -1,3 +1,4 @@
+import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRightLeft, Award, Check, Copy, ExternalLink, Plus, ScanLine, Search, X } from 'lucide-react';
@@ -179,7 +180,7 @@ export function RabbitsPage() {
   }
 
   function copyTransferLink(t: PedigreeTransfer) {
-    navigator.clipboard.writeText(`${window.location.origin}/transfer/${t.transferToken}`);
+    navigator.clipboard.writeText(publicUrl(`/transfer/${t.transferToken}`));
     setCopiedTransferId(t.id);
     setTimeout(() => setCopiedTransferId(null), 2000);
   }

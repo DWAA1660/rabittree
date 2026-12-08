@@ -1,3 +1,4 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -58,13 +59,13 @@ export function DashboardPage() {
   const [pendingTask, setPendingTask] = useState<string | null>(null);
   const [completingTask, setCompletingTask] = useState<Task | null>(null);
   const now = new Date();
-  const today = now.toLocaleDateString('sv-SE');
+  const today = localDateKey(now, settings?.timeZone ?? undefined);
   const terms = getSpeciesTerms(settings?.speciesMode);
 
   async function load() {
     setError('');
     try {
-      setData(await apiFetch<DashboardData>('/dashboard'));
+      setData(await apiFetch<DashboardData>('/dashboard', { headers: { 'X-RabbitTree-Local-Date': localDateKey(undefined, settings?.timeZone ?? undefined) } }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load your overview.');
     } finally {
@@ -106,7 +107,7 @@ export function DashboardPage() {
       <div className="overview-heading">
         <h1 className="overview-title">{terms.programLabel} overview</h1>
         <time dateTime={today} className="overview-date">
-          <CalendarDays size={16} /> {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+          <CalendarDays size={16} /> {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: settings?.timeZone ?? undefined })}
         </time>
       </div>
 

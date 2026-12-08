@@ -40,6 +40,7 @@ export function mapSettings(row: any): RabbitrySettings {
     coverUrl: row.cover_url || null,
     weightUnit: row.weight_unit,
     currency: row.currency,
+    timeZone: row.time_zone || null,
     publicProfileEnabled: Boolean(row.public_profile_enabled),
     calendarToken: row.calendar_token,
     createdAt: row.created_at,

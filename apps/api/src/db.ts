@@ -93,6 +93,33 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       // Establishes schema_migrations tracking on existing and fresh databases without altering data.
     },
   },
+  {
+    version: 2,
+    name: 'link_health_follow_up_tasks',
+    up: (db) => {
+      // Older generated tasks share the exact creation timestamp and generated title
+      // with their source. Link only one-to-one matches; never alter ambiguous tasks.
+      db.exec(`
+        WITH matches AS (
+          SELECT t.id AS task_id, h.id AS record_id,
+                 COUNT(*) OVER (PARTITION BY t.id) AS records_per_task,
+                 COUNT(*) OVER (PARTITION BY h.id) AS tasks_per_record
+          FROM tasks t
+          JOIN health_records h ON h.user_id = t.user_id
+            AND h.rabbit_id = t.rabbit_id AND h.created_at = t.created_at
+            AND h.follow_up_date = t.due_date
+          JOIN rabbits r ON r.id = h.rabbit_id
+          WHERE t.health_record_id IS NULL AND t.category = 'health'
+            AND t.recurrence = 'none'
+            AND t.title = 'Health follow-up: ' || h.title || ' — ' || r.name
+        )
+        UPDATE tasks SET health_record_id = matches.record_id
+          FROM matches
+          WHERE tasks.id = matches.task_id
+            AND matches.records_per_task = 1 AND matches.tasks_per_record = 1;
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DB, dbPath?: string): void {
@@ -649,6 +676,9 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('public_inquiries', 'rabbit_id', 'TEXT');
   ensureColumn('route_reservations', 'pickup_city', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('pickup_handoffs', 'task_id', 'TEXT REFERENCES tasks(id) ON DELETE SET NULL');
+  ensureColumn('rabbitry_settings', 'time_zone', 'TEXT');
+  ensureColumn('tasks', 'health_record_id', 'TEXT REFERENCES health_records(id) ON DELETE SET NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_health_record ON tasks(health_record_id, status) WHERE health_record_id IS NOT NULL;');
   ensureColumn('upcoming_shows', 'show_types_json', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn('upcoming_shows', 'start_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('upcoming_shows', 'end_time', "TEXT NOT NULL DEFAULT ''");

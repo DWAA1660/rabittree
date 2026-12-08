@@ -1,3 +1,4 @@
+import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -118,7 +119,8 @@ export function TransferClaimPage() {
   }
 
   function copyLink() {
-    navigator.clipboard.writeText(window.location.href);
+    if (!token) return;
+    navigator.clipboard.writeText(publicUrl(`/transfer/${token}`));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }

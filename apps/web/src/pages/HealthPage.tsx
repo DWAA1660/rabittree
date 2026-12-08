@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { localDateKey } from '@rabbittree/shared';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, HeartPulse, Pencil, Plus, Trash2 } from 'lucide-react';
 import { addDays, formatCurrency, type HealthRecord, type Rabbit } from '@rabbittree/shared';
@@ -10,11 +11,17 @@ export function HealthPage() {
   const [records, setRecords] = useState<HealthRecord[]>([]);
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saveStatus, setSaveStatus] = useState('');
   const [form, setForm] = useState({
     rabbitId: '',
     recordType: 'treatment' as HealthRecord['recordType'],
     title: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: localDateKey(undefined, settings?.timeZone ?? undefined),
     medication: '',
     dosage: '',
     withdrawalDays: '',
@@ -23,21 +30,31 @@ export function HealthPage() {
     notes: '',
   });
 
-  async function load() {
-    const [h, r] = await Promise.all([
-      apiFetch<HealthRecord[]>('/health'),
-      apiFetch<Rabbit[]>('/rabbits'),
-    ]);
-    setRecords(h);
-    setRabbits(r);
-    if (r.length && !form.rabbitId) setForm((f) => ({ ...f, rabbitId: r[0].id }));
-  }
-
-  useEffect(() => {
-    load();
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [h, r] = await Promise.all([
+        apiFetch<HealthRecord[]>('/health'),
+        apiFetch<Rabbit[]>('/rabbits'),
+      ]);
+      setRecords(h);
+      setRabbits(r);
+      setForm((f) => r.length && !f.rabbitId ? { ...f, rabbitId: r[0].id } : f);
+    } catch {
+      setLoadError('Could not load health records and animals. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    void load();
+  }, [load]);
+
   function startEdit(h: HealthRecord) {
+    setSaveError('');
+    setSaveStatus('');
     setEditingId(h.id);
     setForm({
       rabbitId: h.rabbitId,
@@ -54,12 +71,19 @@ export function HealthPage() {
   }
 
   function resetForm() {
+    setSaveError('');
+    setSaveStatus('');
     setEditingId(null);
     setForm((f) => ({ ...f, title: '', medication: '', dosage: '', withdrawalDays: '', followUpDate: '', costDollars: '', notes: '' }));
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError('');
+    setSaveStatus('');
     const payload = {
       rabbitId: form.rabbitId,
       recordType: form.recordType,
@@ -71,23 +95,39 @@ export function HealthPage() {
       followUpDate: form.followUpDate || null,
       costCents: form.costDollars ? Math.round(Number(form.costDollars) * 100) : null,
       notes: form.notes,
-      createFollowUpTask: !editingId,
+      createFollowUpTask: true,
     };
-    if (editingId) {
-      await apiFetch(`/health/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    } else {
-      await apiFetch('/health', { method: 'POST', body: JSON.stringify(payload) });
+    try {
+      const result = await apiFetch<HealthRecord | { offlineQueued: true }>(
+        editingId ? `/health/${editingId}` : '/health',
+        { method: editingId ? 'PUT' : 'POST', body: JSON.stringify(payload) },
+      );
+      resetForm();
+      if ('offlineQueued' in result) {
+        setSaveStatus('Health record queued. It has not been saved to the server yet.');
+      } else {
+        setSaveStatus('Health record saved.');
+      }
+      void load();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : '';
+      setSaveError(detail ? `Could not save the health record: ${detail}. Please try again.` : 'Could not save the health record. Please try again.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    resetForm();
-    load();
   }
 
   async function handleDelete(id: string) {
-    await apiFetch(`/health/${id}`, { method: 'DELETE' });
-    load();
+    try {
+      await apiFetch(`/health/${id}`, { method: 'DELETE' });
+      void load();
+    } catch {
+      setLoadError('Could not delete the health record. Please try again.');
+    }
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateKey(undefined, settings?.timeZone ?? undefined);
 
   return (
     <div className="space-y-6">
@@ -99,136 +139,148 @@ export function HealthPage() {
       </div>
 
       <div className="grid lg:grid-cols-3 gap-6">
-        <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+        <form onSubmit={handleSubmit} aria-busy={saving} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
               <HeartPulse className="w-4 h-4 text-[#1B4332]" /> {editingId ? 'Edit Health Entry' : 'Log Health Entry'}
             </div>
             {editingId && (
-              <button type="button" onClick={resetForm} className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer">
+              <button type="button" disabled={saving} onClick={resetForm} className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer">
                 Cancel
               </button>
             )}
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbit</label>
-            <select
-              required
-              value={form.rabbitId}
-              onChange={(e) => setForm({ ...form, rabbitId: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-            >
-              {rabbits.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name} {r.tattoo ? `(${r.tattoo})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
+          {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
+          {saveStatus && <p role="status" className="text-sm text-emerald-800">{saveStatus}</p>}
+          <fieldset disabled={saving} className="min-w-0 space-y-3">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Type</label>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbit</label>
               <select
-                value={form.recordType}
-                onChange={(e) => setForm({ ...form, recordType: e.target.value as any })}
+                required
+                value={form.rabbitId}
+                onChange={(e) => setForm({ ...form, rabbitId: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
               >
-                <option value="treatment">Treatment</option>
-                <option value="medication">Medication</option>
-                <option value="vaccination">Vaccination</option>
-                <option value="illness">Illness</option>
-                <option value="injury">Injury</option>
-                <option value="vet_visit">Vet Visit</option>
-                <option value="grooming">Grooming / Nails</option>
-                <option value="quarantine">Quarantine</option>
+                {rabbits.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} {r.tattoo ? `(${r.tattoo})` : ''}
+                  </option>
+                ))}
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Date</label>
-              <input
-                type="date"
-                required
-                value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-              />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Type</label>
+                <select
+                  value={form.recordType}
+                  onChange={(e) => setForm({ ...form, recordType: e.target.value as any })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                >
+                  <option value="treatment">Treatment</option>
+                  <option value="medication">Medication</option>
+                  <option value="vaccination">Vaccination</option>
+                  <option value="illness">Illness</option>
+                  <option value="injury">Injury</option>
+                  <option value="vet_visit">Vet Visit</option>
+                  <option value="grooming">Grooming / Nails</option>
+                  <option value="quarantine">Quarantine</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Date</label>
+                <input
+                  type="date"
+                  required
+                  value={form.date}
+                  onChange={(e) => setForm({ ...form, date: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
             </div>
-          </div>
-          <input
-            required
-            placeholder="Title (e.g. RHDV2 Booster, Ear Mite Dose)"
-            value={form.title}
-            onChange={(e) => setForm({ ...form, title: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-          />
-          <div className="grid grid-cols-2 gap-2">
             <input
-              placeholder="Medication"
-              value={form.medication}
-              onChange={(e) => setForm({ ...form, medication: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              required
+              placeholder="Title (e.g. RHDV2 Booster, Ear Mite Dose)"
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
             />
-            <input
-              placeholder="Dosage"
-              value={form.dosage}
-              onChange={(e) => setForm({ ...form, dosage: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                placeholder="Medication"
+                value={form.medication}
+                onChange={(e) => setForm({ ...form, medication: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+              <input
+                placeholder="Dosage"
+                value={form.dosage}
+                onChange={(e) => setForm({ ...form, dosage: e.target.value })}
+                className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">Withdrawal (d)</label>
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="28"
+                  value={form.withdrawalDays}
+                  onChange={(e) => setForm({ ...form, withdrawalDays: e.target.value })}
+                  className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">Follow-up</label>
+                <input
+                  type="date"
+                  value={form.followUpDate}
+                  onChange={(e) => setForm({ ...form, followUpDate: e.target.value })}
+                  className="w-full px-2 py-2 rounded-xl border border-stone-300 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">Cost ($)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.00"
+                  value={form.costDollars}
+                  onChange={(e) => setForm({ ...form, costDollars: e.target.value })}
+                  className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
+                />
+              </div>
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Symptoms, observations, vet instructions..."
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
             />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div>
-              <label className="block text-[11px] font-semibold text-stone-600 mb-1">Withdrawal (d)</label>
-              <input
-                type="number"
-                min="0"
-                placeholder="28"
-                value={form.withdrawalDays}
-                onChange={(e) => setForm({ ...form, withdrawalDays: e.target.value })}
-                className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-stone-600 mb-1">Follow-up</label>
-              <input
-                type="date"
-                value={form.followUpDate}
-                onChange={(e) => setForm({ ...form, followUpDate: e.target.value })}
-                className="w-full px-2 py-2 rounded-xl border border-stone-300 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-stone-600 mb-1">Cost ($)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="0.00"
-                value={form.costDollars}
-                onChange={(e) => setForm({ ...form, costDollars: e.target.value })}
-                className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
-              />
-            </div>
-          </div>
-          <textarea
-            rows={2}
-            placeholder="Symptoms, observations, vet instructions..."
-            value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-          />
-          <button
-            type="submit"
-            className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> {editingId ? 'Update Health Record' : 'Save Health Record'}
-          </button>
+            <button
+              type="submit"
+              disabled={loading || !form.rabbitId}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <Plus className="w-4 h-4" /> {saving ? 'Saving…' : saveError ? 'Retry Save' : editingId ? 'Update Health Record' : 'Save Health Record'}
+            </button>
+          </fieldset>
         </form>
 
         <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
-          {records.length === 0 ? (
+          {loadError && (
+            <div role="alert" className="p-4 text-sm text-red-700">
+              {loadError}{' '}
+              <button type="button" onClick={() => void load()} disabled={loading} className="font-semibold underline">Retry</button>
+            </div>
+          )}
+          {loading && <p role="status" className="p-4 text-sm text-stone-600">Loading health records…</p>}
+          {!loading && !loadError && !records.length && (
             <div className="p-10 text-center text-stone-500 text-sm">No medical records logged yet.</div>
-          ) : (
-            records.map((h) => {
+          )}
+          {records.map((h) => {
               const clearDate = h.withdrawalDays ? addDays(h.date, h.withdrawalDays) : null;
               const withdrawalActive = clearDate && clearDate >= today;
               return (
@@ -257,17 +309,16 @@ export function HealthPage() {
                     {h.notes && <p className="text-xs text-stone-500">{h.notes}</p>}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button onClick={() => startEdit(h)} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit record">
+                    <button disabled={saving} onClick={() => startEdit(h)} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit record">
                       <Pencil className="w-4 h-4" />
                     </button>
-                    <button onClick={() => handleDelete(h.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete record">
+                    <button disabled={saving} onClick={() => handleDelete(h.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete record">
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
               );
-            })
-          )}
+            })}
         </div>
       </div>
     </div>

@@ -1,3 +1,5 @@
+import { localDateKey } from '@rabbittree/shared';
+import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
@@ -84,7 +86,7 @@ export function RabbitDetailPage() {
   // Weight modal / edit state
   const [weightLbs, setWeightLbs] = useState('');
   const [weightOz, setWeightOz] = useState('');
-  const [weightDate, setWeightDate] = useState(new Date().toISOString().slice(0, 10));
+  const [weightDate, setWeightDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [weightNote, setWeightNote] = useState('');
   const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
 
@@ -93,7 +95,7 @@ export function RabbitDetailPage() {
   const [savingPelletTarget, setSavingPelletTarget] = useState(false);
   const [pelletAmount, setPelletAmount] = useState('');
   const [pelletUnit, setPelletUnit] = useState<PelletUnit>('oz');
-  const [pelletDate, setPelletDate] = useState(new Date().toISOString().slice(0, 10));
+  const [pelletDate, setPelletDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [pelletNote, setPelletNote] = useState('');
 
   // Full Edit Rabbit modal state
@@ -133,7 +135,7 @@ export function RabbitDetailPage() {
     );
     setPedigree(ped);
     setAllRabbits(allList);
-    const qrUrl = `${window.location.origin}/rabbits/${detail.rabbit.id}`;
+    const qrUrl = publicUrl(`/rabbits/${detail.rabbit.id}`);
     QRCode.toDataURL(qrUrl, { width: 160, margin: 1 }).then(setQrDataUrl);
   }
 
@@ -257,7 +259,7 @@ export function RabbitDetailPage() {
     setEditingWeightId(null);
     setWeightLbs('');
     setWeightOz('');
-    setWeightDate(new Date().toISOString().slice(0, 10));
+    setWeightDate(localDateKey(undefined, settings?.timeZone ?? undefined));
     setWeightNote('');
     load();
   }
@@ -365,7 +367,7 @@ export function RabbitDetailPage() {
 
   function copyShareLink() {
     if (!pedigree) return;
-    navigator.clipboard.writeText(`${window.location.origin}/p/${pedigree.shareToken}`);
+    navigator.clipboard.writeText(publicUrl(`/p/${pedigree.shareToken}`));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
