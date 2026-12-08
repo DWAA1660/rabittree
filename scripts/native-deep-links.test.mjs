@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { verifyHostedAssociations } from './check-native-associations.mjs';
 import { androidManifest, associations, iosEntitlements, iosProject, linkHost } from './native-deep-links.mjs';
 
 const host = 'rabbit.example.test';
@@ -52,4 +53,44 @@ test('iOS ties its associated domains entitlement to both build configurations',
   assert.equal(iosProject(applied), applied);
   assert.match(iosEntitlements(host), /com\.apple\.developer\.associated-domains/);
   assert.match(iosEntitlements(host), /<string>applinks:rabbit\.example\.test<\/string>/);
+});
+
+const json = (data) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+
+test('preflight checks the two exact public URLs without following redirects', async () => {
+  const { assetlinks, apple } = associations(env);
+  const requests = [];
+  const result = await verifyHostedAssociations(env, (url, options) => {
+    requests.push(String(url));
+    assert.equal(options.redirect, 'manual');
+    return json(url.pathname.endsWith('assetlinks.json') ? assetlinks : apple);
+  });
+  assert.equal(result, host);
+  assert.deepEqual(requests.sort(), [
+    `https://${host}/.well-known/apple-app-site-association`,
+    `https://${host}/.well-known/assetlinks.json`,
+  ]);
+});
+
+test('preflight rejects redirects and SPA fallback pages together', async () => {
+  await assert.rejects(verifyHostedAssociations(env, (url) => url.pathname.endsWith('assetlinks.json')
+    ? Response.redirect('https://wrong.example.test/assetlinks.json')
+    : new Response('<html>RabbitTree</html>', { headers: { 'content-type': 'text/html' } })),
+  (error) => /assetlinks\.json: expected HTTP 200 with no redirect, got 302/.test(error.message) &&
+    /apple-app-site-association: expected Content-Type application\/json/.test(error.message));
+});
+
+test('preflight catches signing drift and unexpected iOS app-link scope', async () => {
+  const { assetlinks, apple } = associations(env);
+  assetlinks[0].target.sha256_cert_fingerprints.push(Array(32).fill('BB').join(':'));
+  apple.applinks.details[0].components.push({ '/': '/*' });
+  await assert.rejects(verifyHostedAssociations(env, (url) => json(url.pathname.endsWith('assetlinks.json') ? assetlinks : apple)),
+    (error) => /Android signing fingerprints/.test(error.message) && /app ID or supported route scope/.test(error.message));
+});
+
+test('preflight rejects oversized and malformed responses', async () => {
+  await assert.rejects(verifyHostedAssociations(env, (url) =>
+    new Response(url.pathname.endsWith('assetlinks.json') ? ' '.repeat(131_073) : '<not JSON>',
+      { headers: { 'content-type': 'application/json' } })),
+  (error) => error.message.split('\n').length === 2 && /no larger than 131072 bytes/.test(error.message));
 });
