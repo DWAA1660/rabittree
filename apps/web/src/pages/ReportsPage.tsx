@@ -1,3 +1,4 @@
+import { usePrintPage } from '../lib/printPage';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Printer, Trophy } from 'lucide-react';
@@ -42,6 +43,7 @@ interface ProductionReport {
 }
 
 export function ReportsPage() {
+  const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree barn report');
   const { settings } = useAuth();
   const [state, setState] = useState<{ status: 'loading' } | { status: 'error' } | { status: 'ready'; report: ProductionReport }>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -103,13 +105,16 @@ export function ReportsPage() {
         </div>
         <button
           type="button"
-          disabled={!report}
-          onClick={() => window.print()}
+          disabled={!report || printing}
+          onClick={() => void openPrint()}
           className="disabled:opacity-50 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer self-start"
         >
           <Printer className="w-4 h-4" /> Print Barn Report
         </button>
       </div>
+
+      {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
+      {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
 
       <form onSubmit={(event) => { event.preventDefault(); applyPeriod({ ...draft }); }} className="no-print rounded-2xl border border-stone-200 bg-white p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">

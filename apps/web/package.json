@@ -13,7 +13,11 @@
     "cap:sync": "cap sync"
   },
   "dependencies": {
+    "@capacitor/app": "7.1.2",
     "@capacitor/core": "^7.2.0",
+    "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/share": "^7.0.4",
+    "@rabbittree/native-printer": "*",
     "@rabbittree/shared": "*",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.487.0",

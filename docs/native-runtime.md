@@ -27,7 +27,7 @@ For local test packages, run `npm ci` from a clean checkout, then:
 `VITE_API_BASE_URL=https://rabbit.lunes.host bash scripts/native-build.sh android` (or
 `ios` on macOS). Android requires Java 21 and Android SDK 35; iOS CI selects Xcode 16.4
 and uses SPM. The script regenerates the platform project using the exact version of
-Capacitor core in the lockfile and applies camera declarations. Use a new clean checkout
+Capacitor core in the lockfile and applies camera declarations and the iOS Filesystem privacy manifest. Use a new clean checkout
 to regenerate rather than reusing an existing native directory.
 
 ## What CI checks
@@ -61,6 +61,19 @@ credentials, share tokens, or private records in the report.
    for that link). Do not infer app-link registration from a link opening in the browser.
 4. Sign out, restart, and verify the sign-in screen remains visible and private rabbit
    records do not load until signing in again.
+
+5. In Settings, export a backup and a CSV. On iOS, choose **Save to Files** and reopen
+   both in Files. On Android, choose an installed file/storage destination from the
+   chooser, then reopen the saved files there. Android destinations depend on the
+   device’s installed apps; if none offers a file-save action, use browser Downloads.
+   Dismiss the chooser once and confirm the app reports cancellation; then retry.
+   With a small synthetic workspace, preview the exported backup to verify it is valid.
+
+6. Open the system print preview for cage cards, a pedigree certificate, a barn report,
+   and a transport trip sheet. Confirm preview or Save as PDF shows complete content,
+   readable sizes and margins, expected page breaks, and intact cage-card QR images.
+   Cancel once and verify no print job starts; retry and inspect the saved PDF if the
+   platform offers it. The app opens the OS dialog and cannot confirm printer completion.
 
 Record platform, OS/device, exact SHA, artifact/build ID, API/public origins, and pass/fail
 by step on the release candidate. Only then mark a build device-verified.

@@ -2,6 +2,7 @@ import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
+import { NativeIncomingLinks } from './components/NativeIncomingLinks';
 const HomePage = lazy(() => import('./pages/HomePage').then((module) => ({ default: module.HomePage })));
 const HelpCenterPage = lazy(() => import('./pages/HelpCenterPage').then((module) => ({ default: module.HelpCenterPage })));
 const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })));
@@ -30,6 +31,13 @@ const TransferClaimPage = lazy(() => import('./pages/TransferClaimPage').then((m
 
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((module) => ({ default: module.NotFoundPage })));
 
+// Opening a second shared link in a running app must not reuse the previous
+// link's data and error state when only the route token or identifier changed.
+function SharedLinkPage({ page: Page }: { page: React.ComponentType }) {
+  const { pathname } = useLocation();
+  return <Page key={pathname} />;
+}
+
 function WorkspaceRoute() {
   const { user, loading } = useAuth();
   const { pathname, search } = useLocation();
@@ -38,7 +46,7 @@ function WorkspaceRoute() {
   if (user) return <Layout />;
   if (pathname === '/') return <HomePage />;
   if (pathname === '/marketplace') return <MarketplacePage standalone />;
-  if (pathname.startsWith('/routes/')) return <PublicRoutePage standalone />;
+  if (pathname.startsWith('/routes/')) return <PublicRoutePage key={pathname} standalone />;
 
   return <Navigate to={`/auth?mode=login&next=${encodeURIComponent(pathname + search)}`} replace />;
 }
@@ -59,21 +67,22 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <NativeIncomingLinks />
         <Suspense fallback={<div className="workspace-loading" role="status">Loading RabbitTree…</div>}>
         <Routes>
           {/* Public Showcase, Help Center, Auth & Shared Links */}
           <Route path="/home" element={<HomePage />} />
           <Route path="/help" element={<HelpCenterPage />} />
           <Route path="/auth" element={<AuthRoute />} />
-          <Route path="/p/:shareToken" element={<PublicPedigreePage />} />
-          <Route path="/r/:slug" element={<PublicRabbitryPage />} />
-          <Route path="/rt/:rtNumber" element={<PublicRabbitryPage />} />
-          <Route path="/transfer/:token" element={<TransferClaimPage />} />
+          <Route path="/p/:shareToken" element={<SharedLinkPage page={PublicPedigreePage} />} />
+          <Route path="/r/:slug" element={<SharedLinkPage page={PublicRabbitryPage} />} />
+          <Route path="/rt/:rtNumber" element={<SharedLinkPage page={PublicRabbitryPage} />} />
+          <Route path="/transfer/:token" element={<SharedLinkPage page={TransferClaimPage} />} />
 
           <Route element={<WorkspaceRoute />}>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/marketplace" element={<MarketplacePage />} />
-            <Route path="/routes/:id" element={<PublicRoutePage />} />
+            <Route path="/routes/:id" element={<SharedLinkPage page={PublicRoutePage} />} />
             <Route path="/community" element={<CommunityPage />} />
             <Route path="/messages" element={<CommunityPage defaultTab="messages" />} />
             <Route path="/rabbits" element={<RabbitsPage />} />

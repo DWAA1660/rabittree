@@ -1,0 +1,8 @@
+{
+  "name": "@rabbittree/native-printer",
+  "version": "0.1.0",
+  "description": "RabbitTree system print bridge for the active WebView",
+  "private": true,
+  "peerDependencies": { "@capacitor/core": "^7.2.0" },
+  "capacitor": { "ios": { "src": "ios" }, "android": { "src": "android" } }
+}

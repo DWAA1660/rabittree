@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package*.json tsconfig.base.json ./
 COPY scripts/check-runtime.mjs scripts/
 COPY packages/shared/package.json packages/shared/
+COPY packages/native-printer/package.json packages/native-printer/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 RUN npm ci
@@ -18,6 +19,7 @@ COPY --from=builder /app/package*.json ./
 COPY --from=builder /app/scripts/check-runtime.mjs scripts/
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/shared/package.json ./packages/shared/
+COPY --from=builder /app/packages/native-printer/package.json ./packages/native-printer/
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
 COPY --from=builder /app/apps/api/package.json ./apps/api/
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
