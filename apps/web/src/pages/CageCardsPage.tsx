@@ -1,3 +1,4 @@
+import { usePrintPage } from '../lib/printPage';
 import { publicUrl } from '../lib/publicUrl';
 import { CameraSession } from '../lib/cameraSession';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,6 +17,7 @@ function getQrDetector(): QrDetectorConstructor | undefined {
 }
 
 export function CageCardsPage() {
+  const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree cage cards');
   const { settings } = useAuth();
   const navigate = useNavigate();
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
@@ -184,13 +186,16 @@ export function CageCardsPage() {
           </p>
         </div>
         <button
-          onClick={() => window.print()}
-          disabled={cardsToPrint.length === 0}
+          onClick={() => void openPrint()}
+          disabled={printing || cardsToPrint.length === 0}
           className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
         >
           <Printer className="w-4 h-4" /> Print {cardsToPrint.length} Cage Card{cardsToPrint.length === 1 ? '' : 's'}
         </button>
       </div>
+
+      {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
+      {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
 
       {/* Barn QR / Tattoo Quick Lookup Bar */}
       <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-3">

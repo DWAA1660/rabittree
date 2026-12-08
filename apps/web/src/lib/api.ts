@@ -1,4 +1,5 @@
 import { offlineWriteLabel } from '@rabbittree/shared';
+import { exportFile, type FileExportResult } from './fileExport';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'rabbittree_token';
@@ -373,19 +374,25 @@ export async function apiFetch<T = any>(
   }
 }
 
-export async function downloadWithAuth(path: string, filename: string): Promise<void> {
+export async function downloadWithAuth(path: string, filename: string): Promise<FileExportResult> {
   const token = getToken();
-  const res = await fetch(apiUrl(`/api/v1${path}`), {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) throw new Error('Download failed');
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(`/api/v1${path}`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: 'no-store',
+    });
+  } catch {
+    throw new Error('Could not reach RabbitTree. Check your connection and try again.');
+  }
+  if (!res.ok) await readApiResponse(res);
+  const type = res.headers.get('Content-Type') || '';
+  const expected = filename.endsWith('.csv') ? 'text/csv' : 'application/json';
+  if (!type.toLowerCase().startsWith(expected)) {
+    throw new Error('RabbitTree did not return the requested export. Sign in again or try later.');
+  }
+  if (token !== getToken()) throw new Error('Your session changed. Start the export again from Settings.');
   const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  if (token !== getToken()) throw new Error('Your session changed. Start the export again from Settings.');
+  return exportFile(blob, filename);
 }

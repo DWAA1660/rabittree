@@ -1,3 +1,4 @@
+import { usePrintPage } from '../lib/printPage';
 import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -193,6 +194,7 @@ interface TransporterDashboardReservation extends RouteReservation {
 }
 
 export function DeliveriesPage() {
+  const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree transport trip sheet');
   const { user, settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
@@ -1082,11 +1084,14 @@ export function DeliveriesPage() {
           <p>Schedule handoffs, plan your own route, or book space with a driver.</p>
         </div>
         <div className="transport-actions">
-          <button type="button" onClick={() => window.print()} className="workspace-button" aria-label="Print trip sheet" title="Print trip sheet"><Printer size={17} /></button>
+          <button type="button" onClick={() => void openPrint()} disabled={printing || loading || !transportLoaded} className="workspace-button" aria-label="Print trip sheet" title="Print trip sheet"><Printer size={17} /></button>
           <button type="button" onClick={openNewRouteModal} className="workspace-button"><Route size={17} /> Plan route</button>
           <button type="button" onClick={() => openNewPickup()} className="workspace-button workspace-button-primary"><Plus size={17} /> Schedule handoff</button>
         </div>
       </header>
+
+      {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
+      {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
 
       <div className="transport-stats no-print">
         <div><span className="overview-icon sage"><ArrowRightLeft size={19} /></span><div><strong>{upcomingPickups.length}</strong><p>Upcoming handoffs</p></div></div>

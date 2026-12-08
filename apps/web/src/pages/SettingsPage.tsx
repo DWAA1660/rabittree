@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
 import type { RabbitrySettings, SpeciesMode } from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
+import { nativeExport } from '../lib/fileExport';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { RabbitTreeQrCard } from '../components/RabbitTreeQrCard';
@@ -36,6 +37,7 @@ export function SettingsPage() {
   const [error, setError] = useState('');
   const [restoreMsg, setRestoreMsg] = useState('');
   const [backupError, setBackupError] = useState('');
+  const [exportMsg, setExportMsg] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview } | null>(null);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'empty'>('merge');
@@ -69,19 +71,27 @@ export function SettingsPage() {
     return body;
   }
 
-  async function handleBackupDownload(withPhotos: boolean) {
+  async function handleExport(path: string, filename: string) {
+    setExportMsg('');
     setBackupError('');
     setBackupBusy(true);
     try {
-      const kind = withPhotos ? 'portable' : 'records';
-      await downloadWithAuth(`/export/json${withPhotos ? '?media=true' : ''}`, `rabbittree-${kind}-${new Date().toISOString().slice(0, 10)}.json`);
-    } catch {
-      setBackupError(withPhotos
-        ? 'Could not download the portable backup. It may exceed the photo limit; try the records-only backup.'
-        : 'Could not download your records. Check your connection and try again.');
+      const result = await downloadWithAuth(path, filename);
+      setExportMsg(
+        result === 'canceled' ? 'Export canceled. You can try again anytime.'
+          : result === 'shared' ? 'File handed off. Check the destination you selected.'
+          : `Download started: ${filename}. Check your browser’s downloads.`,
+      );
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'Could not export the file. Check your connection and try again.');
     } finally {
       setBackupBusy(false);
     }
+  }
+
+  function handleBackupDownload(withPhotos: boolean) {
+    const kind = withPhotos ? 'portable' : 'records';
+    return handleExport(`/export/json${withPhotos ? '?media=true' : ''}`, `rabbittree-${kind}-${new Date().toISOString().slice(0, 10)}.json`);
   }
 
   async function handlePreviewBackup(e: React.ChangeEvent<HTMLInputElement>) {
@@ -89,6 +99,7 @@ export function SettingsPage() {
     e.target.value = '';
     if (!file) return;
     setRestoreMsg('');
+    setExportMsg('');
     setBackupError('');
     setBackupPreview(null);
     setBackupBusy(true);
@@ -457,19 +468,22 @@ export function SettingsPage() {
             <Download className="w-3.5 h-3.5" /> Records-Only JSON
           </button>
           <button
-            onClick={() => downloadWithAuth('/export/csv/rabbits', 'rabbittree-rabbits.csv')}
+            disabled={backupBusy}
+            onClick={() => handleExport('/export/csv/rabbits', 'rabbittree-rabbits.csv')}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> Rabbits CSV
           </button>
           <button
-            onClick={() => downloadWithAuth('/export/csv/litters', 'rabbittree-litters.csv')}
+            disabled={backupBusy}
+            onClick={() => handleExport('/export/csv/litters', 'rabbittree-litters.csv')}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> Litters CSV
           </button>
           <button
-            onClick={() => downloadWithAuth('/export/csv/transactions', 'rabbittree-finances.csv')}
+            disabled={backupBusy}
+            onClick={() => handleExport('/export/csv/transactions', 'rabbittree-finances.csv')}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> Finances CSV
@@ -483,6 +497,10 @@ export function SettingsPage() {
         <p className="text-xs text-stone-600">
           Portable backups include uploaded rabbit and profile photos (up to 32 MB of photos). Records-only backups do not include image files.
         </p>
+        {nativeExport() && <p className="text-xs text-stone-600">
+          Exports open your device’s share sheet. On iPhone or iPad, choose Save to Files; on Android, choose a file or storage app if available.
+        </p>}
+        {exportMsg && <p role="status" className="text-xs text-stone-700">{exportMsg}</p>}
         {backupBusy && <p role="status" className="text-xs text-stone-700">Working on your backup…</p>}
         {backupError && <p role="alert" className="text-xs text-red-700">{backupError}</p>}
         {backupPreview && (

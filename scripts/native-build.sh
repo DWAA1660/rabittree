@@ -51,6 +51,9 @@ tar -xzf "$package_dir/$package_file" --strip-components=1 -C "node_modules/@cap
 npm run build -w @rabbittree/shared
 npm run build -w @rabbittree/web
 (cd apps/web && ../../node_modules/.bin/cap sync "$platform")
+if [ -n "${RABBITTREE_APP_LINK_HOST:-}" ]; then
+  node scripts/native-deep-links.mjs apply "$platform"
+fi
 
 # Both wrappers must embed the configured endpoint, not load the hosted site.
 assets=apps/web/android/app/src/main/assets/public
@@ -86,8 +89,40 @@ PY
   cp apps/web/android/app/build/outputs/apk/debug/app-debug.apk "native-artifacts/$artifact-debug.apk"
 else
   /usr/libexec/PlistBuddy -c 'Add :NSCameraUsageDescription string RabbitTree uses the camera to scan cage cards and take animal photos.' apps/web/ios/App/App/Info.plist
+  # Stage and add the Filesystem plugin's required-reason declaration to the
+  # generated app target's resources (not just to the web assets folder).
+  cp scripts/native/PrivacyInfo.xcprivacy apps/web/ios/App/App/PrivacyInfo.xcprivacy
+  python3 - apps/web/ios/App/App.xcodeproj/project.pbxproj <<'PYPROJECT'
+from pathlib import Path
+import re
+import sys
+
+project = Path(sys.argv[1])
+text = project.read_text()
+ref = '9B0B90000100000000000001'
+resource = '9B0B90000100000000000002'
+for section, item in (
+    ('PBXBuildFile', f'\t\t{resource} /* PrivacyInfo.xcprivacy in Resources */ = {{isa = PBXBuildFile; fileRef = {ref} /* PrivacyInfo.xcprivacy */; }};'),
+    ('PBXFileReference', f'\t\t{ref} /* PrivacyInfo.xcprivacy */ = {{isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; }};'),
+):
+    marker = f'/* Begin {section} section */\n'
+    if text.count(marker) != 1:
+        raise SystemExit(f'Unexpected Xcode template: {section}')
+    text = text.replace(marker, marker + item + '\n', 1)
+for entry, item in (
+    ('Info.plist', f'{ref} /* PrivacyInfo.xcprivacy */'),
+    ('public in Resources', f'{resource} /* PrivacyInfo.xcprivacy in Resources */'),
+):
+    pattern = r'(?m)^(\s*\w+ /\* ' + re.escape(entry) + r' \*/,)$'
+    text, count = re.subn(pattern, lambda match: match[0] + '\n\t\t\t\t' + item + ',', text)
+    if count != 1:
+        raise SystemExit(f'Unexpected Xcode template entry: {entry}')
+project.write_text(text)
+PYPROJECT
+
   xcodebuild -project apps/web/ios/App/App.xcodeproj -scheme App -configuration Debug \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath apps/web/ios/build CODE_SIGNING_ALLOWED=NO build
+  test -f apps/web/ios/build/Build/Products/Debug-iphonesimulator/App.app/PrivacyInfo.xcprivacy
   ditto -c -k --keepParent apps/web/ios/build/Build/Products/Debug-iphonesimulator/App.app "native-artifacts/$artifact-simulator.zip"
 fi
 

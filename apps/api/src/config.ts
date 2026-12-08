@@ -16,6 +16,9 @@ export const config = {
     ? path.resolve(process.env.UPLOADS_DIR)
     : path.join(repoRoot, 'data', 'uploads'),
   webDistDir: path.join(repoRoot, 'apps', 'web', 'dist'),
+  nativeAssociationDir: process.env.NATIVE_ASSOCIATION_DIR
+    ? path.resolve(process.env.NATIVE_ASSOCIATION_DIR, '.well-known')
+    : undefined,
   corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5173,http://localhost:4173,capacitor://localhost,http://localhost')
     .split(',')
     .map((s) => s.trim())

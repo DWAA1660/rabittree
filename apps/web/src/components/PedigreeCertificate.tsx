@@ -1,3 +1,4 @@
+import { usePrintPage } from '../lib/printPage';
 import React, { useRef, useState } from 'react';
 import {
   Copy,
@@ -459,6 +460,7 @@ export function PedigreeCertificate({
   onAddParent,
   onBeforePrint,
 }: PedigreeCertificateProps) {
+  const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree pedigree certificate');
   const [layoutStyle, setLayoutStyle] = useState<PedigreeLayoutStyle>(() => {
     const saved = localStorage.getItem('rabbittree_pedigree_layout') as PedigreeLayoutStyle | null;
     return saved === 'modern_banner' || saved === 'classic_sheet' ? saved : 'classic_sheet';
@@ -722,11 +724,6 @@ export function PedigreeCertificate({
     }
     dragOriginRef.current = null;
     setDraggingInstanceId(null);
-  }
-
-  function handlePrint() {
-    onBeforePrint?.();
-    setTimeout(() => window.print(), 150);
   }
 
   function handleExportHtml() {
@@ -1061,13 +1058,17 @@ export function PedigreeCertificate({
             </button>
             <button
               type="button"
-              onClick={handlePrint}
+              onClick={() => void openPrint(onBeforePrint)}
+              disabled={printing}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" /> Print / Save PDF
             </button>
           </div>
         </div>
+
+        {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
+        {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
 
         {/* Compact Numbered Pedigree Designs Picker (1..29) */}
         <div className="space-y-2">

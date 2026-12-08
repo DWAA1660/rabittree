@@ -79,6 +79,32 @@ export function createApp(db: DB, authOptions?: AuthRouterOptions): express.Expr
   app.use('/api/v1', createDeliveriesRouter(db));
   app.use('/api/v1', createBarnRouter(offlineWrites.db));
 
+  // Serve only the two native verification documents. Without the explicit
+  // routes, Express ignores the dot-directory and the SPA serves HTML.
+  const androidAssociationPath = '/.well-known/assetlinks.json';
+  const appleAssociationPath = '/.well-known/apple-app-site-association';
+  app.get([androidAssociationPath, appleAssociationPath], async (req, res) => {
+    const android = req.path === androidAssociationPath;
+    if (!config.nativeAssociationDir || (!android && req.path !== appleAssociationPath)) {
+      res.sendStatus(404);
+      return;
+    }
+    const filename = android ? 'assetlinks.json' : 'apple-app-site-association';
+    try {
+      const document = JSON.parse(await fs.promises.readFile(path.join(config.nativeAssociationDir, filename), 'utf8'));
+      const valid = android
+        ? Array.isArray(document) && document.length > 0
+        : Array.isArray(document?.applinks?.details) && document.applinks.details.length > 0;
+      if (!valid) {
+        res.sendStatus(503);
+        return;
+      }
+      res.set('Cache-Control', 'public, max-age=300').json(document);
+    } catch (error) {
+      res.sendStatus((error as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 503);
+    }
+  });
+
   // Production single-server mode (ideal for Pterodactyl VPS): serve built Web app & SPA fallback
   if (fs.existsSync(config.webDistDir)) {
     app.use(express.static(config.webDistDir));
