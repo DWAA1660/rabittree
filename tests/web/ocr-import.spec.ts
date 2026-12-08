@@ -7,12 +7,8 @@ async function openImporter(page: Page, request: APIRequestContext, tag: string)
     email, password, ownerName: 'OCR Test', rabbitryName: `OCR ${tag}`, seedDemo: false,
   } });
   expect(registration.status()).toBe(201);
-  await page.goto('/auth?mode=login');
-  const form = page.locator('form');
-  await form.getByLabel('Email Address').fill(email);
-  await form.getByLabel('Password', { exact: true }).fill(password);
-  await form.getByRole('button', { name: 'Sign In' }).click();
-  await expect(page.getByRole('heading', { name: 'Rabbitry overview' })).toBeVisible();
+  const { token } = await registration.json();
+  await page.addInitScript((fixtureToken) => localStorage.setItem('rabbittree_token', fixtureToken), token);
   await page.goto('/ocr-import');
   await expect(page.getByRole('heading', { name: /Upload Any Pedigree/ })).toBeVisible();
 }
@@ -121,4 +117,137 @@ test('cancel terminates the OCR worker, drops a late result and retries the reta
   expect(parsed).toHaveLength(1);
   expect(parsed[0]).toContain('Retried Rabbit');
   expect(parsed[0]).not.toContain('Stale Worker');
+});
+
+test('recovers edited PDF drafts across interruption, isolates workspaces, and explicitly discards', async ({ page, request }, info) => {
+  async function account(suffix: string) {
+    const registration = await request.post('/api/v1/auth/register', { data: {
+      email: `ocr-recovery-${info.project.name}-${suffix}@example.test`,
+      password: 'fixture-only-password',
+      ownerName: 'OCR Recovery Fixture',
+      rabbitryName: `OCR Recovery ${suffix}`,
+      seedDemo: false,
+    } });
+    expect(registration.status()).toBe(201);
+    return (await registration.json()).token as string;
+  }
+
+  async function switchAccount(token: string) {
+    await page.goto('/auth?mode=login');
+    await page.evaluate((value) => localStorage.setItem('rabbittree_token', value), token);
+    await page.goto('/ocr-import');
+    await expect(page.getByRole('heading', { name: /Upload Any Pedigree/ })).toBeVisible();
+  }
+
+  const workspaceA = await account('a');
+  const workspaceB = await account('b');
+  await switchAccount(workspaceA);
+  await page.locator(pickerInput).setInputFiles({
+    name: 'recovery-fixture.pdf', mimeType: 'application/pdf',
+    buffer: fixturePdf([
+      'Name: Ignored Cover Rabbit\nBreed: Holland Lop\nEar Tattoo: COVER-1',
+      'Name: Original PDF Rabbit\nBreed: Holland Lop\nEar Tattoo: RECOVERY-2',
+    ]),
+  });
+  await page.getByRole('combobox', { name: 'PDF page' }).selectOption('2');
+  await page.getByRole('button', { name: 'Scan selected page' }).click();
+  const recovery = page.getByRole('region', { name: 'Pedigree draft recovery' });
+  const name = page.getByRole('textbox', { name: /Rabbit Name/ });
+  await expect(name).toBeVisible();
+  await name.fill('Edited before interruption');
+  await expect(recovery.getByRole('status')).toContainText('Draft saved on this device');
+
+  // The camera/library dialog can close without returning a file.
+  await page.locator(pickerInput).setInputFiles([]);
+  await expect(name).toHaveValue('Edited before interruption');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.reload();
+  await expect(recovery.getByRole('status')).toContainText('Draft restored.');
+  await expect(name).toHaveValue('Edited before interruption');
+  await expect(page.getByRole('combobox', { name: 'PDF page' })).toHaveValue('2');
+  await expect(page.getByRole('img', { name: 'Preview of PDF page 2' })).toBeVisible();
+
+  await switchAccount(workspaceB);
+  await expect(recovery).toHaveCount(0);
+  await expect(name).toHaveCount(0);
+  await switchAccount(workspaceA);
+  await expect(name).toHaveValue('Edited before interruption');
+  await recovery.getByRole('button', { name: 'Discard saved draft' }).click();
+  await recovery.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(name).toHaveValue('Edited before interruption');
+  await recovery.getByRole('button', { name: 'Discard saved draft' }).click();
+  await recovery.getByRole('button', { name: 'Discard draft', exact: true }).click();
+  await expect(recovery).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: /Upload Any Pedigree/ })).toBeVisible();
+  await expect(recovery).toHaveCount(0);
+  await expect(name).toHaveCount(0);
+});
+
+test('routes OCR flags to the exact fields, and imports after only flagged fields are reviewed', async ({ page, request }, info) => {
+  await page.addInitScript(() => {
+    type Job = { action: string; workerId: string; jobId: string };
+    class ReviewWorker {
+      onmessage: ((event: { data: Job & { status: string; data: unknown } }) => void) | null = null;
+      postMessage(job: Job) {
+        const bbox = { x0: 5, y0: 5, x1: 45, y1: 22 };
+        const recognized = {
+          text: 'Name: Review Fixture\nSire: Dusty Buck\nTattoo: S?44\nDOB: 2025-02-30',
+          blocks: [{ paragraphs: [{ lines: [{ text: 'Dusty Buck', bbox, words: [
+            { text: 'Dusty', bbox, confidence: 34 }, { text: 'Buck', bbox, confidence: 98 },
+          ] }] }] }],
+        };
+        queueMicrotask(() => this.onmessage?.({ data: {
+          ...job, status: 'resolve', data: job.action === 'recognize' ? recognized : {},
+        } }));
+      }
+      terminate() {}
+    }
+    Object.defineProperty(window, 'Worker', { value: ReviewWorker });
+  });
+  const registration = await request.post('/api/v1/auth/register', { data: {
+    email: `ocr-review-${info.project.name}@example.test`, password: 'fixture-only-password',
+    ownerName: 'Review Tester', rabbitryName: 'OCR Review', seedDemo: false,
+  } });
+  expect(registration.status()).toBe(201);
+  await page.addInitScript((token) => localStorage.setItem('rabbittree_token', token), (await registration.json()).token);
+  const empty = {
+    prefix: '', breederName: '', registrationNumber: '', gcNumber: '', variety: '', genotype: '', weightGrams: null,
+    cage: '', notes: '', sire: null, dam: null, breed: 'Holland Lop',
+  };
+  await page.route('**/api/v1/pedigrees/ocr-parse', (route) => route.fulfill({ json: {
+    pedigree: { ...empty, name: 'Review Fixture', sex: 'unknown', tattoo: 'GOOD1', dob: '2023-07-05',
+      sire: { ...empty, name: 'Dusty Buck', sex: 'buck', tattoo: 'S', dob: '2025-02-30' } },
+    detectedMode: 'labeled_pedigree', ancestorsFound: 1, warnings: [], engine: 'local-ocr',
+  } }));
+  await page.goto('/ocr-import');
+  await expect(page.getByRole('heading', { name: /Upload Any Pedigree/ })).toBeVisible();
+  await page.locator(pickerInput).setInputFiles({
+    name: 'review-fixture.svg', mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="250"><rect width="300" height="250" fill="white"/></svg>'),
+  });
+  const review = page.getByRole('region', { name: 'Pedigree fields to review' });
+  await expect(review.getByRole('button')).toHaveCount(3);
+  await expect(review.getByRole('button', { name: /Subject/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'All Slots' }).click();
+  await expect(page.getByRole('button', { name: /Sire.*Needs review/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Import 2 Rabbits Into Barn' }).click();
+  await expect(page.getByText('Review the highlighted fields before importing.')).toBeVisible();
+
+  await review.getByRole('button', { name: /Sire.*Rabbit name/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Rabbit Name' })).toBeFocused();
+  await expect(page.getByText(/read with low confidence/)).toBeVisible();
+  await page.getByRole('button', { name: 'Mark rabbit name reviewed' }).click();
+  await expect(review.getByRole('button')).toHaveCount(2);
+  await review.getByRole('button', { name: /Sire.*Ear tattoo/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Ear Tattoo / ID' })).toBeFocused();
+  await page.getByRole('textbox', { name: 'Ear Tattoo / ID' }).fill('S-44');
+  await expect(review.getByRole('button')).toHaveCount(1);
+  await review.getByRole('button', { name: /Sire.*Date of birth/ }).click();
+  await expect(page.getByLabel('DOB', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('DOB', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+  await page.getByLabel('DOB', { exact: true }).fill('2025-02-28');
+  await expect(review).toHaveCount(0);
+  await page.getByRole('button', { name: 'Import 2 Rabbits Into Barn' }).click();
+  await expect(page).toHaveURL(/\/rabbits\/[a-zA-Z0-9_-]+$/);
 });

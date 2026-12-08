@@ -18,11 +18,14 @@ import {
   type Species,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { useTattooConfirmation } from '../components/TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 
 export function RabbitsPage() {
   const { settings } = useAuth();
+  const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
+  const [tattooSaveError, setTattooSaveError] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [allBreeders, setAllBreeders] = useState<Rabbit[]>([]);
@@ -116,9 +119,11 @@ export function RabbitsPage() {
     const oz = Number(form.weightOz || 0);
     const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
 
-    await apiFetch('/rabbits', {
+    setTattooSaveError('');
+    const saved = await saveWithTattooConfirmation((allowDuplicateTattoo) => apiFetch('/rabbits', {
       method: 'POST',
       body: JSON.stringify({
+        allowDuplicateTattoo,
         species: form.species,
         prefix: form.prefix,
         name: form.name,
@@ -141,7 +146,11 @@ export function RabbitsPage() {
         isPedigreePublic: form.isPedigreePublic,
         notes: form.notes,
       }),
+    })).catch((error: unknown) => {
+      setTattooSaveError(error instanceof Error ? error.message : 'Could not save the animal. Please try again.');
+      return null;
     });
+    if (!saved) return;
 
     setShowNew(false);
     setSearchParams({});
@@ -366,6 +375,7 @@ export function RabbitsPage() {
 
   return (
     <div className="space-y-5">
+      {tattooConfirmationDialog}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[#1C241E]">Herd</h1>
@@ -680,6 +690,7 @@ export function RabbitsPage() {
               </button>
             </div>
             <form onSubmit={handleCreate} className="p-6 space-y-4">
+              {tattooSaveError && <p role="alert" className="text-sm text-red-700">{tattooSaveError}</p>}
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'rabbit', label: '🐇 Rabbit', defaultBreed: 'Holland Lop' },

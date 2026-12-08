@@ -14,7 +14,7 @@
     "test": "npm run test -w @rabbittree/shared && npm run test -w @rabbittree/api",
     "typecheck": "npm run typecheck -w @rabbittree/shared && npm run typecheck -w @rabbittree/api && npm run typecheck -w @rabbittree/web",
     "cap:sync": "npm run build -w @rabbittree/web && npm run cap:sync -w @rabbittree/web",
-    "test:web": "vitest run apps/web/src/lib",
+    "test:web": "vitest run apps/web/src/lib apps/web/src/components",
     "test:browser": "playwright test",
     "check:web-budget": "node scripts/check-web-budget.mjs",
     "prestart": "node scripts/check-runtime.mjs",

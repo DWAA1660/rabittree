@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import multer from 'multer';
 import {
   analyzePedigree,
@@ -20,6 +20,26 @@ import { config } from '../config.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapHealth, mapLitter, mapPelletLog, mapRabbit, mapShow, mapWeightLog } from '../mappers.js';
 import { hydrateRouteRow } from '../routeMatching.js';
+import { duplicateActiveTattoos, type TattooCandidate } from '../tattooConflicts.js';
+
+function tattooConflict(db: DB, req: AuthRequest, res: Response, candidate: TattooCandidate, previous?: TattooCandidate) {
+  if (req.body?.allowDuplicateTattoo === true) return false;
+  const matches = duplicateActiveTattoos(db, req.userId!, candidate, previous);
+  if (!matches.length) return false;
+  res.status(409).json({
+    code: 'duplicate_active_tattoo',
+    error: 'This tattoo or ear tag is already used by an active animal.',
+    tattoo: candidate.tattoo,
+    species: candidate.species,
+    matches: matches.slice(0, 12),
+    matchCount: matches.length,
+  });
+  return true;
+}
+
+function tattooCandidate(row: any): TattooCandidate {
+  return { id: row.id, species: row.species || 'rabbit', tattoo: row.tattoo, status: row.status, origin: row.origin };
+}
 
 function loadUserRabbitMap(db: DB, userId: string): Map<string, Rabbit> {
   const rows = db.prepare(`
@@ -242,13 +262,31 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       return;
     }
 
+    const existing = targetRabbitId
+      ? db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(targetRabbitId, uid)
+      : null;
+    if (targetRabbitId && !existing) {
+      res.status(404).json({ error: 'Target rabbit not found' });
+      return;
+    }
+    const preferredSpecies = db.prepare('SELECT species_mode FROM rabbitry_settings WHERE user_id = ?').get(uid)?.species_mode;
+    const species = existing?.species || (req.body.species === 'rabbit' || req.body.species === 'cavy' ? req.body.species
+      : rootNode.species === 'rabbit' || rootNode.species === 'cavy' ? rootNode.species
+        : preferredSpecies === 'cavies' ? 'cavy' : 'rabbit');
+    const importedTattoo = String(rootNode.tattoo || '').trim();
+    const previous = existing ? tattooCandidate(existing) : undefined;
+    const candidate = previous
+      ? { ...previous, tattoo: existing.tattoo || importedTattoo }
+      : { species, tattoo: importedTattoo, status: rootNode.status || 'active', origin: 'purchased' };
+    if (tattooConflict(db, req, res, candidate, previous)) return;
+
     const now = new Date().toISOString();
     const insertStmt = db.prepare(`
       INSERT INTO rabbits (
-        id, user_id, prefix, name, breeder_name, tattoo, registration_number, gc_number,
+        id, user_id, prefix, name, species, breeder_name, tattoo, registration_number, gc_number,
         sex, breed, variety, genotype, dob, weight_grams, cage, status, origin,
         sire_id, dam_id, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertWeight = db.prepare(
       'INSERT INTO weight_logs (id, rabbit_id, weight_grams, recorded_at, notes) VALUES (?, ?, ?, ?, ?)'
@@ -269,6 +307,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
           uid,
           String(node.prefix || '').trim(),
           String(node.name).trim(),
+          species,
           String(node.breederName || '').trim(),
           String(node.tattoo || '').trim(),
           String(node.registrationNumber || '').trim(),
@@ -297,12 +336,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
         return id;
       }
 
-      if (targetRabbitId) {
-        const existing = db
-          .prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?')
-          .get(targetRabbitId, uid) as any;
-        if (!existing) throw new Error('Target rabbit not found');
-
+      if (targetRabbitId && existing) {
         const sireId = rootNode.sire ? importNode(rootNode.sire, false) : existing.sire_id;
         const damId = rootNode.dam ? importNode(rootNode.dam, false) : existing.dam_id;
 
@@ -352,6 +386,7 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     }
 
     const d = parsed.data;
+    if (tattooConflict(db, req, res, d)) return;
     const id = newId('rab');
     const now = new Date().toISOString();
 
@@ -471,6 +506,15 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
     }
 
     const d = parsed.data;
+    const previous = tattooCandidate(existing);
+    const next = {
+      ...previous,
+      species: d.species ?? previous.species,
+      tattoo: d.tattoo ?? previous.tattoo,
+      status: d.status ?? previous.status,
+      origin: d.origin ?? previous.origin,
+    };
+    if (tattooConflict(db, req, res, next, previous)) return;
     const now = new Date().toISOString();
 
     db.prepare(`

@@ -44,9 +44,13 @@ export interface OfflineQueuedWrite {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, public readonly responseBody?: unknown) {
     super(message);
     this.status = status;
+    if (responseBody && typeof responseBody === 'object' && 'code' in responseBody && typeof responseBody.code === 'string') {
+      this.code = responseBody.code;
+    }
   }
 }
 
@@ -170,7 +174,7 @@ async function readApiResponse(res: Response): Promise<unknown> {
   if (!res.ok) {
     const message = typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string'
       ? data.error : `Request failed (${res.status})`;
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, data);
   }
   return data;
 }
@@ -350,6 +354,9 @@ export async function apiFetch<T = any>(
     if (write && queueKey) {
       if (err instanceof ApiResponseError) {
         updateQueuedWrite(write.id, (item) => ({ ...item, failure: 'The server did not confirm this change. Check the record before retrying.' }), queueKey);
+      } else if (err instanceof ApiError && err.status === 409 && err.code === 'duplicate_active_tattoo') {
+        // This form can resolve the conflict immediately. The rejected attempt was not saved.
+        acknowledgeWrite(write, queueKey, false);
       } else if (err instanceof ApiError && isPermanentWriteFailure(err.status)) {
         // Keep the failed operation visible; the initiating form can also show validation details.
         updateQueuedWrite(write.id, (item) => failedWrite(item, err.status), queueKey);
