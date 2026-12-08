@@ -42,6 +42,7 @@ export function VerifiedPlaceInput({
 }: VerifiedPlaceInputProps) {
   const [suggestions, setSuggestions] = useState<GeoSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -53,6 +54,7 @@ export function VerifiedPlaceInput({
     abortRef.current?.abort();
     requestSeqRef.current += 1;
     setSuggestions([]);
+    setSearchFailed(false);
     setLoading(false);
   }, [near, nearLat, nearLon]);
 
@@ -77,6 +79,7 @@ export function VerifiedPlaceInput({
     if (timerRef.current) window.clearTimeout(timerRef.current);
     abortRef.current?.abort();
     const seq = ++requestSeqRef.current;
+    setSearchFailed(false);
 
     if (queryText.trim().length < 2) {
       setSuggestions([]);
@@ -102,8 +105,9 @@ export function VerifiedPlaceInput({
         if (seq !== requestSeqRef.current) return;
         setSuggestions(results);
       } catch {
-        if (seq !== requestSeqRef.current) return;
+        if (seq !== requestSeqRef.current || controller.signal.aborted) return;
         setSuggestions([]);
+        setSearchFailed(true);
       } finally {
         if (seq === requestSeqRef.current) {
           setLoading(false);
@@ -113,6 +117,7 @@ export function VerifiedPlaceInput({
   }
 
   function handleInputChange(text: string) {
+    setSearchFailed(false);
     onChange({ value: text, verified: false, lat: null, lon: null });
     if (text.trim().length < 2) {
       if (timerRef.current) window.clearTimeout(timerRef.current);
@@ -216,6 +221,11 @@ export function VerifiedPlaceInput({
           {loading && suggestions.length === 0 ? (
             <div className="px-3 py-2.5 text-xs text-stone-500 flex items-center gap-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Searching verified {kind === 'city' ? 'towns' : 'venues & addresses'}...
+            </div>
+          ) : searchFailed ? (
+            <div role="alert" className="px-3 py-2.5 text-xs text-stone-700">
+              <p>Place search is unavailable. {allowManual ? 'You can keep the typed location or try again.' : 'Check your connection and try again.'}</p>
+              <button type="button" className="mt-1 font-semibold underline" onClick={() => runSearch(value, true)}>Retry place search</button>
             </div>
           ) : value.trim().length < 2 ? (
             <div className="px-3 py-2 text-[11px] text-stone-500">
