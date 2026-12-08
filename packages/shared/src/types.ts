@@ -53,6 +53,8 @@ export type TransactionType = 'income' | 'expense';
 
 export type ContactType = 'buyer' | 'breeder' | 'supplier' | 'vet' | 'waitlist' | 'other';
 
+export type WorkspaceStartView = 'barn' | 'shopping' | 'transport';
+
 export interface RabbitrySettings {
   id: string;
   userId: string;
@@ -76,6 +78,7 @@ export interface RabbitrySettings {
   weightUnit: WeightUnit;
   currency: string;
   timeZone?: string | null;
+  workspaceStartView?: WorkspaceStartView;
   publicProfileEnabled: boolean;
   calendarToken: string;
   createdAt: string;
@@ -505,6 +508,7 @@ export interface NotificationItem {
 }
 
 export interface NotificationsPayload {
+  readThrough?: string; // Server snapshot for safe retries of Mark all read.
   unreadCount: number;
   dmUnreadCount: number;
   inquiryUnreadCount: number;
@@ -801,6 +805,7 @@ export interface BarnCage {
   cageType: CageType;
   dimensions: string;
   lastSanitizedAt: string | null;
+  sanitationIntervalDays: number;
   status: 'active' | 'maintenance' | 'quarantine';
   notes: string;
   createdAt: string;

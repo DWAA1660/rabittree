@@ -11,6 +11,9 @@ export function offlineWriteLabel(method: string, path: string): string | undefi
     const label = ({ rabbits: 'rabbit', litters: 'litter', tasks: 'task', 'breed-chains': 'breed chain', health: 'health record' } as Record<string, string>)[group];
     if (typeof label === 'string') return verb + ' ' + label;
   }
+  if (collection && group === 'barn' && id === 'cages' && child === 'sanitize' && parts.length === 3) {
+    return 'Record cage cleaning';
+  }
   if (group === 'barn' && (id === 'cages' || id === 'inventory') && parts.length === (collection ? 2 : 3)) {
     return verb + (id === 'cages' ? ' cage' : ' inventory item');
   }

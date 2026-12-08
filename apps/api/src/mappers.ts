@@ -41,6 +41,7 @@ export function mapSettings(row: any): RabbitrySettings {
     weightUnit: row.weight_unit,
     currency: row.currency,
     timeZone: row.time_zone || null,
+    workspaceStartView: row.workspace_start_view || 'barn',
     publicProfileEnabled: Boolean(row.public_profile_enabled),
     calendarToken: row.calendar_token,
     createdAt: row.created_at,

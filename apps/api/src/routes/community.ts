@@ -527,7 +527,9 @@ export function createCommunityRouter(db: DB): Router {
 
   // Unified Notifications Feed (Messages, Listing Inquiries, Pedigree Transfers, Route Spot Requests)
   router.get('/notifications', (req: AuthRequest, res) => {
+    res.set('Cache-Control', 'private, no-store');
     const uid = req.userId!;
+    const readThrough = new Date().toISOString();
     const items: NotificationItem[] = [];
 
     // 1. Direct message threads (unread + recent incoming messages)
@@ -668,6 +670,7 @@ export function createCommunityRouter(db: DB): Router {
     items.sort((a, b) => Number(b.unread) - Number(a.unread) || b.createdAt.localeCompare(a.createdAt));
 
     const payload: NotificationsPayload = {
+      readThrough,
       unreadCount: dmUnreadCount + inquiryUnreadCount + transferPendingCount + reservationPendingCount,
       dmUnreadCount,
       inquiryUnreadCount,
@@ -682,8 +685,20 @@ export function createCommunityRouter(db: DB): Router {
   router.post('/notifications/read-all', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const now = new Date().toISOString();
-    db.prepare('UPDATE direct_messages SET read_at = ? WHERE recipient_user_id = ? AND read_at IS NULL').run(now, uid);
-    db.prepare('UPDATE public_inquiries SET read_at = ? WHERE recipient_user_id = ? AND read_at IS NULL').run(now, uid);
+    // An exact retry only marks the notifications included in the original snapshot,
+    // not messages or inquiries that arrived while the device was offline.
+    const supplied: unknown = req.body?.readThrough;
+    if (supplied !== undefined && (typeof supplied !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(supplied) ||
+      !Number.isFinite(Date.parse(supplied)) || new Date(supplied).toISOString() !== supplied || supplied > now)) {
+      res.status(400).json({ error: 'Invalid notification snapshot' });
+      return;
+    }
+    const cutoff = typeof supplied === 'string' ? supplied : now;
+    db.transaction(() => {
+      db.prepare('UPDATE direct_messages SET read_at = ? WHERE recipient_user_id = ? AND read_at IS NULL AND created_at <= ?').run(now, uid, cutoff);
+      db.prepare('UPDATE public_inquiries SET read_at = ? WHERE recipient_user_id = ? AND read_at IS NULL AND created_at <= ?').run(now, uid, cutoff);
+    })();
     res.json({ ok: true });
   });
 

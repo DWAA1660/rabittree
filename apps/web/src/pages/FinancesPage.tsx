@@ -1,7 +1,8 @@
+import { exportFile } from '../lib/fileExport';
 import { localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { DollarSign, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { DollarSign, Download, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   EXPENSE_CATEGORIES,
@@ -13,6 +14,7 @@ import {
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { filterLedgerRows, ledgerCsv, ledgerTotals, NO_LEDGER_FILTERS, type LedgerFilters } from '../lib/ledgerReport';
 
 type LedgerTransaction = Transaction & {
   healthRecordId?: string | null;
@@ -42,11 +44,44 @@ export function FinancesPage() {
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
 
+  const [ledgerFilters, setLedgerFilters] = useState<LedgerFilters>(NO_LEDGER_FILTERS);
+  const [exportError, setExportError] = useState('');
+  const [exportStatus, setExportStatus] = useState('');
+  const dateRangeInvalid = Boolean(ledgerFilters.start && ledgerFilters.end && ledgerFilters.start > ledgerFilters.end);
+  const visibleTransactions = useMemo(() => dateRangeInvalid ? [] : filterLedgerRows(transactions, ledgerFilters), [transactions, ledgerFilters, dateRangeInvalid]);
+  const totals = ledgerTotals(visibleTransactions);
+  const currency = settings?.currency || 'USD';
+  const ledgerCategories = Array.from(new Set(transactions.map((row) => row.category).filter(Boolean))).sort();
+  const ledgerAnimals = Array.from(new Map(transactions.flatMap((row) =>
+    row.rabbitId ? [[row.rabbitId, row.rabbitName || row.rabbitId] as const] : [])).entries())
+    .sort((a, b) => a[1].localeCompare(b[1]));
+
+  function setLedgerFilter<K extends keyof LedgerFilters>(key: K, value: LedgerFilters[K]) {
+    setExportError('');
+    setExportStatus('');
+    setLedgerFilters((previous) => ({ ...previous, [key]: value }));
+  }
+
+  async function exportLedger() {
+    if (!visibleTransactions.length || dateRangeInvalid) return;
+    setExportError('');
+    setExportStatus('');
+    try {
+      const filename = `rabbittree-ledger-${ledgerFilters.start || 'all-start'}-${ledgerFilters.end || 'all-end'}.csv`;
+      const blob = new Blob(['\uFEFF', ledgerCsv(visibleTransactions, currency)], { type: 'text/csv;charset=utf-8' });
+      const outcome = await exportFile(blob, filename);
+      setExportStatus(outcome === 'canceled' ? 'Export canceled.' :
+        outcome === 'shared' ? 'Export shared through your device.' : 'CSV download started.');
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not export the filtered ledger. Please try again.');
+    }
+  }
+
   useEffect(() => {
     if (tab === 'ledger' && hash.startsWith('#expense-')) {
       document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'center' });
     }
-  }, [hash, tab, transactions]);
+  }, [hash, tab, visibleTransactions]);
 
   const [txForm, setTxForm] = useState({
     type: 'expense' as 'income' | 'expense',
@@ -332,8 +367,63 @@ export function FinancesPage() {
             </button>
           </form>
 
-          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
-            {transactions.map((t) => (
+          <div className="min-w-0 lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+            <section className="space-y-3 p-4" aria-labelledby="finance-ledger-filters">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="finance-ledger-filters" className="font-semibold text-[#1C241E]">Filter ledger</h2>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => { setLedgerFilters(NO_LEDGER_FILTERS); setExportError(''); setExportStatus(''); }} className="workspace-button">Clear filters</button>
+                  <button type="button" onClick={() => void exportLedger()} disabled={!visibleTransactions.length || dateRangeInvalid}
+                    className="workspace-button inline-flex items-center gap-1.5 disabled:opacity-50">
+                    <Download aria-hidden="true" className="size-4" /> Export filtered CSV
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="text-xs font-semibold">Search ledger
+                  <input type="search" value={ledgerFilters.query} onChange={(event) => setLedgerFilter('query', event.target.value)}
+                    placeholder="Description, category, animal, contact…" className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm" />
+                </label>
+                <label className="text-xs font-semibold">Transaction type
+                  <select value={ledgerFilters.type} onChange={(event) => setLedgerFilter('type', event.target.value as LedgerFilters['type'])}
+                    className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+                    <option value="">Income and expenses</option><option value="income">Income</option><option value="expense">Expenses</option>
+                  </select>
+                </label>
+                <label className="text-xs font-semibold">Start date
+                  <input type="date" value={ledgerFilters.start} aria-invalid={dateRangeInvalid} aria-describedby={dateRangeInvalid ? 'ledger-date-error' : undefined}
+                    onChange={(event) => setLedgerFilter('start', event.target.value)} className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm" />
+                </label>
+                <label className="text-xs font-semibold">End date
+                  <input type="date" value={ledgerFilters.end} aria-invalid={dateRangeInvalid} aria-describedby={dateRangeInvalid ? 'ledger-date-error' : undefined}
+                    onChange={(event) => setLedgerFilter('end', event.target.value)} className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm" />
+                </label>
+                <label className="text-xs font-semibold">Category
+                  <select value={ledgerFilters.category} onChange={(event) => setLedgerFilter('category', event.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+                    <option value="">All categories</option>
+                    {ledgerCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                </label>
+                <label className="text-xs font-semibold">Animal
+                  <select value={ledgerFilters.rabbitId} onChange={(event) => setLedgerFilter('rabbitId', event.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+                    <option value="">All animals</option><option value="unlinked">No animal linked</option>
+                    {ledgerAnimals.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                  </select>
+                </label>
+              </div>
+              {exportError && <p role="alert" className="text-sm text-red-700">{exportError}</p>}
+              {dateRangeInvalid ? <p id="ledger-date-error" role="alert" className="text-sm text-red-700">Start date cannot be after end date.</p> : (
+                <p role="status" className="text-xs text-stone-600">
+                  {visibleTransactions.length} {visibleTransactions.length === 1 ? 'entry' : 'entries'} · {currency} · Income {formatCurrency(totals.incomeCents, currency)}
+                  {' · '}Expenses {formatCurrency(totals.expenseCents, currency)} · Net {formatCurrency(totals.netCents, currency)}
+                </p>
+              )}
+            </section>
+            {exportStatus && <p role="status" className="px-4 py-2 text-sm text-stone-700">{exportStatus}</p>}
+            {!visibleTransactions.length && !dateRangeInvalid && <p className="px-4 py-3 text-sm text-stone-600">No ledger entries match the current filters.</p>}
+            {visibleTransactions.map((t) => (
               <div id={`expense-${t.id}`} key={t.id} className="p-4 flex items-start justify-between gap-3 target:bg-stone-100">
                 <div className="min-w-0">
                   <div className="font-semibold text-sm text-[#1C241E]">{t.description || t.category}</div>

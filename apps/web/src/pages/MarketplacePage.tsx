@@ -1,3 +1,4 @@
+import { saveMarketplaceSearch } from '../lib/savedMarketplaceSearches';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import {
@@ -67,6 +68,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [maxPrice, setMaxPrice] = useState(filters.maxPrice);
   const [onlyMine, setOnlyMine] = useState(false);
   const [closestFirst, setClosestFirst] = useState(false);
+  const [savedSearch, setSavedSearch] = useState<{ query: string; ok: boolean } | null>(null);
   const [shareMode, setShareMode] = useState<'hidden' | 'copied' | 'manual'>('hidden');
   const filterQuery = writeMarketplaceFilters(filters).toString();
   const shareUrl = publicUrl(filterQuery ? `/marketplace?${filterQuery}` : '/marketplace');
@@ -717,6 +719,25 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             <button type="button" onClick={copySearch} className="px-3.5 py-1.5 rounded-xl border border-stone-300 text-xs font-bold">
               Copy search link
             </button>
+            {userId && filterQuery && (
+              <button type="button" className="px-3.5 py-1.5 rounded-xl border border-stone-300 text-xs font-bold"
+                onClick={() => {
+                  try {
+                    saveMarketplaceSearch(userId, filterQuery);
+                    setSavedSearch({ query: filterQuery, ok: true });
+                  } catch {
+                    setSavedSearch({ query: filterQuery, ok: false });
+                  }
+                }}>
+                Save this search
+              </button>
+            )}
+            {savedSearch?.query === filterQuery && (
+              <p role="status" className="text-xs text-stone-700">
+                {savedSearch.ok ? <>Saved on this device. <Link className="underline" to="/shopping">Open saved searches</Link></> :
+                  'Could not save this search on this device.'}
+              </p>
+            )}
             <p className="text-xs text-stone-600">Buyer town and radius aren’t included.</p>
             {shareMode === 'copied' && <p role="status" className="text-xs text-[#1B4332]">Search link copied.</p>}
             {shareMode === 'manual' && (

@@ -1,7 +1,9 @@
 import { usePrintPage } from '../lib/printPage';
+import { TransportWorkSummary } from '../components/TransportWorkSummary';
+import { groupManagedRoutes, managedRouteGroups, requiresDriverDecision, transportView } from '../lib/transportWorkspace';
 import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowRightLeft,
@@ -65,7 +67,7 @@ const PICKUP_TYPE_META = {
 
 const TRANSPORT_TABS = [
   { value: 'trains', label: 'Browse Routes', icon: Search },
-  { value: 'dash', label: 'Transporter Dash', icon: Truck },
+  { value: 'dash', label: 'Dashboard', icon: Truck },
   { value: 'routes', label: 'My Routes', icon: Route },
   { value: 'pickups', label: 'Handoffs', icon: ArrowRightLeft },
 ] as const;
@@ -197,10 +199,11 @@ export function DeliveriesPage() {
   const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree transport trip sheet');
   const { user, settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedTab = searchParams.get('tab');
+  const { hash } = useLocation();
   const plannerId = searchParams.get('planner');
-  const tab = requestedTab === 'handoffs' ? 'pickups'
-    : requestedTab === 'routes' || requestedTab === 'pickups' || requestedTab === 'dash' ? requestedTab : 'trains';
+  const tab = transportView(searchParams.get('tab'));
+  const [dashRequestError, setDashRequestError] = useState(false);
+  const [buyerRequestError, setBuyerRequestError] = useState(false);
   const [dashReservations, setDashReservations] = useState<TransporterDashboardReservation[]>([]);
   const [breederRequests, setBreederRequests] = useState<TransporterDashboardReservation[]>([]);
   const [myBuyerRequests, setMyBuyerRequests] = useState<TransporterDashboardReservation[]>([]);
@@ -362,18 +365,20 @@ export function DeliveriesPage() {
         apiFetch<DeliveryRoute[]>(`/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`),
         apiFetch<Rabbit[]>('/rabbits'),
         apiFetch<Contact[]>('/contacts'),
-        apiFetch<TransporterDashboardReservation[]>('/deliveries/transporter-dashboard').catch(() => []),
+        apiFetch<TransporterDashboardReservation[]>('/deliveries/transporter-dashboard').catch(() => null),
         apiFetch<TransporterDashboardReservation[]>('/deliveries/breeder-requests').catch(() => []),
-        apiFetch<TransporterDashboardReservation[]>('/deliveries/my-requests').catch(() => []),
+        apiFetch<TransporterDashboardReservation[]>('/deliveries/my-requests').catch(() => null),
       ]);
       setPickups(pk);
       setMyRoutes(mr);
       setCommunityRoutes(cr);
       setRabbits(rabs);
       setContacts(cnts);
-      setDashReservations(dashRes);
+      setDashReservations(dashRes ?? []);
+      setDashRequestError(dashRes === null);
       setBreederRequests(breederRes);
-      setMyBuyerRequests(buyerRes);
+      setMyBuyerRequests(buyerRes ?? []);
+      setBuyerRequestError(buyerRes === null);
       setTransportLoaded(true);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : 'Transport records could not be loaded.');
@@ -1074,18 +1079,26 @@ export function DeliveriesPage() {
   const totalBalanceDueCents = upcomingPickups
     .filter((p) => p.pickupType !== 'incoming_pickup')
     .reduce((acc, p) => acc + p.balanceDueCents, 0);
-  const activeMyRoutes = myRoutes.filter((r) => ['planned', 'open', 'in_transit'].includes(r.status));
+  const managedRoutes = groupManagedRoutes(myRoutes);
+  const activeMyRoutes = managedRoutes.active;
+
+  useEffect(() => {
+    if (tab !== 'dash' || loading || !transportLoaded ||
+      !['#buyer-transport-requests', '#seller-transport-requests', '#driver-transport-requests'].includes(hash)) return;
+    const frame = window.requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView());
+    return () => window.cancelAnimationFrame(frame);
+  }, [hash, loading, tab, transportLoaded]);
 
   return (
     <div className="space-y-5">
       <header className="transport-heading no-print">
         <div>
           <h1>Transport</h1>
-          <p>Schedule handoffs, plan your own route, or book space with a driver.</p>
+          <p>{tab === 'dash' ? 'Review requests and upcoming stops.' : 'Schedule handoffs, plan your own route, or book space with a driver.'}</p>
         </div>
         <div className="transport-actions">
           <button type="button" onClick={() => void openPrint()} disabled={printing || loading || !transportLoaded} className="workspace-button" aria-label="Print trip sheet" title="Print trip sheet"><Printer size={17} /></button>
-          <button type="button" onClick={openNewRouteModal} className="workspace-button"><Route size={17} /> Plan route</button>
+          {tab !== 'dash' && <button type="button" onClick={openNewRouteModal} className="workspace-button"><Route size={17} /> Plan route</button>}
           <button type="button" onClick={() => openNewPickup()} className="workspace-button workspace-button-primary"><Plus size={17} /> Schedule handoff</button>
         </div>
       </header>
@@ -1338,7 +1351,13 @@ export function DeliveriesPage() {
               </button>
             </div>
           ) : (
-            myRoutes.map((rt) => {
+            managedRouteGroups.map(({ key, label, empty }) => (
+              <section key={key} aria-labelledby={`managed-routes-${key}`} className="space-y-3">
+                <h2 id={`managed-routes-${key}`} className="text-base font-bold text-[#1C241E]">
+                  {label} ({managedRoutes[key].length})
+                </h2>
+                {managedRoutes[key].length === 0 && <p className="text-sm text-stone-600">{empty}</p>}
+                {managedRoutes[key].map((rt) => {
               const openSpots = Math.max(0, rt.totalSpots - rt.bookedSpots);
               return (
                 <div key={rt.id} className="print-break-inside-avoid bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden">
@@ -1477,15 +1496,20 @@ export function DeliveriesPage() {
                   </div>
                 </div>
               );
-            })
+                })}
+              </section>
+            ))
           )}
         </div>
       )}
 
       {/* TAB 2B: TRANSPORTER DASHBOARD */}
       {tab === 'dash' && transportLoaded && !loading && (() => {
-        const pendingRequests = dashReservations.filter((r) => r.status === 'pending');
-        const approvedManifest = dashReservations.filter((r) => r.status === 'approved');
+        const activeRouteIds = new Set(activeMyRoutes.map((route) => route.id));
+        const pendingRequests = dashReservations.filter(requiresDriverDecision);
+        const buyerDecisions = myBuyerRequests.filter((r) => r.workflowStage === 'buyer_confirm_dropoff').length;
+        const sellerDecisions = breederRequests.filter((r) => r.status === 'pending' && r.sellerApproval === 'pending').length;
+        const approvedManifest = dashReservations.filter((r) => r.status === 'approved' && activeRouteIds.has(r.routeId));
         const openRabbitTotal = activeMyRoutes.reduce((sum, rt) => {
           const hasSplit = (rt.rabbitSpots || 0) > 0 || (rt.cavySpots || 0) > 0;
           if (rt.acceptedSpecies === 'cavies') return sum;
@@ -1499,6 +1523,8 @@ export function DeliveriesPage() {
 
         return (
           <div className="space-y-6">
+            <TransportWorkSummary routes={myRoutes} driverRequests={dashRequestError ? null : pendingRequests.length}
+              buyerDecisions={buyerDecisions} sellerDecisions={sellerDecisions} />
             {/* Quick KPI Strip */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
@@ -1508,12 +1534,12 @@ export function DeliveriesPage() {
               </div>
               <div className={`rounded-2xl border p-4 ${pendingRequests.length > 0 ? 'bg-amber-50 border-amber-300' : 'bg-white border-[#E5E2D8]'}`}>
                 <div className="text-[11px] font-bold uppercase tracking-wide text-amber-900">Pending Requests</div>
-                <div className="text-2xl font-extrabold text-amber-950 mt-1">{pendingRequests.length}</div>
+                <div className="text-2xl font-extrabold text-amber-950 mt-1">{dashRequestError ? '—' : pendingRequests.length}</div>
                 <div className="text-[11px] text-amber-800 mt-0.5">Waiting for your Accept / Deny</div>
               </div>
               <div className="bg-[#EDF6F0] rounded-2xl border border-[#B7E4C7] p-4">
                 <div className="text-[11px] font-bold uppercase tracking-wide text-[#1B4332]">Confirmed Pickups</div>
-                <div className="text-2xl font-extrabold text-[#1B4332] mt-1">{approvedManifest.length}</div>
+                <div className="text-2xl font-extrabold text-[#1B4332] mt-1">{dashRequestError ? '—' : approvedManifest.length}</div>
                 <div className="text-[11px] text-[#2D6A4F] mt-0.5">Ready on your pickup/drop-off list</div>
               </div>
               <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4">
@@ -1526,8 +1552,20 @@ export function DeliveriesPage() {
             </div>
 
             {/* Buyer's Own Transport Requests (shows stage + Transporter Drop-Off Tweak Approval!) */}
-            {myBuyerRequests.length > 0 && (
-              <div className="bg-white rounded-2xl border border-blue-200 overflow-hidden">
+            {myBuyerRequests.length === 0 ? (
+              <div id="buyer-transport-requests" className="scroll-mt-20 bg-white rounded-2xl border border-blue-200 p-4">
+                <h2 className="font-bold text-sm text-[#1C241E]">My Transport Requests</h2>
+                <p className="text-sm text-stone-600">
+                  {buyerRequestError ? 'Your requests could not be loaded.' : 'You have not requested transport yet.'}
+                </p>
+                {buyerRequestError ? (
+                  <button type="button" className="workspace-button mt-2" onClick={() => void loadAll()}>Retry</button>
+                ) : (
+                  <Link to="/deliveries?tab=trains" className="text-sm font-semibold underline text-[#1B4332]">Browse available routes</Link>
+                )}
+              </div>
+            ) : (
+              <div id="buyer-transport-requests" className="scroll-mt-20 bg-white rounded-2xl border border-blue-200 overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-blue-200 bg-blue-50/70">
                   <h2 className="font-bold text-sm text-blue-950">
                     My Transport Requests ({myBuyerRequests.filter((r) => r.workflowStage === 'buyer_confirm_dropoff').length > 0
@@ -1623,7 +1661,7 @@ export function DeliveriesPage() {
             )}
 
             {breederRequests.length > 0 && (
-              <div className="bg-white rounded-2xl border border-indigo-200 overflow-hidden">
+              <div id="seller-transport-requests" className="bg-white rounded-2xl border border-indigo-200 overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-indigo-200 bg-indigo-50/70">
                   <h2 className="font-bold text-sm text-indigo-950">
                     Step 1 — Seller Transport Approvals ({breederRequests.filter((r) => r.status === 'pending' && r.sellerApproval === 'pending').length} Waiting on You)
@@ -1728,32 +1766,25 @@ export function DeliveriesPage() {
               </div>
             )}
 
-            {myRoutes.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-[#E5E2D8] p-10 text-center space-y-3">
-                <Truck className="w-10 h-10 text-[#1B4332] mx-auto opacity-60" />
-                <h3 className="font-bold text-base text-[#1C241E]">No transporter routes yet</h3>
-                <p className="text-xs text-stone-600 max-w-md mx-auto">
-                  Post your upcoming route with your stops, open rabbit &amp; cavy holes, and how far off-course you&apos;re willing to detour. Incoming requests and your pickup/drop-off manifest will show up right here!
-                </p>
-                <button type="button" onClick={openNewRouteModal} className="workspace-button workspace-button-primary">
-                  <Route size={16} /> Plan a Route
-                </button>
-              </div>
-            ) : (
-              <>
+            <>
                 {/* Incoming Requests Section */}
-                <div className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden">
+                <div id="driver-transport-requests" className="scroll-mt-20 bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden">
                   <div className="px-5 py-3.5 border-b border-stone-200 bg-amber-50/70 flex items-center justify-between gap-2">
                     <div>
                       <h2 className="font-bold text-sm text-[#1C241E]">
-                        Incoming Hole Requests ({pendingRequests.length})
+                        Incoming Hole Requests{dashRequestError ? '' : ` (${pendingRequests.length})`}
                       </h2>
                       <p className="text-[11px] text-stone-600">
                         Accept or deny each request — buyers can message you directly in chat.
                       </p>
                     </div>
                   </div>
-                  {pendingRequests.length === 0 ? (
+                  {dashRequestError ? (
+                    <div className="p-4 text-sm text-stone-700">
+                      <p role="alert">Incoming requests could not be loaded.</p>
+                      <button type="button" className="workspace-button mt-2" onClick={() => void loadAll()}>Retry requests</button>
+                    </div>
+                  ) : pendingRequests.length === 0 ? (
                     <div className="p-6 text-center text-xs text-stone-500">
                       All caught up! No pending transport requests right now.
                     </div>
@@ -1937,8 +1968,7 @@ export function DeliveriesPage() {
                     </div>
                   )}
                 </div>
-              </>
-            )}
+            </>
           </div>
         );
       })()}

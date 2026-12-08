@@ -1,4 +1,4 @@
-import { localDateKey } from '@rabbittree/shared';
+import { cageSanitation, DEFAULT_SANITATION_INTERVAL_DAYS, localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -37,6 +37,14 @@ export function BarnPage() {
   const [tab, setTab] = useState<'cages' | 'inventory'>('cages');
   const [cages, setCages] = useState<BarnCage[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [cleaningFilter, setCleaningFilter] = useState('all');
+  const [selectedCages, setSelectedCages] = useState<string[]>([]);
+  const [reviewingCleaning, setReviewingCleaning] = useState(false);
+  const [savingCleaning, setSavingCleaning] = useState(false);
+  const [cleaningError, setCleaningError] = useState('');
+  const [cleaningStatus, setCleaningStatus] = useState('');
+  const [cageError, setCageError] = useState('');
+  const today = localDateKey(undefined, settings?.timeZone ?? undefined);
 
   // Cage modal
   const [showCageModal, setShowCageModal] = useState(false);
@@ -46,7 +54,8 @@ export function BarnPage() {
     section: 'Show Row A',
     cageType: 'breeder_doe' as CageType,
     dimensions: '30" x 36"',
-    lastSanitizedAt: localDateKey(undefined, settings?.timeZone ?? undefined),
+    lastSanitizedAt: '',
+    sanitationIntervalDays: String(DEFAULT_SANITATION_INTERVAL_DAYS),
     status: 'active' as BarnCage['status'],
     notes: '',
   });
@@ -80,12 +89,14 @@ export function BarnPage() {
 
   function openEditCage(c: BarnCage) {
     setEditingCageId(c.id);
+    setCageError('');
     setCageForm({
       code: c.code,
       section: c.section,
       cageType: c.cageType,
       dimensions: c.dimensions,
-      lastSanitizedAt: c.lastSanitizedAt || '',
+      lastSanitizedAt: c.lastSanitizedAt?.slice(0, 10) || '',
+      sanitationIntervalDays: String(c.sanitationIntervalDays ?? DEFAULT_SANITATION_INTERVAL_DAYS),
       status: c.status,
       notes: c.notes,
     });
@@ -94,24 +105,45 @@ export function BarnPage() {
 
   async function saveCage(e: React.FormEvent) {
     e.preventDefault();
-    const payload = { ...cageForm, lastSanitizedAt: cageForm.lastSanitizedAt || null };
-    if (editingCageId) {
-      await apiFetch(`/barn/cages/${editingCageId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    } else {
-      await apiFetch('/barn/cages', { method: 'POST', body: JSON.stringify(payload) });
+    setCageError('');
+    const payload = { ...cageForm, lastSanitizedAt: cageForm.lastSanitizedAt || null, sanitationIntervalDays: Number(cageForm.sanitationIntervalDays) };
+    try {
+      await apiFetch(editingCageId ? `/barn/cages/${editingCageId}` : '/barn/cages', {
+        method: editingCageId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      setEditingCageId(null);
+      setShowCageModal(false);
+      setCageForm((f) => ({ ...f, code: '', notes: '', lastSanitizedAt: '', sanitationIntervalDays: String(DEFAULT_SANITATION_INTERVAL_DAYS) }));
+      await load();
+    } catch (error) {
+      setCageError(error instanceof Error ? error.message : 'Could not save the cage.');
     }
-    setEditingCageId(null);
-    setShowCageModal(false);
-    setCageForm((f) => ({ ...f, code: '', notes: '' }));
-    load();
   }
 
-  async function markSanitizedToday(cageId: string) {
-    await apiFetch(`/barn/cages/${cageId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ lastSanitizedAt: localDateKey(undefined, settings?.timeZone ?? undefined) }),
-    });
-    load();
+  async function markSanitizedToday(ids: string[]) {
+    if (savingCleaning) return;
+    setSavingCleaning(true);
+    setCleaningError('');
+    setCleaningStatus('');
+    try {
+      const result = await apiFetch<{ updated?: number; offlineQueued?: boolean }>('/barn/cages/sanitize', {
+        method: 'POST',
+        body: JSON.stringify({ ids, date: today }),
+      });
+      setReviewingCleaning(false);
+      setSelectedCages((previous) => previous.filter((id) => !ids.includes(id)));
+      if (result.offlineQueued) {
+        setCleaningStatus('Cleaning dates queued. They will update after the server confirms them.');
+      } else {
+        setCleaningStatus(result.updated === 0 ? 'These cages have a newer cleaning date.' :
+          `Recorded cleaning for ${result.updated} ${result.updated === 1 ? 'cage' : 'cages'}.`);
+        await load();
+      }
+    } catch (error) {
+      setCleaningError(error instanceof Error ? error.message : 'Could not record cleaning.');
+    } finally {
+      setSavingCleaning(false);
+    }
   }
 
   async function deleteCage(cageId: string) {
@@ -173,8 +205,13 @@ export function BarnPage() {
   const lowStockItems = inventory.filter((i) => i.quantity <= i.reorderLevel);
 
   // Group cages by section
+  const visibleCages = cages.filter((c) => {
+    const { status } = cageSanitation(c.lastSanitizedAt, c.sanitationIntervalDays, today);
+    return cleaningFilter === 'all' || status === cleaningFilter;
+  });
+  const reviewCages = cages.filter((c) => selectedCages.includes(c.id));
   const sections = new Map<string, BarnCage[]>();
-  for (const c of cages) {
+  for (const c of visibleCages) {
     const key = c.section || 'Main Barn';
     const list = sections.get(key) ?? [];
     list.push(c);
@@ -192,7 +229,12 @@ export function BarnPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => { setEditingCageId(null); setShowCageModal(true); }}
+            onClick={() => {
+              setEditingCageId(null);
+              setCageError('');
+              setCageForm((f) => ({ ...f, code: '', lastSanitizedAt: '', sanitationIntervalDays: String(DEFAULT_SANITATION_INTERVAL_DAYS), notes: '' }));
+              setShowCageModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 border border-[#E5E2D8] text-xs font-bold text-[#1B4332] cursor-pointer"
           >
             <Grid className="w-4 h-4" /> + Add Cage
@@ -241,22 +283,57 @@ export function BarnPage() {
       {/* TAB 1: CAGES */}
       {tab === 'cages' && (
         <div className="space-y-6">
+          {cages.length > 0 && (
+            <div className="space-y-3 rounded-xl border border-stone-300 bg-white p-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="flex flex-col gap-1 text-sm font-medium">Cleaning status
+                  <select className="rounded border border-stone-300 p-2" value={cleaningFilter}
+                    onChange={(e) => { setCleaningFilter(e.target.value); setReviewingCleaning(false); setSelectedCages([]); }}>
+                    <option value="all">All cages</option>
+                    <option value="due">Due today</option>
+                    <option value="overdue">Overdue</option>
+                    <option value="unlogged">Never logged</option>
+                    <option value="upcoming">Upcoming</option>
+                  </select>
+                </label>
+                <button type="button" className="btn-secondary" disabled={savingCleaning || visibleCages.length === 0}
+                  onClick={() => setSelectedCages((current) => current.length ? [] : visibleCages.slice(0, 200).map((cage) => cage.id))}>
+                  {selectedCages.length ? 'Clear cleaning selection' : visibleCages.length > 200 ? 'Select first 200 visible cages' : 'Select visible cages'}
+                </button>
+                <button type="button" className="btn-primary" disabled={savingCleaning || reviewCages.length === 0} onClick={() => setReviewingCleaning(true)}>
+                  Review cleaning ({reviewCages.length})
+                </button>
+              </div>
+              {reviewingCleaning && reviewCages.length > 0 && (
+                <section aria-label="Review cages to mark cleaned" className="space-y-2 rounded border border-emerald-200 bg-emerald-50 p-3">
+                  <p className="font-semibold">Record cleaning for {reviewCages.length} {reviewCages.length === 1 ? 'cage' : 'cages'} on {today}?</p>
+                  <ul className="max-h-40 list-disc overflow-auto pl-5">
+                    {reviewCages.map((cage) => <li key={cage.id}>{cage.section}: {cage.code}</li>)}
+                  </ul>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn-secondary" disabled={savingCleaning} onClick={() => setReviewingCleaning(false)}>Cancel</button>
+                    <button type="button" className="btn-primary" disabled={savingCleaning} onClick={() => void markSanitizedToday(reviewCages.map((cage) => cage.id))}>Confirm cleaning</button>
+                  </div>
+                </section>
+              )}
+              {cleaningError && <p role="alert" className="text-sm text-red-700">{cleaningError}</p>}
+              {cleaningStatus && <p role="status" className="text-sm text-emerald-800">{cleaningStatus}</p>}
+            </div>
+          )}
           {cages.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
               No cages mapped yet. Click <strong>+ Add Cage</strong> to map your barn rows and automatically track rabbit occupancy!
             </div>
           ) : (
-            Array.from(sections.entries()).map(([sectionName, list]) => (
+            visibleCages.length === 0 ? <p>No cages match this cleaning status.</p> : Array.from(sections.entries()).map(([sectionName, list]) => (
               <section key={sectionName} className="space-y-3">
                 <h2 className="text-sm font-bold uppercase tracking-wider text-stone-500">{sectionName}</h2>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {list.map((c) => {
                     const occupants = c.occupants || [];
                     const isEmpty = occupants.length === 0;
-                    const daysSinceSanitized = c.lastSanitizedAt
-                      ? Math.floor((Date.now() - new Date(c.lastSanitizedAt).getTime()) / 86400000)
-                      : null;
-                    const needsClean = daysSinceSanitized !== null && daysSinceSanitized >= 14;
+                    const schedule = cageSanitation(c.lastSanitizedAt, c.sanitationIntervalDays, today);
+                    const needsClean = schedule.status === 'due' || schedule.status === 'overdue';
 
                     return (
                       <div
@@ -281,12 +358,17 @@ export function BarnPage() {
                               {c.dimensions || 'Standard'} •{' '}
                               {c.lastSanitizedAt ? (
                                 <span className={needsClean ? 'text-amber-700 font-semibold' : ''}>
-                                  Cleaned {c.lastSanitizedAt} ({daysSinceSanitized}d ago)
+                                  Cleaned {c.lastSanitizedAt.slice(0, 10)}
                                 </span>
                               ) : (
                                 'Not sanitized yet'
                               )}
                             </div>
+                            <p className={needsClean ? 'text-xs font-semibold text-amber-800' : 'text-xs text-stone-600'}>
+                              {schedule.status === 'overdue' ? `Overdue since ${schedule.due}` :
+                                schedule.status === 'due' ? 'Due today' : schedule.due ? `Next cleaning ${schedule.due}` : 'No cleaning date logged'}
+                              {' · '}Every {c.sanitationIntervalDays ?? DEFAULT_SANITATION_INTERVAL_DAYS} days
+                            </p>
                           </div>
                           <div className="flex items-center gap-1">
                             <button onClick={() => openEditCage(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit cage">
@@ -322,9 +404,18 @@ export function BarnPage() {
 
                         {c.notes && <p className="text-[11px] text-stone-500">{c.notes}</p>}
 
-                        <div className="pt-1 flex justify-end">
-                          <button
-                            onClick={() => markSanitizedToday(c.id)}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <label className="flex items-center gap-2 text-xs">
+                            <input type="checkbox" checked={selectedCages.includes(c.id)}
+                              disabled={savingCleaning || (!selectedCages.includes(c.id) && selectedCages.length >= 200)}
+                              onChange={(e) => {
+                                setReviewingCleaning(false);
+                                setSelectedCages((previous) => e.target.checked ? [...previous, c.id] : previous.filter((id) => id !== c.id));
+                              }} />
+                            Select {c.code} for cleaning
+                          </label>
+                          <button type="button" disabled={savingCleaning}
+                            onClick={() => void markSanitizedToday([c.id])}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-[#EDF6F0] hover:text-[#1B4332] text-[11px] font-semibold cursor-pointer"
                           >
                             <Sparkles className="w-3 h-3" /> Sanitized Today
@@ -447,6 +538,12 @@ export function BarnPage() {
                 </select>
                 <input type="date" value={cageForm.lastSanitizedAt} onChange={(e) => setCageForm({ ...cageForm, lastSanitizedAt: e.target.value })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
               </div>
+              <label className="grid gap-1 text-xs font-semibold">Cleaning interval (days)
+                <input type="number" required min={1} max={365} step={1} value={cageForm.sanitationIntervalDays}
+                  onChange={(e) => setCageForm({ ...cageForm, sanitationIntervalDays: e.target.value })}
+                  className="rounded-xl border border-stone-300 px-3 py-2 text-sm" />
+              </label>
+              {cageError && <p role="alert" className="text-sm text-red-700">{cageError}</p>}
               <textarea rows={2} placeholder="Notes (baby saver wire, rest mats, J-feeder)..." value={cageForm.notes} onChange={(e) => setCageForm({ ...cageForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
               <div className="flex justify-end gap-2 pt-1">
                 <button type="button" onClick={() => setShowCageModal(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>

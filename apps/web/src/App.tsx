@@ -3,6 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } 
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
 import { NativeIncomingLinks } from './components/NativeIncomingLinks';
+import { afterSignInPath } from './lib/workspaceStart';
+const ShoppingStartPage = lazy(() => import('./pages/ShoppingStartPage').then((module) => ({ default: module.ShoppingStartPage })));
 const HomePage = lazy(() => import('./pages/HomePage').then((module) => ({ default: module.HomePage })));
 const HelpCenterPage = lazy(() => import('./pages/HelpCenterPage').then((module) => ({ default: module.HelpCenterPage })));
 const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })));
@@ -40,7 +42,7 @@ function SharedLinkPage({ page: Page }: { page: React.ComponentType }) {
 
 function WorkspaceRoute() {
   const { user, loading } = useAuth();
-  const { pathname, search } = useLocation();
+  const { pathname, search, hash } = useLocation();
 
   if (loading) return <div className="workspace-loading" role="status">Loading RabbitTree…</div>;
   if (user) return <Layout />;
@@ -48,17 +50,15 @@ function WorkspaceRoute() {
   if (pathname === '/marketplace') return <MarketplacePage standalone />;
   if (pathname.startsWith('/routes/')) return <PublicRoutePage key={pathname} standalone />;
 
-  return <Navigate to={`/auth?mode=login&next=${encodeURIComponent(pathname + search)}`} replace />;
+  return <Navigate to={`/auth?mode=login&next=${encodeURIComponent(pathname + search + hash)}`} replace />;
 }
 
 function AuthRoute() {
-  const { user, loading } = useAuth();
+  const { user, loading, settings } = useAuth();
   const [params] = useSearchParams();
   if (loading) return null;
   if (user && params.get('mode') !== 'reset') {
-    const next = params.get('next') || '/';
-    const localDestination = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && !/^\/auth(?:[/?#]|$)/.test(next);
-    return <Navigate to={localDestination ? next : '/'} replace />;
+    return <Navigate to={afterSignInPath(params.get('next'), settings?.workspaceStartView)} replace />;
   }
   return <AuthPage />;
 }
@@ -82,6 +82,7 @@ export function App() {
           <Route element={<WorkspaceRoute />}>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/marketplace" element={<MarketplacePage />} />
+            <Route path="/shopping" element={<ShoppingStartPage />} />
             <Route path="/routes/:id" element={<SharedLinkPage page={PublicRoutePage} />} />
             <Route path="/community" element={<CommunityPage />} />
             <Route path="/messages" element={<CommunityPage defaultTab="messages" />} />

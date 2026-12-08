@@ -1,3 +1,4 @@
+import { WorkspaceStartPreference } from '../components/WorkspaceStartPreference';
 import { publicCalendarUrl, publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
@@ -168,6 +169,8 @@ export function SettingsPage() {
           Configure species mode (Rabbits, Cavies, or Both), your RabbitTree Number &amp; QR code, pedigree branding, units, and full data exports.
         </p>
       </div>
+
+      <WorkspaceStartPreference />
 
       {/* RabbitTree Number & Scannable QR Code Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 sm:p-6 space-y-3">

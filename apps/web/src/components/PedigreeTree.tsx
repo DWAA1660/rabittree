@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Award, Plus } from 'lucide-react';
 import {
@@ -32,6 +32,93 @@ interface SlotItem {
   key: string;
 }
 
+function slotName(slot: SlotItem) {
+  return slot.node ? [slot.node.prefix, slot.node.name].filter(Boolean).join(' ') || 'Unnamed animal' :
+    slot.role === 'sire' ? 'Unknown sire' : 'Unknown dam';
+}
+
+function AncestorView({ columns, readOnly, showBreeder, onSelectNode, onAddParent }: Pick<PedigreeTreeProps, 'readOnly' | 'showBreeder' | 'onSelectNode' | 'onAddParent'> & { columns: SlotItem[][] }) {
+  const [position, setPosition] = useState('root');
+  const [generation, setGeneration] = useState<number | null>(null);
+  const depth = position === 'root' ? 0 : position.length;
+  const level = Math.min(generation ?? depth, columns.length - 1);
+  const active = columns[depth]?.find((slot) => slot.position === position) ?? columns[0][0];
+  const branch = active.position === 'root' ? '' : active.position;
+  const breadcrumbs = ['root', ...Array.from(branch, (_, i) => branch.slice(0, i + 1))];
+  const parents = columns[branch.length + 1]?.filter((slot) => slot.position === branch + 'S' || slot.position === branch + 'D') ?? [];
+  const visibleGeneration = columns[level].filter((slot) => slot.node);
+  function drill(slot: SlotItem) {
+    setGeneration(null);
+    setPosition(slot.position);
+  }
+  return (
+    <section aria-label="Browse pedigree ancestors" className="min-w-0 space-y-3 rounded-xl border border-stone-200 bg-white p-3">
+      <label className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+        Ancestor generation
+        <select value={level} className="rounded-md border border-stone-300 bg-white px-2 py-2"
+          onChange={(event) => setGeneration(Number(event.target.value))}>
+          {columns.map((_, index) => (
+            <option key={index} value={index}>{index === 0 ? '1 · Subject' : `${index + 1} · Generation ${index + 1}`}</option>
+          ))}
+        </select>
+      </label>
+      {generation !== null ? (
+        <div className="space-y-2">
+          <h3 className="font-semibold">Generation {level + 1}</h3>
+          {visibleGeneration.length === 0 ? <p className="text-sm">No recorded ancestors in this generation.</p> :
+            <ul className="grid gap-1 sm:grid-cols-2">
+              {visibleGeneration.map((slot) => (
+                <li key={slot.position}>
+                  <button type="button" className="min-h-10 w-full break-words rounded-md border border-stone-300 px-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-emerald-800" onClick={() => drill(slot)}>
+                    {slotName(slot)}{slot.position !== 'root' && <span className="ml-2 text-xs text-stone-600">({slot.position})</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>}
+          <button type="button" className="btn-secondary" onClick={() => setGeneration(null)}>Back to selected ancestor</button>
+        </div>
+      ) : (
+        <>
+          <nav aria-label="Pedigree breadcrumb">
+            <ol className="flex flex-wrap items-center gap-1 text-sm">
+              {breadcrumbs.map((segment, i) => {
+                const slot = columns[i].find((item) => item.position === segment)!;
+                const name = i === 0 ? 'Subject' : slot.role === 'sire' ? 'Sire' : 'Dam';
+                return <li key={segment}>{i > 0 && <span aria-hidden="true"> / </span>}
+                  {i === breadcrumbs.length - 1 ? <span aria-current="location" className="font-semibold">{name}</span> :
+                    <button type="button" onClick={() => drill(slot)} className="min-h-9 rounded px-1 text-emerald-800 underline focus-visible:outline-2 focus-visible:outline-emerald-800">{name}</button>}
+                </li>;
+              })}
+            </ol>
+          </nav>
+          <div className="min-w-0 rounded-md bg-stone-50 p-3">
+            <p className="text-xs font-medium text-stone-700">Generation {branch.length + 1}</p>
+            <h3 className="break-words text-base font-semibold text-stone-900" aria-live="polite">{slotName(active)}</h3>
+            {active.node?.tattoo && <p className="break-words text-sm">Tattoo: {active.node.tattoo}</p>}
+            {active.node?.breed && <p className="break-words text-sm">{active.node.breed}{active.node.variety && ` · ${active.node.variety}`}</p>}
+            {showBreeder && active.node?.breederName && <p className="break-words text-sm">Breeder: {active.node.breederName}</p>}
+            {active.node?.dob && <p className="text-sm">Born {active.node.dob}</p>}
+            {onSelectNode && <button type="button" className="btn-secondary mt-2" onClick={() => onSelectNode(active.position, active.node, active.parentChildId, active.role)}>
+              {active.node ? 'Select this animal' : 'Fill this ancestor'}
+            </button>}
+            {!readOnly && !onSelectNode && active.node?.id && <Link className="mt-2 inline-flex text-sm text-emerald-800 underline" to={`/rabbits/${active.node.id}`}>Open animal record</Link>}
+            {!readOnly && !active.node && active.parentChildId && active.role !== 'root' && onAddParent &&
+              <button type="button" className="btn-secondary mt-2" onClick={() => onAddParent(active.parentChildId!, active.role as 'sire' | 'dam')}>Add {active.role}</button>}
+          </div>
+          {parents.length > 0 && active.node && (
+            <div className="grid grid-cols-2 gap-2">
+              {parents.map((parent) => <button type="button" key={parent.position} onClick={() => drill(parent)}
+                className="min-h-12 min-w-0 break-words rounded-md border border-stone-300 p-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-emerald-800">
+                <span className="block font-semibold">{parent.role === 'sire' ? 'Sire' : 'Dam'}</span>{slotName(parent)}
+              </button>)}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function PedigreeTree({
   tree,
   generations,
@@ -45,6 +132,7 @@ export function PedigreeTree({
   onSelectNode,
   onAddParent,
 }: PedigreeTreeProps) {
+  const [view, setView] = useState<'auto' | 'tree' | 'ancestors'>('auto');
   const theme = themeOverride || getPedigreeTheme(themeId);
   const maxCols = Math.min(8, Math.max(2, generations));
   const columns: SlotItem[][] = [];
@@ -85,8 +173,19 @@ export function PedigreeTree({
     'Gen 8',
   ];
 
+  const hasCompactView = maxCols >= 5;
   return (
-    <div className="overflow-x-auto pb-2" style={{ fontFamily: theme.fontFamily }}>
+    <div className="min-w-0 max-w-full">
+      {hasCompactView && <div className="no-print mb-2 flex flex-wrap gap-2">
+        <button type="button" onClick={() => setView('ancestors')} aria-pressed={view === 'auto' ? undefined : view === 'ancestors'} className="btn-secondary">Browse ancestors</button>
+        <button type="button" onClick={() => setView('tree')} aria-pressed={view === 'auto' ? undefined : view === 'tree'} className="btn-secondary">Full tree</button>
+      </div>}
+      {hasCompactView && view !== 'tree' && <div className={view === 'auto' ? 'md:hidden print:hidden' : 'print:hidden'}>
+        <AncestorView columns={columns} readOnly={readOnly} showBreeder={showBreeder} onSelectNode={onSelectNode} onAddParent={onAddParent} />
+      </div>}
+      <div data-testid="pedigree-full-tree"
+        className={`max-w-full overflow-x-auto pb-2 print:block ${hasCompactView && view === 'auto' ? 'hidden md:block' : hasCompactView && view === 'ancestors' ? 'hidden' : ''}`}
+        style={{ fontFamily: theme.fontFamily }}>
       <div className="inline-flex gap-3 min-w-full">
         {columns.map((slots, colIdx) => (
           <div key={colIdx} className="flex-1 min-w-[205px] flex flex-col">
@@ -232,6 +331,7 @@ export function PedigreeTree({
             </div>
           </div>
         ))}
+      </div>
       </div>
     </div>
   );
