@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import type { SpeciesMode } from '@rabbittree/shared';
 import { useAuth } from '../context/AuthContext';
@@ -10,16 +10,14 @@ type AuthMode = 'register' | 'login' | 'forgot' | 'reset';
 export function AuthPage() {
   const { login, register, logout } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const requestedMode = searchParams.get('mode');
   const mode: AuthMode = requestedMode === 'login' || requestedMode === 'forgot' || requestedMode === 'reset'
     ? requestedMode : 'register';
-  const [resetToken, setResetToken] = useState(() => mode === 'reset'
-    ? new URLSearchParams(window.location.hash.slice(1)).get('token') : null);
-  useEffect(() => {
-    if (resetToken && window.location.hash) {
-      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-    }
-  }, [resetToken]);
+  const fragmentToken = mode === 'reset' ? new URLSearchParams(location.hash.slice(1)).get('token') : null;
+  const [activeResetToken, setActiveResetToken] = useState<string | null>(fragmentToken);
+  const resetToken = fragmentToken ?? activeResetToken;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -37,6 +35,23 @@ export function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [seedDemo, setSeedDemo] = useState(false);
 
+  useEffect(() => {
+    if (mode !== 'reset') {
+      setActiveResetToken(null);
+      return;
+    }
+    if (!fragmentToken) return;
+    setActiveResetToken(fragmentToken);
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    setError(null);
+    setNotice('');
+    // Keep the token only in this mounted reset page, not browser history.
+    navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: location.state });
+  }, [mode, fragmentToken, location.pathname, location.search, location.state, navigate]);
+
   const needsConfirmation = mode === 'register' || mode === 'reset';
   const passwordsMismatch = needsConfirmation && confirmPassword.length > 0 && password !== confirmPassword;
   const missingResetLink = mode === 'reset' && !resetToken;
@@ -49,6 +64,7 @@ export function AuthPage() {
   }[mode];
 
   function changeMode(next: AuthMode) {
+    if (next !== 'reset') setActiveResetToken(null);
     setError(null);
     setNotice('');
     setPassword('');
@@ -80,7 +96,6 @@ export function AuthPage() {
       } else if (mode === 'reset') {
         await apiFetch('/auth/password-reset/complete', { method: 'POST', body: JSON.stringify({ token: resetToken, password }) });
         logout();
-        setResetToken(null);
         changeMode('login');
         setNotice('Your password has been updated. Sign in with your new password.');
       } else {

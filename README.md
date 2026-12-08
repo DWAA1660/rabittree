@@ -129,3 +129,11 @@ for this sender so reset links are not rewritten by the provider. Without all th
 the reset form directs users to support; other sign-in flows are unaffected.
 Reset links expire in 30 minutes, can only be used once, and invalidate existing
 sessions when a password is changed. A new link can be sent after 5 minutes.
+
+To verify delivery after deployment, request a reset for a disposable QA account whose
+inbox you control. On desktop and mobile, open the email link, confirm the app removes
+the token from the address bar, set a new password, and sign in with it. Reopen the same
+email link and confirm it points to the request-new-link flow. On each native platform,
+start from the app, open the email on that device, and complete the reset in the system
+browser; then return to the app and sign in with the new password. Do not use a real user
+account or include reset links, passwords, or API keys in QA records.

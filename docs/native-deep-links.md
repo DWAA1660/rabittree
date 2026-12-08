@@ -45,6 +45,21 @@ rebuilds; the generator does not deploy or contact the host. Apple
 and Android may cache the association. Use staging with staging signing to
 verify safely before changing the public association.
 
+## Check the deployed association before testing a device
+
+Using the same four settings as the generator (link host, public origin or
+API origin fallback, Android SHA-256 fingerprints and iOS App ID prefix), run:
+
+```sh
+node scripts/check-native-associations.mjs
+```
+
+This read-only check fetches both exact URLs over HTTPS without following
+redirects or signing in. It rejects HTML fallback pages, unexpected Android
+signing certificates, and mismatches in the iOS app ID or route scope. It
+does not change the server or verify the signed binary or platform caches.
+Use it again after changing hosts or rotating signing keys.
+
 ## Device sign-off (required)
 
 - On a physical Android device with the correctly signed app, first verify the
