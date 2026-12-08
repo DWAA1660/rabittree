@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, MapPin, MessageSquare, Send, Truck, X } from 'lucide-react';
-import { formatCurrency, formatSexLabel, type Species, type Sex } from '@rabbittree/shared';
+import { formatCurrency, formatSexLabel, type DirectMessage, type Species, type Sex } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
 import { triggerNotificationsRefresh } from './NotificationsMenu';
 
@@ -25,7 +25,7 @@ export interface MarketplaceMessageTarget {
 interface MarketplaceMessageModalProps {
   target: MarketplaceMessageTarget;
   onClose: () => void;
-  onSent?: (rabbitId: string) => void;
+  onSent?: (rabbitId: string, sellerUserId: string) => void;
 }
 
 export function MarketplaceMessageModal({ target, onClose, onSent }: MarketplaceMessageModalProps) {
@@ -33,6 +33,7 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
   const [body, setBody] = useState(defaultMsg);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [queued, setQueued] = useState(false);
   const [error, setError] = useState('');
 
   const quickChips = [
@@ -50,7 +51,7 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
     setSending(true);
     setError('');
     try {
-      await apiFetch('/community/messages', {
+      const result = await apiFetch<(DirectMessage & { offlineQueued?: false }) | { offlineQueued: true }>('/community/messages', {
         method: 'POST',
         body: JSON.stringify({
           recipientUserId: target.sellerUserId,
@@ -58,8 +59,15 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
           body: body.trim(),
         }),
       });
+      if (result.offlineQueued) {
+        setQueued(true);
+        return;
+      }
+      if (!result.id || result.rabbitId !== target.rabbitId || result.recipientUserId !== target.sellerUserId) {
+        throw new Error('The server did not confirm this inquiry.');
+      }
       setSent(true);
-      onSent?.(target.rabbitId);
+      onSent?.(target.rabbitId, target.sellerUserId);
       triggerNotificationsRefresh();
     } catch (err: any) {
       setError(err.message || 'Could not send message');
@@ -120,7 +128,14 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
           </div>
         </div>
 
-        {sent ? (
+        {queued ? (
+          <div role="status" className="space-y-3 text-sm text-stone-700">
+            <p>Your inquiry is queued offline. It won’t appear as a conversation until it reaches the server.</p>
+            <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold">
+              Keep Browsing
+            </button>
+          </div>
+        ) : sent ? (
           <div className="py-4 text-center space-y-3">
             <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
             <div>

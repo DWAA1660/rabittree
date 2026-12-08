@@ -3,6 +3,7 @@ import { contactCreateSchema, transactionCreateSchema } from '@rabbittree/shared
 import type { DB } from '../db.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
 import { mapContact, mapTransaction } from '../mappers.js';
+import { readExpenseHistory } from '../healthExpenseAudit.js';
 
 export function createFinancesRouter(db: DB): Router {
   const router = Router();
@@ -26,7 +27,11 @@ export function createFinancesRouter(db: DB): Router {
       ORDER BY t.date DESC, t.created_at DESC
     `).all(...params);
 
-    res.json(rows.map(mapTransaction));
+    res.json(rows.map((row) => ({
+      ...mapTransaction(row),
+      healthRecordId: row.health_record_id ?? null,
+      healthExpenseHistory: readExpenseHistory(row.health_expense_history),
+    })));
   });
 
   router.get('/finances/summary', (req: AuthRequest, res) => {

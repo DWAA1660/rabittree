@@ -120,6 +120,32 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: 'link_health_expenses',
+    up: (db) => {
+      // Auto-created expenses used the same timestamp and deterministic
+      // description. Never infer a link for changed or ambiguous legacy rows.
+      db.exec(`
+        WITH matches AS (
+          SELECT t.id AS transaction_id, h.id AS record_id,
+                 COUNT(*) OVER (PARTITION BY t.id) AS records_per_transaction,
+                 COUNT(*) OVER (PARTITION BY h.id) AS transactions_per_record
+          FROM transactions t
+          JOIN health_records h ON h.user_id = t.user_id
+            AND h.rabbit_id = t.rabbit_id AND h.created_at = t.created_at
+            AND h.date = t.date AND h.cost_cents = t.amount_cents
+          JOIN rabbits r ON r.id = h.rabbit_id
+          WHERE t.health_record_id IS NULL AND t.type = 'expense' AND t.category = 'Medical & Vet'
+            AND t.amount_cents > 0 AND t.litter_id IS NULL AND t.contact_id IS NULL
+            AND t.description = h.title || ' (' || r.name || ')'
+        )
+        UPDATE transactions SET health_record_id = matches.record_id
+          FROM matches WHERE transactions.id = matches.transaction_id
+            AND matches.records_per_transaction = 1 AND matches.transactions_per_record = 1;
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DB, dbPath?: string): void {
@@ -697,6 +723,9 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('route_reservations', 'pickup_city', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('pickup_handoffs', 'task_id', 'TEXT REFERENCES tasks(id) ON DELETE SET NULL');
   ensureColumn('rabbitry_settings', 'time_zone', 'TEXT');
+  ensureColumn('transactions', 'health_record_id', 'TEXT REFERENCES health_records(id) ON DELETE SET NULL');
+  ensureColumn('transactions', 'health_expense_history', "TEXT NOT NULL DEFAULT '[]'");
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_health_record ON transactions(health_record_id) WHERE health_record_id IS NOT NULL;');
   ensureColumn('tasks', 'health_record_id', 'TEXT REFERENCES health_records(id) ON DELETE SET NULL');
   db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_health_record ON tasks(health_record_id, status) WHERE health_record_id IS NOT NULL;');
   ensureColumn('upcoming_shows', 'show_types_json', "TEXT NOT NULL DEFAULT '[]'");

@@ -1,6 +1,6 @@
 import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { DollarSign, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
@@ -14,6 +14,15 @@ import {
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
+type LedgerTransaction = Transaction & {
+  healthRecordId?: string | null;
+  healthExpenseHistory?: Array<{
+    changedAt: string;
+    before: { amountCents: number; date: string; description: string };
+    after: { amountCents: number; date: string; description: string };
+  }>;
+};
+
 interface FinanceSummary {
   incomeCents: number;
   expenseCents: number;
@@ -24,13 +33,20 @@ interface FinanceSummary {
 
 export function FinancesPage() {
   const { settings } = useAuth();
+  const { hash } = useLocation();
   const [tab, setTab] = useState<'ledger' | 'roi' | 'contacts'>('ledger');
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tab === 'ledger' && hash.startsWith('#expense-')) {
+      document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'center' });
+    }
+  }, [hash, tab, transactions]);
 
   const [txForm, setTxForm] = useState({
     type: 'expense' as 'income' | 'expense',
@@ -54,7 +70,7 @@ export function FinancesPage() {
 
   async function load() {
     const [tx, sum, cnt, rab] = await Promise.all([
-      apiFetch<Transaction[]>('/finances/transactions'),
+      apiFetch<LedgerTransaction[]>('/finances/transactions'),
       apiFetch<FinanceSummary>('/finances/summary'),
       apiFetch<Contact[]>('/contacts'),
       apiFetch<Rabbit[]>('/rabbits'),
@@ -318,7 +334,7 @@ export function FinancesPage() {
 
           <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
             {transactions.map((t) => (
-              <div key={t.id} className="p-4 flex items-center justify-between gap-3">
+              <div id={`expense-${t.id}`} key={t.id} className="p-4 flex items-start justify-between gap-3 target:bg-stone-100">
                 <div className="min-w-0">
                   <div className="font-semibold text-sm text-[#1C241E]">{t.description || t.category}</div>
                   <div className="text-xs text-stone-500 flex flex-wrap gap-2 mt-0.5">
@@ -327,6 +343,22 @@ export function FinancesPage() {
                     {t.rabbitName && <span>• 🐇 {t.rabbitName}</span>}
                     {t.contactName && <span>• 👤 {t.contactName}</span>}
                   </div>
+                  {t.healthRecordId && <Link to="/health" className="text-xs font-semibold text-[#1B4332] underline">Linked health record</Link>}
+                  {Boolean(t.healthExpenseHistory?.length) && (
+                    <details className="mt-2 text-xs text-stone-700">
+                      <summary className="cursor-pointer font-semibold">Medical expense history</summary>
+                      <ol className="mt-1 space-y-1">
+                        {t.healthExpenseHistory?.map((event, index) => (
+                          <li key={index} className="break-words">
+                            {new Date(event.changedAt).toLocaleString()}: {formatCurrency(event.before.amountCents, settings?.currency)}
+                            {' → '}{formatCurrency(event.after.amountCents, settings?.currency)}
+                            {event.before.date !== event.after.date && ` (${event.before.date} → ${event.after.date})`}
+                            {event.before.description !== event.after.description && ` · ${event.before.description} → ${event.after.description}`}
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  )}
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <span className={`font-bold text-sm ${t.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>

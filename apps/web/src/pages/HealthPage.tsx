@@ -6,13 +6,35 @@ import { addDays, formatCurrency, type HealthRecord, type Rabbit } from '@rabbit
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
+type LinkedHealthRecord = HealthRecord & {
+  expenseId?: string | null;
+  expenseAmountCents?: number | null;
+  pendingFollowUpCount?: number;
+};
+
+type ExpenseHistory = {
+  changedAt: string;
+  before: { amountCents: number; date: string; description: string };
+  after: { amountCents: number; date: string; description: string };
+};
+
 export function HealthPage() {
   const { settings } = useAuth();
-  const [records, setRecords] = useState<HealthRecord[]>([]);
+  const [records, setRecords] = useState<LinkedHealthRecord[]>([]);
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<LinkedHealthRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const deletingRef = useRef(false);
+  const [queuedDeletions, setQueuedDeletions] = useState<string[]>([]);
+  const [historyRecord, setHistoryRecord] = useState<string | null>(null);
+  const [expenseHistory, setExpenseHistory] = useState<ExpenseHistory[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const historyRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -35,7 +57,7 @@ export function HealthPage() {
     setLoadError('');
     try {
       const [h, r] = await Promise.all([
-        apiFetch<HealthRecord[]>('/health'),
+        apiFetch<LinkedHealthRecord[]>('/health'),
         apiFetch<Rabbit[]>('/rabbits'),
       ]);
       setRecords(h);
@@ -118,12 +140,55 @@ export function HealthPage() {
     }
   }
 
-  async function handleDelete(id: string) {
+  useEffect(() => {
+    if (deleteTarget && !deleteDialog.current?.open) deleteDialog.current?.showModal();
+  }, [deleteTarget]);
+
+  function askDelete(record: LinkedHealthRecord) {
+    setDeleteError('');
+    setDeleteTarget(record);
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget || deletingRef.current) return;
+    const id = deleteTarget.id;
+    deletingRef.current = true;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await apiFetch(`/health/${id}`, { method: 'DELETE' });
-      void load();
+      const result = await apiFetch<{ ok?: boolean; offlineQueued?: boolean }>(`/health/${id}`, { method: 'DELETE' });
+      if (editingId === id) resetForm();
+      if (result.offlineQueued) {
+        setQueuedDeletions((queued) => [...queued, id]);
+        setSaveStatus('Deletion queued. The record has not been deleted from the server yet.');
+      } else {
+        setRecords((current) => current.filter((record) => record.id !== id));
+        setSaveStatus('Health record deleted.');
+        void load();
+      }
+      deleteDialog.current?.close();
     } catch {
-      setLoadError('Could not delete the health record. Please try again.');
+      setDeleteError('Could not delete the health record. Try again or cancel.');
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
+  }
+
+  async function toggleExpenseHistory(id: string) {
+    const request = ++historyRequest.current;
+    setHistoryError('');
+    setExpenseHistory(null);
+    if (historyRecord === id) {
+      setHistoryRecord(null);
+      return;
+    }
+    setHistoryRecord(id);
+    try {
+      const result = await apiFetch<{ history: ExpenseHistory[] }>(`/health/${id}/expense`);
+      if (historyRequest.current === request) setExpenseHistory(result.history);
+    } catch {
+      if (historyRequest.current === request) setHistoryError('Could not load expense history.');
     }
   }
 
@@ -240,16 +305,24 @@ export function HealthPage() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-stone-600 mb-1">Cost ($)</label>
+                <label htmlFor="health-cost" className="block text-[11px] font-semibold text-stone-600 mb-1">Cost ({settings?.currency || 'USD'})</label>
                 <input
                   type="number"
                   step="0.01"
                   min="0"
                   placeholder="0.00"
+                  id="health-cost"
+                  aria-describedby="health-cost-effects"
                   value={form.costDollars}
                   onChange={(e) => setForm({ ...form, costDollars: e.target.value })}
                   className="w-full px-2.5 py-2 rounded-xl border border-stone-300 text-sm"
                 />
+                <p id="health-cost-effects" className="mt-1 text-xs text-stone-600">
+                  {!editingId ? 'A cost also creates an expense in Finances.'
+                    : records.find((record) => record.id === editingId)?.expenseId
+                      ? 'Changing the cost updates the linked expense. Clearing the cost leaves a zero-amount entry and keeps its history.'
+                      : 'This record has no linked expense. Changes will not affect Finances.'}
+                </p>
               </div>
             </div>
             <textarea
@@ -307,12 +380,39 @@ export function HealthPage() {
                       {h.costCents ? ` • ${formatCurrency(h.costCents, settings?.currency)}` : ''}
                     </div>
                     {h.notes && <p className="text-xs text-stone-500">{h.notes}</p>}
+                    {h.expenseId && (
+                      <div className="text-xs text-stone-600">
+                        <Link to={`/finances#expense-${h.expenseId}`} className="font-semibold text-[#1B4332] underline">
+                          Linked expense: {formatCurrency(h.expenseAmountCents ?? 0, settings?.currency)}
+                        </Link>
+                        {' · '}
+                        <button type="button" onClick={() => void toggleExpenseHistory(h.id)} aria-expanded={historyRecord === h.id}
+                          className="min-h-8 font-semibold text-[#1B4332] underline">
+                          {historyRecord === h.id ? 'Hide expense history' : 'Show expense history'}
+                        </button>
+                        {historyRecord === h.id && (
+                          historyError ? <p role="alert">{historyError}</p>
+                            : expenseHistory ? (expenseHistory.length ? (
+                              <ol className="space-y-1">
+                                {expenseHistory.map((event, index) => (
+                                  <li key={index}>
+                                    {new Date(event.changedAt).toLocaleString()}: {formatCurrency(event.before.amountCents, settings?.currency)}
+                                    {' → '}{formatCurrency(event.after.amountCents, settings?.currency)}
+                                  </li>
+                                ))}
+                              </ol>
+                            ) : <p>No changes from this health record yet.</p>) : <p role="status">Loading expense history…</p>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button disabled={saving} onClick={() => startEdit(h)} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit record">
                       <Pencil className="w-4 h-4" />
                     </button>
-                    <button disabled={saving} onClick={() => handleDelete(h.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete record">
+                    <button type="button" disabled={saving || queuedDeletions.includes(h.id)} onClick={() => askDelete(h)}
+                      className="min-h-10 min-w-10 flex justify-center items-center rounded-lg text-stone-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 cursor-pointer"
+                      aria-label={`Delete health record: ${h.title}`}>
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
@@ -321,6 +421,31 @@ export function HealthPage() {
             })}
         </div>
       </div>
+      <dialog ref={deleteDialog} aria-labelledby="health-delete-title" aria-describedby="health-delete-impact"
+        onClose={() => setDeleteTarget(null)}
+        onCancel={(event) => { if (deletingRef.current) event.preventDefault(); }}
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        {deleteTarget && (
+          <>
+            <h2 id="health-delete-title" className="font-bold text-lg">Delete health record?</h2>
+            <div id="health-delete-impact" className="mt-2 space-y-2 text-sm text-stone-700">
+              <p><strong>{deleteTarget.title}</strong> for <strong>{deleteTarget.rabbitName || 'this animal'}</strong> on {deleteTarget.date}.</p>
+              <p>Pending linked follow-up reminders will be removed{deleteTarget.pendingFollowUpCount ? ` (${deleteTarget.pendingFollowUpCount})` : ''}. Completed tasks stay in your history.</p>
+              <p>{deleteTarget.expenseId ? 'The linked expense and its audit history will stay in Finances.' : 'Expenses in Finances won’t be removed.'}</p>
+              <p>This cannot be undone.</p>
+            </div>
+            {deleteError && <p role="alert" className="mt-2 text-sm text-red-700">{deleteError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={deleting} onClick={() => deleteDialog.current?.close()}
+                className="min-h-11 rounded-xl border border-stone-300 px-4 text-sm font-semibold">Cancel</button>
+              <button type="button" disabled={deleting} onClick={() => void handleDelete()}
+                className="min-h-11 rounded-xl bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-60">
+                {deleting ? 'Deleting…' : 'Delete record'}
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
     </div>
   );
 }

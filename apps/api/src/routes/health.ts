@@ -4,6 +4,8 @@ import type { DB } from '../db.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
 import { mapHealth } from '../mappers.js';
 
+import { readExpenseHistory } from '../healthExpenseAudit.js';
+
 export function createHealthRouter(db: DB): Router {
   const router = Router();
   router.use(requireAuth);
@@ -21,24 +23,47 @@ export function createHealthRouter(db: DB): Router {
     db.prepare("DELETE FROM tasks WHERE user_id = ? AND health_record_id = ? AND status = 'pending'").run(uid, recordId);
   };
 
+  const withLinks = `
+    SELECT h.*, r.name as rabbit_name, t.id as expense_id, t.amount_cents as expense_amount_cents,
+           (SELECT COUNT(*) FROM tasks s WHERE s.user_id = h.user_id
+             AND s.health_record_id = h.id AND s.status = 'pending') as pending_follow_up_count
+    FROM health_records h JOIN rabbits r ON r.id = h.rabbit_id
+    LEFT JOIN transactions t ON t.health_record_id = h.id AND t.user_id = h.user_id
+  `;
+  const mapWithLinks = (row: any) => ({
+    ...mapHealth(row),
+    expenseId: row.expense_id ?? null,
+    expenseAmountCents: row.expense_amount_cents ?? null,
+    pendingFollowUpCount: row.pending_follow_up_count,
+  });
+
   router.get('/health', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const rabbitId = req.query.rabbitId ? String(req.query.rabbitId) : null;
     const rows = rabbitId
       ? db.prepare(`
-          SELECT h.*, r.name as rabbit_name
-          FROM health_records h JOIN rabbits r ON r.id = h.rabbit_id
+          ${withLinks}
           WHERE h.user_id = ? AND h.rabbit_id = ?
           ORDER BY h.date DESC
         `).all(uid, rabbitId)
       : db.prepare(`
-          SELECT h.*, r.name as rabbit_name
-          FROM health_records h JOIN rabbits r ON r.id = h.rabbit_id
+          ${withLinks}
           WHERE h.user_id = ?
           ORDER BY h.date DESC
         `).all(uid);
 
-    res.json(rows.map(mapHealth));
+    res.json(rows.map(mapWithLinks));
+  });
+
+  router.get('/health/:id/expense', (req: AuthRequest, res) => {
+    const row = db.prepare(`
+      SELECT id, amount_cents, health_expense_history FROM transactions WHERE health_record_id = ? AND user_id = ?
+    `).get(req.params.id, req.userId!);
+    if (!row) {
+      res.status(404).json({ error: 'Linked expense not found' });
+      return;
+    }
+    res.json({ id: row.id, amountCents: row.amount_cents, history: readExpenseHistory(row.health_expense_history) });
   });
 
   router.post('/health', (req: AuthRequest, res) => {
@@ -79,18 +104,14 @@ export function createHealthRouter(db: DB): Router {
       if (d.costCents && d.costCents > 0) {
         db.prepare(`
           INSERT INTO transactions (
-            id, user_id, type, category, amount_cents, date, description, rabbit_id, created_at
-          ) VALUES (?, ?, 'expense', 'Medical & Vet', ?, ?, ?, ?, ?)
-        `).run(newId('txn'), uid, d.costCents, d.date, `${d.title} (${rabbit.name})`, d.rabbitId, now);
+            id, user_id, type, category, amount_cents, date, description, rabbit_id, created_at, health_record_id
+          ) VALUES (?, ?, 'expense', 'Medical & Vet', ?, ?, ?, ?, ?, ?)
+        `).run(newId('txn'), uid, d.costCents, d.date, `${d.title} (${rabbit.name})`, d.rabbitId, now, id);
       }
     })();
 
-    const row = db.prepare(`
-      SELECT h.*, r.name as rabbit_name
-      FROM health_records h JOIN rabbits r ON r.id = h.rabbit_id
-      WHERE h.id = ?
-    `).get(id);
-    res.status(201).json(mapHealth(row));
+    const row = db.prepare(`${withLinks} WHERE h.id = ? AND h.user_id = ?`).get(id, uid);
+    res.status(201).json(mapWithLinks(row));
   });
 
   router.put('/health/:id', (req: AuthRequest, res) => {
@@ -136,6 +157,36 @@ export function createHealthRouter(db: DB): Router {
         d.withdrawalDays, d.followUpDate, d.costCents, d.notes, existing.id, uid
       );
 
+      const expense = db.prepare(`
+        SELECT id, amount_cents, date, description, rabbit_id FROM transactions
+        WHERE user_id = ? AND health_record_id = ? AND type = 'expense'
+      `).get(uid, existing.id);
+      if (expense) {
+        const amount = d.costCents !== existing.cost_cents ? d.costCents ?? 0 : expense.amount_cents;
+        const date = d.date !== existing.date ? d.date : expense.date;
+        const description = d.title !== existing.title || d.rabbitId !== existing.rabbit_id
+          ? `${d.title} (${rabbit.name})` : expense.description;
+        const rabbitId = d.rabbitId !== existing.rabbit_id ? d.rabbitId : expense.rabbit_id;
+        if (amount !== expense.amount_cents || date !== expense.date || description !== expense.description || rabbitId !== expense.rabbit_id) {
+          const snapshot = JSON.stringify({
+            changedAt: new Date().toISOString(),
+            before: { amountCents: expense.amount_cents, date: expense.date, description: expense.description },
+            after: { amountCents: amount, date, description },
+          });
+          // Keep the row and its audit history even when the cost is cleared.
+          db.prepare(`
+            UPDATE transactions SET amount_cents = ?, date = ?, description = ?, rabbit_id = ?,
+              health_expense_history = json_insert(
+                CASE WHEN json_valid(health_expense_history) THEN
+                  CASE WHEN json_type(health_expense_history) = 'array' THEN health_expense_history ELSE '[]' END
+                ELSE '[]' END,
+                '$[#]', json(?)
+              )
+            WHERE id = ? AND user_id = ?
+          `).run(amount, date, description, rabbitId, snapshot, expense.id, uid);
+        }
+      }
+
       if (!d.followUpDate) {
         removePendingFollowUp(uid, existing.id);
       } else {
@@ -152,12 +203,8 @@ export function createHealthRouter(db: DB): Router {
         }
       }
     })();
-    const updated = db.prepare(`
-      SELECT h.*, r.name as rabbit_name
-      FROM health_records h JOIN rabbits r ON r.id = h.rabbit_id
-      WHERE h.id = ?
-    `).get(existing.id);
-    res.json(mapHealth(updated));
+    const updated = db.prepare(`${withLinks} WHERE h.id = ? AND h.user_id = ?`).get(existing.id, uid);
+    res.json(mapWithLinks(updated));
   });
 
   router.delete('/health/:id', (req: AuthRequest, res) => {
