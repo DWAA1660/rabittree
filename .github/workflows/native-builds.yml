@@ -116,6 +116,48 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Verify the APK supports the CI emulator
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=(native-artifacts/*-debug.apk)
+          if [[ "${#apk[@]}" != 1 || ! -f "${apk[0]}" ]]; then
+            echo 'Expected exactly one packaged debug APK.' >&2
+            exit 1
+          fi
+          unzip -Z1 "${apk[0]}" > "$RUNNER_TEMP/rabbittree-apk-files"
+          if grep -Eq '^lib/[^/]+/[^/]+\.so$' "$RUNNER_TEMP/rabbittree-apk-files" &&
+              ! grep -Eq '^lib/x86_64/[^/]+\.so$' "$RUNNER_TEMP/rabbittree-apk-files"; then
+            echo 'The Android APK has native libraries but no x86_64 slice.' >&2
+            exit 1
+          fi
+      - name: Enable KVM for the Android emulator
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Verify the packaged Android WebView launches offline
+        if: matrix.platform == 'android'
+        timeout-minutes: 12
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: >-
+            bash -o pipefail -ec '
+            adb -s emulator-5554 shell cmd connectivity airplane-mode enable;
+            adb -s emulator-5554 shell svc wifi disable;
+            adb -s emulator-5554 shell wm dismiss-keyguard;
+            node scripts/native-launch-smoke.mjs android emulator-5554 native-artifacts/*-debug.apk | tee -a "$GITHUB_STEP_SUMMARY"'
+
       - name: Verify the packaged app launches in iOS Simulator
         if: matrix.platform == 'ios'
         shell: bash
