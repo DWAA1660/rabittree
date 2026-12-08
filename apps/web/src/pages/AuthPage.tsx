@@ -21,6 +21,7 @@ export function AuthPage() {
   const [speciesMode, setSpeciesMode] = useState<SpeciesMode>('rabbits');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [seedDemo, setSeedDemo] = useState(false);
 
   const passwordsMismatch =
     mode === 'register' && confirmPassword.length > 0 && password !== confirmPassword;
@@ -44,7 +45,7 @@ export function AuthPage() {
           rabbitryName,
           prefix,
           speciesMode,
-          seedDemo: false,
+          seedDemo,
         });
       }
     } catch (err: any) {
@@ -96,7 +97,7 @@ export function AuthPage() {
           </div>
 
           {error && (
-            <div className="mb-4 px-3 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+            <div role="alert" className="mb-4 px-3 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
               {error}
             </div>
           )}
@@ -172,9 +173,11 @@ export function AuthPage() {
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Email Address</label>
+              <label htmlFor="auth-email" className="block text-xs font-semibold text-stone-700 mb-1">Email Address</label>
               <input
+                id="auth-email"
                 type="email"
+                autoComplete="username"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -184,9 +187,10 @@ export function AuthPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Password</label>
+              <label htmlFor="auth-password" className="block text-xs font-semibold text-stone-700 mb-1">Password</label>
               <div className="relative">
                 <input
+                  id="auth-password"
                   type={showPassword ? 'text' : 'password'}
                   required
                   minLength={6}
@@ -210,9 +214,10 @@ export function AuthPage() {
 
             {mode === 'register' && (
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Confirm Password</label>
+                <label htmlFor="auth-confirm-password" className="block text-xs font-semibold text-stone-700 mb-1">Confirm Password</label>
                 <div className="relative">
                   <input
+                    id="auth-confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
                     required
                     minLength={6}
@@ -240,6 +245,13 @@ export function AuthPage() {
                   <p className="text-xs text-red-600 font-medium mt-1">Passwords do not match.</p>
                 )}
               </div>
+            )}
+
+            {mode === 'register' && (
+              <label className="flex items-start gap-2 text-sm text-stone-700">
+                <input type="checkbox" className="mt-1" checked={seedDemo} onChange={(e) => setSeedDemo(e.target.checked)} />
+                <span>Start with a sample herd <span className="block text-xs text-stone-500">Adds example animals and barn records so you can try the tools.</span></span>
+              </label>
             )}
 
             <button

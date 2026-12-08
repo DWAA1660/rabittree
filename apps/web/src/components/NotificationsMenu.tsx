@@ -43,10 +43,11 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     items: [],
   });
   const [markingAll, setMarkingAll] = useState(false);
+  const [markAllError, setMarkAllError] = useState('');
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   async function fetchNotifications() {
-    if (!navigator.onLine) return;
+    if (!navigator.onLine) return false;
     try {
       const res = await apiFetch<NotificationsPayload>('/notifications');
       setData(res);
@@ -56,8 +57,9 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
         messages: (res.dmUnreadCount || 0) + (res.inquiryUnreadCount || 0),
       });
     } catch {
-      // Ignore transient offline errors
+      return false;
     }
+    return true;
   }
 
   useEffect(() => {
@@ -94,11 +96,18 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
   }, [open]);
 
   async function handleMarkAllRead() {
+    setMarkAllError('');
+    if (!navigator.onLine) {
+      setMarkAllError('You’re offline. Reconnect and try again.');
+      return;
+    }
     setMarkingAll(true);
     try {
-      await apiFetch('/notifications/read-all', { method: 'POST' });
-      await fetchNotifications();
+      const result = await apiFetch<{ ok?: boolean }>('/notifications/read-all', { method: 'POST' });
+      if (result?.ok !== true || !await fetchNotifications()) throw new Error();
       triggerNotificationsRefresh();
+    } catch {
+      setMarkAllError('Could not confirm the unread counts. Try marking them read again.');
     } finally {
       setMarkingAll(false);
     }
@@ -191,6 +200,7 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
             )}
           </div>
 
+          {markAllError && <p role="alert" className="px-4 py-2 text-xs text-rose-800">{markAllError}</p>}
           <div className="max-h-[65vh] overflow-y-auto divide-y divide-stone-100">
             {data.items.length === 0 ? (
               <div className="p-8 text-center space-y-1.5">

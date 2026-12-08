@@ -161,7 +161,8 @@ export function DeliveriesPage() {
   const { user, settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const tab = requestedTab === 'routes' || requestedTab === 'pickups' || requestedTab === 'dash' ? requestedTab : 'trains';
+  const tab = requestedTab === 'handoffs' ? 'pickups'
+    : requestedTab === 'routes' || requestedTab === 'pickups' || requestedTab === 'dash' ? requestedTab : 'trains';
   const [dashReservations, setDashReservations] = useState<TransporterDashboardReservation[]>([]);
   const [breederRequests, setBreederRequests] = useState<TransporterDashboardReservation[]>([]);
   const [myBuyerRequests, setMyBuyerRequests] = useState<TransporterDashboardReservation[]>([]);
@@ -177,6 +178,9 @@ export function DeliveriesPage() {
   const [inspectingRoute, setInspectingRoute] = useState<DeliveryRoute | null>(null);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState('');
+  const [transportLoaded, setTransportLoaded] = useState(false);
+  const [trainSearchPending, setTrainSearchPending] = useState(false);
+  const [trainSearchError, setTrainSearchError] = useState('');
   const [handoffFilter, setHandoffFilter] = useState<'upcoming' | 'history' | 'all'>('upcoming');
   const [pickups, setPickups] = useState<PickupHandoff[]>([]);
   const [myRoutes, setMyRoutes] = useState<DeliveryRoute[]>([]);
@@ -305,6 +309,7 @@ export function DeliveriesPage() {
       setDashReservations(dashRes);
       setBreederRequests(breederRes);
       setMyBuyerRequests(buyerRes);
+      setTransportLoaded(true);
     } catch (err) {
       setPageError(err instanceof Error ? err.message : 'Transport records could not be loaded.');
     } finally {
@@ -408,10 +413,19 @@ export function DeliveriesPage() {
 
   async function searchCommunityTrains(e: React.FormEvent) {
     e.preventDefault();
-    const list = await apiFetch<DeliveryRoute[]>(
-      `/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`
-    );
-    setCommunityRoutes(list);
+    if (trainSearchPending) return;
+    setTrainSearchPending(true);
+    setTrainSearchError('');
+    try {
+      const list = await apiFetch<DeliveryRoute[]>(
+        `/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`
+      );
+      setCommunityRoutes(list);
+    } catch {
+      setTrainSearchError('Could not load route search results. Try searching again.');
+    } finally {
+      setTrainSearchPending(false);
+    }
   }
 
   function openEditPickup(p: PickupHandoff) {
@@ -913,7 +927,9 @@ export function DeliveriesPage() {
         ))}
       </nav>
 
-      {pageError && <p role="alert" className="transport-error">{pageError}</p>}
+      {pageError && <div className="transport-error"><p role="alert">{pageError}</p>
+        {!transportLoaded && <button type="button" className="workspace-button" onClick={() => { setLoading(true); void loadAll(); }}>Retry transport</button>}
+      </div>}
       {loading && <p role="status" className="text-sm text-stone-600">Loading transport records…</p>}
 
       {/* Printable Header */}
@@ -923,7 +939,7 @@ export function DeliveriesPage() {
       </div>
 
       {/* TAB 1: PICKUPS & HANDOFFS */}
-      {tab === 'pickups' && !loading && (
+      {tab === 'pickups' && transportLoaded && !loading && (
         <div className="space-y-3">
           <div className="transport-list-heading no-print">
             <h2>Scheduled handoffs</h2>
@@ -1112,7 +1128,7 @@ export function DeliveriesPage() {
       )}
 
       {/* TAB 2: MY ROUTES */}
-      {tab === 'routes' && (
+      {tab === 'routes' && transportLoaded && !loading && (
         <div className="space-y-4">
           {myRoutes.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center space-y-2">
@@ -1301,7 +1317,7 @@ export function DeliveriesPage() {
       )}
 
       {/* TAB 2B: TRANSPORTER DASHBOARD */}
-      {tab === 'dash' && !loading && (() => {
+      {tab === 'dash' && transportLoaded && !loading && (() => {
         const pendingRequests = dashReservations.filter((r) => r.status === 'pending');
         const approvedManifest = dashReservations.filter((r) => r.status === 'approved');
         const openRabbitTotal = activeMyRoutes.reduce((sum, rt) => {
@@ -1774,12 +1790,14 @@ export function DeliveriesPage() {
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-sm"
               />
             </div>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">
+            <button type="submit" disabled={loading || !transportLoaded || trainSearchPending} className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer disabled:opacity-60">
               Search Routes
             </button>
           </form>
 
-          {communityRoutes.length === 0 ? (
+          {trainSearchPending ? <p role="status" className="text-sm text-stone-600">Searching routes…</p> :
+           trainSearchError ? <p role="alert" className="transport-error">{trainSearchError}</p> :
+           !transportLoaded || loading ? null : communityRoutes.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
               No open public Rabbit Trains match your search yet. Plan a route and mark it Public to share open carrier spots!
             </div>

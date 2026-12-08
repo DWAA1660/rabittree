@@ -82,10 +82,16 @@ export function FinancesPage() {
     });
   }
 
+  const [amountError, setAmountError] = useState('');
+
   async function handleAddTx(e: React.FormEvent) {
     e.preventDefault();
     const amountCents = Math.round(Number(txForm.amountDollars) * 100);
-    if (!amountCents || amountCents <= 0) return;
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+      setAmountError('Enter an amount of at least 0.01.');
+      return;
+    }
+    setAmountError('');
     const payload = {
       type: txForm.type,
       category: txForm.category,
@@ -252,18 +258,25 @@ export function FinancesPage() {
                 step="0.01"
                 min="0.01"
                 required
-                placeholder="Amount ($)"
+                placeholder={`Amount (${settings?.currency ?? "USD"})`}
+                aria-label={`Amount (${settings?.currency ?? "USD"})`}
+                aria-invalid={Boolean(amountError)}
+                aria-describedby={amountError ? 'ledger-amount-error' : undefined}
+                inputMode="decimal"
                 value={txForm.amountDollars}
-                onChange={(e) => setTxForm({ ...txForm, amountDollars: e.target.value })}
+                onInvalid={() => setAmountError('Enter an amount of at least 0.01, with at most two decimal places.')}
+                onChange={(e) => { setAmountError(''); setTxForm({ ...txForm, amountDollars: e.target.value }); }}
                 className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
               <input
                 type="date"
                 required
+                aria-label="Transaction date"
                 value={txForm.date}
                 onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}
                 className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
+              {amountError && <p id="ledger-amount-error" role="alert" className="col-span-2 text-xs text-rose-800">{amountError}</p>}
             </div>
             <input
               placeholder="Description (e.g. 50lb pellets, kit sale)"
