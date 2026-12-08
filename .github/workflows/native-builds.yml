@@ -55,6 +55,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -w @rabbittree/shared && npm run build -w @rabbittree/api
+      - name: Check native launch runner
+        run: node --test scripts/native-launch-smoke.test.mjs
       - name: Exercise Android and iOS origin requests
         shell: bash
         run: |
