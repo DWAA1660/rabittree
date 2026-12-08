@@ -127,54 +127,8 @@ jobs:
             exit 1
           fi
           unzip -Z1 "${apk[0]}" > "$RUNNER_TEMP/rabbittree-apk-files"
-          if grep -Eq '^lib/[^/]+/[^/]+\.so
-        if: matrix.platform == 'ios'
-        shell: bash
-        timeout-minutes: 7
-        run: |
-          set -euo pipefail
-          udid="$(xcrun simctl list devices available --json | node -e '
-            const devices = JSON.parse(require("node:fs").readFileSync(0, "utf8")).devices;
-            const match = Object.entries(devices)
-              .filter(([runtime]) => runtime.startsWith("com.apple.CoreSimulator.SimRuntime.iOS-"))
-              .reverse()
-              .flatMap(([, group]) => group)
-              .find((device) => device.isAvailable && device.name.startsWith("iPhone"));
-            if (!match) throw new Error("No iPhone simulator is available on this runner.");
-            process.stdout.write(match.udid);
-          ')"
-          xcrun simctl bootstatus "$udid" -b
-          artifact=(native-artifacts/*-simulator.zip)
-          test "${#artifact[@]}" = 1 && test -f "${artifact[0]}"
-          extracted="$(mktemp -d)"
-          trap 'rm -rf "$extracted"' EXIT
-          ditto -x -k "${artifact[0]}" "$extracted"
-          node scripts/native-launch-smoke.mjs ios "$udid" "$extracted/App.app" | tee -a "$GITHUB_STEP_SUMMARY"
- "$RUNNER_TEMP/rabbittree-apk-files" &&
-              ! grep -Eq '^lib/x86_64/[^/]+\.so
-        if: matrix.platform == 'ios'
-        shell: bash
-        timeout-minutes: 7
-        run: |
-          set -euo pipefail
-          udid="$(xcrun simctl list devices available --json | node -e '
-            const devices = JSON.parse(require("node:fs").readFileSync(0, "utf8")).devices;
-            const match = Object.entries(devices)
-              .filter(([runtime]) => runtime.startsWith("com.apple.CoreSimulator.SimRuntime.iOS-"))
-              .reverse()
-              .flatMap(([, group]) => group)
-              .find((device) => device.isAvailable && device.name.startsWith("iPhone"));
-            if (!match) throw new Error("No iPhone simulator is available on this runner.");
-            process.stdout.write(match.udid);
-          ')"
-          xcrun simctl bootstatus "$udid" -b
-          artifact=(native-artifacts/*-simulator.zip)
-          test "${#artifact[@]}" = 1 && test -f "${artifact[0]}"
-          extracted="$(mktemp -d)"
-          trap 'rm -rf "$extracted"' EXIT
-          ditto -x -k "${artifact[0]}" "$extracted"
-          node scripts/native-launch-smoke.mjs ios "$udid" "$extracted/App.app" | tee -a "$GITHUB_STEP_SUMMARY"
- "$RUNNER_TEMP/rabbittree-apk-files"; then
+          if grep -Eq '^lib/[^/]+/[^/]+\.so$' "$RUNNER_TEMP/rabbittree-apk-files" &&
+              ! grep -Eq '^lib/x86_64/[^/]+\.so$' "$RUNNER_TEMP/rabbittree-apk-files"; then
             echo 'The Android APK has native libraries but no x86_64 slice.' >&2
             exit 1
           fi
