@@ -104,7 +104,7 @@ export function HealthPage() {
       );
       resetForm();
       if ('offlineQueued' in result) {
-        setSaveStatus('Health record queued. It has not been saved to the server yet.');
+        setSaveStatus(''); // The outbox tracks this change until the server confirms it.
       } else {
         setSaveStatus('Health record saved.');
       }

@@ -45,7 +45,7 @@ function AuthRoute() {
   const { user, loading } = useAuth();
   const [params] = useSearchParams();
   if (loading) return null;
-  if (user) {
+  if (user && params.get('mode') !== 'reset') {
     const next = params.get('next') || '/';
     const localDestination = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && !/^\/auth(?:[/?#]|$)/.test(next);
     return <Navigate to={localDestination ? next : '/'} replace />;

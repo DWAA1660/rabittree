@@ -8,6 +8,7 @@ import {
   getOfflineQueueCount,
   getToken,
   setToken,
+  setOfflineAccount,
   subscribeOfflineQueue,
 } from '../lib/api';
 
@@ -18,6 +19,15 @@ interface UserInfo {
 }
 
 const AUTH_CACHE_KEY = 'rabbittree_auth_snapshot_v1';
+
+function tokenSubject(token: string): string | undefined {
+  try {
+    // Only match cached browser state here; the API verifies the signature and permissions.
+    return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
+  } catch {
+    return undefined;
+  }
+}
 
 interface AuthContextValue {
   user: UserInfo | null;
@@ -94,7 +104,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const snap = localStorage.getItem(AUTH_CACHE_KEY);
       if (snap) {
         const parsed = JSON.parse(snap);
-        if (parsed?.user) setUser(parsed.user);
+        // Bind a persisted snapshot to its own session; browser tabs can change the token.
+        if (!parsed?.user?.id || parsed.user.id !== tokenSubject(token)) throw new Error('Snapshot belongs to another account');
+        setOfflineAccount(parsed.user.id);
+        setUser(parsed.user);
         if (parsed?.settings) setSettings(parsed.settings);
       }
     } catch {
@@ -103,9 +116,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     apiFetch<{ user: UserInfo; settings: RabbitrySettings; refreshedToken?: string }>('/auth/me')
       .then((res) => {
+        if (getToken() !== token || !res.user?.id || res.user.id !== tokenSubject(token)) return;
         if (res.refreshedToken) {
           setToken(res.refreshedToken);
         }
+        setOfflineAccount(res.user.id);
         setUser(res.user);
         setSettings(res.settings);
         try {
@@ -119,9 +134,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       })
       .catch((err) => {
+        if (getToken() !== token) return;
         // ONLY sign out on explicit 401 Unauthorized — never log out a breeder because Wi-Fi dropped in the barn!
         if (err instanceof ApiError && err.status === 401) {
           setToken(null);
+          setOfflineAccount(null);
           setUser(null);
           setSettings(null);
           localStorage.removeItem(AUTH_CACHE_KEY);
@@ -137,6 +154,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     setToken(res.token);
+    setOfflineAccount(res.user.id);
     setUser(res.user);
     setSettings(res.settings);
     try {
@@ -144,6 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore
     }
+    if (navigator.onLine && getOfflineQueueCount()) void syncOfflineQueue();
   }
 
   async function register(payload: {
@@ -161,6 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify(payload),
     });
     setToken(res.token);
+    setOfflineAccount(res.user.id);
     setUser(res.user);
     setSettings(res.settings);
     try {
@@ -172,6 +192,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   function logout() {
     setToken(null);
+    setOfflineAccount(null);
     setUser(null);
     setSettings(null);
     clearApiCache();

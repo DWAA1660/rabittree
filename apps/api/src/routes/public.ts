@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import jwt from 'jsonwebtoken';
 import {
   ALL_BREEDS,
   analyzePedigree,
@@ -7,8 +6,7 @@ import {
   type Rabbit,
 } from '@rabbittree/shared';
 import type { DB } from '../db.js';
-import { config } from '../config.js';
-import { newId } from '../auth.js';
+import { newId, verifySessionToken } from '../auth.js';
 import { mapRabbit, mapSettings } from '../mappers.js';
 import {
   buildPublicRouteDetail,
@@ -53,7 +51,7 @@ export function createPublicRouter(db: DB): Router {
       const authHeader = req.headers.authorization;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
-          const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
+          const payload = verifySessionToken(authHeader.slice(7), db);
           viewerId = payload.sub;
         } catch {
           viewerId = null;
@@ -303,7 +301,7 @@ export function createPublicRouter(db: DB): Router {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
-        const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
+        const payload = verifySessionToken(authHeader.slice(7), db);
         viewerId = payload.sub;
       } catch {
         viewerId = null;
@@ -544,7 +542,7 @@ export function createPublicRouter(db: DB): Router {
     let isFollowing = false;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
-        const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
+        const payload = verifySessionToken(authHeader.slice(7), db);
         const rel = db
           .prepare('SELECT 1 FROM rabbitry_connections WHERE follower_user_id = ? AND following_user_id = ?')
           .get(payload.sub, settings.userId);
