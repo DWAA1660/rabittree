@@ -10,6 +10,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { formatCurrency, type NotificationItem, type NotificationsPayload } from '@rabbittree/shared';
+import { createNotificationPoll } from '../lib/notificationPoll';
 import { createNotificationRefresh } from '../lib/notificationRefresh';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch, apiUrl } from '../lib/api';
@@ -59,12 +60,14 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onCounts = useRef({ onCountChange, onCountsChange });
   onCounts.current = { onCountChange, onCountsChange };
+  const notePollSuccess = useRef<(() => void) | null>(null);
   const feedRef = useRef<ReturnType<typeof createNotificationRefresh<NotificationsPayload>> | null>(null);
   if (!feedRef.current) {
     feedRef.current = createNotificationRefresh(
       (signal) => apiFetch<NotificationsPayload>('/notifications', { signal, cache: 'no-store', offlineCache: false }),
       (res) => {
         if (!res || !Array.isArray(res.items) || !Number.isFinite(res.unreadCount)) throw new Error('Invalid notification snapshot');
+        notePollSuccess.current?.();
         setData(res);
         onCounts.current.onCountChange?.(res.unreadCount);
         onCounts.current.onCountsChange?.({ total: res.unreadCount, messages: (res.dmUnreadCount || 0) + (res.inquiryUnreadCount || 0) });
@@ -79,22 +82,24 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
 
   useEffect(() => {
     active.current = true;
-    let timer: number | undefined;
     let nativeHandle: PluginListenerHandle | undefined;
+    const canPoll = () => active.current && document.visibilityState !== 'hidden' && navigator.onLine;
+    const poll = createNotificationPoll(async () => {
+      if (!canPoll() || pendingMarkAll.current) return undefined;
+      return feed.refresh();
+    });
+    notePollSuccess.current = poll.noteSuccess;
     function updatePolling() {
-      window.clearInterval(timer);
-      if (!active.current || document.visibilityState === 'hidden' || !navigator.onLine) {
+      if (!canPoll()) {
+        poll.pause();
         feed.cancel();
         return;
       }
       if (pendingMarkAll.current) void handleMarkAllRead();
-      else fetchNotifications();
-      timer = window.setInterval(fetchNotifications, 10000);
+      poll.resume();
     }
     function onForeground() {
-      if (!active.current || document.visibilityState === 'hidden') return;
-      if (pendingMarkAll.current) void handleMarkAllRead();
-      else fetchNotifications();
+      if (canPoll()) updatePolling();
     }
     updatePolling();
     document.addEventListener('visibilitychange', updatePolling);
@@ -113,7 +118,8 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     }
     return () => {
       active.current = false;
-      window.clearInterval(timer);
+      notePollSuccess.current = null;
+      poll.pause();
       window.clearTimeout(selectedTimer.current);
       feed.cancel();
       mutation.current?.abort();
