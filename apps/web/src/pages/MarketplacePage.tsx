@@ -43,6 +43,9 @@ interface MarketplaceResponse {
   breeds: Array<{ breed: string; count: number }>;
 }
 
+type BuyerMatch = { city: string; maxMiles: number };
+type HerdCache = { userId: string; version: number; rabbits: Rabbit[]; failed: boolean };
+
 const ROUTE_MILE_PRESETS = [
   { label: '0 mi (Local)', miles: 0 },
   { label: '25 mi', miles: 25 },
@@ -54,7 +57,9 @@ const ROUTE_MILE_PRESETS = [
 export function MarketplacePage({ standalone = false }: { standalone?: boolean }) {
   const { user, settings, setSettings } = useAuth();
   const [data, setData] = useState<MarketplaceResponse>({ listings: [], breeds: [] });
-  const [myRabbits, setMyRabbits] = useState<Rabbit[]>([]);
+  const [resultBuyerMatch, setResultBuyerMatch] = useState<BuyerMatch | null>(null);
+  const [herdCache, setHerdCache] = useState<HerdCache | null>(null);
+  const [herdRequestedFor, setHerdRequestedFor] = useState<string>();
   const [searchStatus, setSearchStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [searchVersion, setSearchVersion] = useState(0);
   const [herdVersion, setHerdVersion] = useState(0);
@@ -77,10 +82,13 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [buyerLon, setBuyerLon] = useState<number | null>(null);
   const [buyerMaxMiles, setBuyerMaxMiles] = useState(50);
 
-  const hasActiveBuyerFilter = Boolean(buyerCity.trim() && (buyerCityVerified || (buyerLat !== null && buyerLon !== null)));
+  const hasActiveBuyerFilter = buyerCityVerified && Boolean(buyerCity.trim()) &&
+    Number.isFinite(buyerLat) && Number.isFinite(buyerLon);
+  const matchingBuyerCity = hasActiveBuyerFilter ? buyerCity.trim() : '';
+  const matchingBuyerMaxMiles = hasActiveBuyerFilter ? buyerMaxMiles : null;
 
   // Available Routes Modal & Quick Listing Inquiry Modal
-  const [routesModalListing, setRoutesModalListing] = useState<MarketplaceListing | null>(null);
+  const [routesModalListing, setRoutesModalListing] = useState<{ listing: MarketplaceListing; buyerMatch: BuyerMatch | null } | null>(null);
   const [messageModalTarget, setMessageModalTarget] = useState<MarketplaceMessageTarget | null>(null);
   const [messagedIds, setMessagedIds] = useState<Record<string, boolean>>({});
 
@@ -191,33 +199,47 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           return;
         }
         setData(result);
+        setResultBuyerMatch(matchingBuyerMaxMiles !== null
+          ? { city: matchingBuyerCity, maxMiles: matchingBuyerMaxMiles }
+          : null);
         setSearchStatus('ready');
       })
       .catch(() => {
         if (!request.signal.aborted) setSearchStatus('error');
       });
     return () => request.abort();
-  }, [marketplaceQuery, searchVersion]);
+  }, [marketplaceQuery, searchVersion, matchingBuyerCity, matchingBuyerMaxMiles]);
 
   const userId = user?.id;
+  const currentHerd = userId && herdCache?.userId === userId && herdCache.version === herdVersion
+    ? herdCache
+    : null;
+  const myRabbits = currentHerd?.rabbits ?? [];
   useEffect(() => {
-    if (!userId) {
-      setMyRabbits([]);
-      return;
-    }
+    if (!userId || userId !== herdRequestedFor) return;
     const request = new AbortController();
     void apiFetch<Rabbit[]>('/rabbits', { signal: request.signal })
       .then((mine) => {
-        if (!request.signal.aborted) setMyRabbits(mine.filter((r) => ['active', 'junior', 'for_sale'].includes(r.status)));
+        if (request.signal.aborted) return;
+        setHerdCache({
+          userId,
+          version: herdVersion,
+          rabbits: mine.filter((r) => ['active', 'junior', 'for_sale'].includes(r.status)),
+          failed: false,
+        });
       })
       .catch(() => {
-        if (!request.signal.aborted) setMyRabbits([]);
+        if (!request.signal.aborted) setHerdCache({ userId, version: herdVersion, rabbits: [], failed: true });
       });
     return () => request.abort();
-  }, [userId, herdVersion]);
+  }, [userId, herdRequestedFor, herdVersion]);
 
   function refreshListings() {
     setSearchVersion((version) => version + 1);
+  }
+
+  function refreshListingState() {
+    refreshListings();
     setHerdVersion((version) => version + 1);
   }
 
@@ -230,7 +252,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   }
 
   function applyMyTown() {
-    if (!settings?.location) return;
+    if (!settings?.location || !Number.isFinite(settings.locationLat) || !Number.isFinite(settings.locationLon)) return;
     setBuyerCity(settings.location);
     setBuyerLat(settings.locationLat ?? null);
     setBuyerLon(settings.locationLon ?? null);
@@ -246,6 +268,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   }
 
   function openNewListingModal() {
+    setHerdRequestedFor(userId);
     const first = myRabbits[0];
     setListError('');
     setListRabbitId(first?.id || '');
@@ -258,6 +281,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   }
 
   function openEditListing(r: MarketplaceListing) {
+    setHerdRequestedFor(userId);
     setListError('');
     setListRabbitId(r.id);
     setListPriceDollars(r.priceCents ? String(r.priceCents / 100) : '');
@@ -269,7 +293,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   async function handleSaveListing(e: React.FormEvent) {
     e.preventDefault();
-    if (!listRabbitId) return;
+    if (!myRabbits.some((rabbit) => rabbit.id === listRabbitId)) return;
     if (!listSellerCity.trim() || (!listSellerCityVerified && (listSellerLat === null || listSellerLon === null))) {
       setListError('Please search and select your nearest city/town from the dropdown before listing this animal for sale.');
       return;
@@ -310,7 +334,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     setListRabbitId('');
     setListPriceDollars('');
     setListNotes('');
-    refreshListings();
+    refreshListingState();
   }
 
   async function markSoldOrUnlist(id: string, nextStatus: 'sold' | 'active') {
@@ -318,7 +342,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       method: 'PUT',
       body: JSON.stringify({ status: nextStatus, isPublicForSale: false }),
     });
-    refreshListings();
+    refreshListingState();
   }
 
   const knownBreeds = new Set(ALL_BREEDS);
@@ -439,10 +463,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 <Navigation className="w-3.5 h-3.5 shrink-0" />
                 {hasActiveBuyerFilter ? (
                   <span>
-                    Local pickups and route stops within {buyerMaxMiles} mi of <strong>{buyerCity}</strong>
+                    Local pickup and transport search near <strong>{buyerCity}</strong>
                   </span>
                 ) : (
-                  <span>Enter your town to find local pickup or a route that reaches you.</span>
+                  <span>Search and select your town to find local pickup or matching routes.</span>
                 )}
               </div>
               <div className="flex items-center gap-1.5">
@@ -454,7 +478,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                   >
                     <Globe className="w-3 h-3" /> Show All Locations
                   </button>
-                ) : user && settings?.location ? (
+                ) : user && settings?.location && Number.isFinite(settings.locationLat) && Number.isFinite(settings.locationLon) ? (
                   <button
                     type="button"
                     onClick={applyMyTown}
@@ -480,6 +504,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       setBuyerLat(res.lat ?? null);
                       setBuyerLon(res.lon ?? null);
                       if (res.verified) setSort('closest');
+                      else if (sort === 'closest') setSort('newest');
                     }}
                   />
                 </div>
@@ -572,14 +597,17 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               <option value="buck">Bucks / Boars</option>
               <option value="doe">Does / Sows</option>
             </select>
-            <input
-              type="number"
-              min="0"
-              placeholder="Max Price ($)"
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
-              className="w-28 px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
-            />
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+              Maximum price (listing currency)
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                className="w-24 px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
+              />
+            </label>
             <select
               aria-label="Sort listings"
               value={sort}
@@ -588,7 +616,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             >
               {hasActiveBuyerFilter && <option value="closest">Closest to Me</option>}
               <option value="newest">Newest Listed</option>
-              <option value="routes_desc">Most Available Routes</option>
+              <option value="routes_desc">{hasActiveBuyerFilter ? 'Most Matching Routes' : 'Most Seller Route Options'}</option>
               <option value="price_asc">Price: Low to High</option>
               <option value="price_desc">Price: High to Low</option>
             </select>
@@ -637,7 +665,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               <ShoppingBag className="w-10 h-10 text-stone-300 mx-auto" />
               <p className="font-semibold text-stone-700">
                 {hasActiveBuyerFilter
-                  ? `No rabbits currently reachable within ${buyerMaxMiles} miles of ${buyerCity}.`
+                  ? `No rabbits currently match your pickup or transport search near ${buyerCity}.`
                   : 'No rabbits currently listed for sale matching these filters.'}
               </p>
               <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -663,7 +691,9 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           )}
           {searchStatus !== 'loading' && visibleListings.length > 0 && (
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
-              {visibleListings.map((r) => {
+              {visibleListings.map((r, index) => {
+                const displayName = [r.prefix, r.name].filter(Boolean).join(' ') || 'Unnamed animal';
+                const listingPrice = r.priceCents ? formatCurrency(r.priceCents, r.currency) : 'price on request';
                 const isMine = user && r.userId === user.id;
                 return (
                   <div
@@ -777,7 +807,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                         </div>
 
                         {/* Local Pickup Match Badge (when buyer location filter is active) */}
-                        {r.isLocalPickupEligible && (
+                        {resultBuyerMatch && r.isLocalPickupEligible && (
                           <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-bold text-amber-900 flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-amber-700 shrink-0" />
@@ -795,15 +825,15 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                         {r.availableRoutesCount > 0 ? (
                           <button
                             type="button"
-                            onClick={() => setRoutesModalListing(r)}
+                            onClick={() => setRoutesModalListing({ listing: r, buyerMatch: resultBuyerMatch })}
                             className="w-full text-left rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] border border-[#B7E4C7] px-3 py-2 transition cursor-pointer"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#1B4332]">
                                 <Truck className="w-3.5 h-3.5 shrink-0" />
-                                {hasActiveBuyerFilter
-                                  ? `${r.availableRoutesCount} possible route${r.availableRoutesCount === 1 ? '' : 's'} to ${buyerCity.split(',')[0]}`
-                                  : `${r.availableRoutesCount} possible route${r.availableRoutesCount === 1 ? '' : 's'}`}
+                                {resultBuyerMatch
+                                  ? `${r.availableRoutesCount} route match${r.availableRoutesCount === 1 ? '' : 'es'} near ${resultBuyerMatch.city.split(',')[0]}`
+                                  : `${r.availableRoutesCount} seller-side route option${r.availableRoutesCount === 1 ? '' : 's'}`}
                               </span>
                               <span className="text-[10px] font-bold text-[#1B4332] underline shrink-0">
                                 View options
@@ -812,14 +842,12 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             <div className="text-[11px] text-stone-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <span>
                                 Seller radius: <strong>{r.effectiveRouteMeetMiles} mi</strong>
-                                {hasActiveBuyerFilter ? (
-                                  <>
-                                    {' '}• Buyer radius: <strong>{buyerMaxMiles} mi</strong>
-                                  </>
-                                ) : (
-                                  <> • Buyer radius: <strong>{buyerMaxMiles} mi</strong></>
-                                )}
                               </span>
+                              {resultBuyerMatch ? (
+                                <span>• Buyer search: <strong>{resultBuyerMatch.maxMiles} mi</strong> (route detours may apply)</span>
+                              ) : (
+                                <span>• Select your town to check for a match</span>
+                              )}
                               <span>• next 3 weeks • contact route director to schedule</span>
                               {r.availableRoutes[0]?.feePerHoleCents !== null &&
                                 r.availableRoutes[0]?.feePerHoleCents !== undefined && (
@@ -837,8 +865,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                                 <span>Local pickup only</span>
                               ) : (
                                 <span>
-                                  <strong>0 open routes</strong> within{' '}
-                                  <strong>{r.effectiveRouteMeetMiles} mi</strong>
+                                  No seller-side route options within <strong>{r.effectiveRouteMeetMiles} mi</strong>.
                                 </span>
                               )}
                             </span>
@@ -892,6 +919,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       ) : user ? (
                         <button
                           type="button"
+                          aria-label={`${messagedIds[r.id] ? 'Message Sent' : 'Message Seller'}: ${displayName}, ${r.breed || (r.species === 'cavy' ? 'Cavy' : 'Rabbit')}, ${listingPrice}, listing ${index + 1}`}
                           onClick={() =>
                             setMessageModalTarget({
                               rabbitId: r.id,
@@ -954,9 +982,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             </div>
             <form onSubmit={handleSaveListing} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Select Rabbit from Your Herd</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1" htmlFor="marketplace-herd-select">Select Rabbit from Your Herd</label>
                 <select
+                  id="marketplace-herd-select"
                   required
+                  disabled={!currentHerd || currentHerd.failed || myRabbits.length === 0}
                   value={listRabbitId}
                   onChange={(e) => {
                     const id = e.target.value;
@@ -970,13 +1000,22 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                   }}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                 >
-                  <option value="">Choose a rabbit...</option>
+                  <option value="">
+                    {!currentHerd ? 'Loading your herd…' : currentHerd.failed ? 'Could not load your herd' :
+                      myRabbits.length === 0 ? 'No eligible animals in your herd' : 'Choose a rabbit…'}
+                  </option>
                   {myRabbits.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.prefix ? `${r.prefix} ` : ''}{r.name} ({r.breed || 'Rabbit'} • {r.status})
                     </option>
                   ))}
                 </select>
+                {currentHerd?.failed && (
+                  <button type="button" className="mt-1 text-xs font-semibold underline"
+                    onClick={() => setHerdVersion((version) => version + 1)}>
+                    Retry loading your herd
+                  </button>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Asking Price ($)</label>
@@ -1141,7 +1180,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 <button type="button" onClick={() => setShowListModal(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">
                   Cancel
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">
+                <button type="submit" disabled={!currentHerd || !myRabbits.some((r) => r.id === listRabbitId)}
+                  className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer disabled:opacity-50">
                   Publish Sale Listing
                 </button>
               </div>
@@ -1153,23 +1193,23 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       {/* Available Delivery Routes Modal */}
       {routesModalListing && (
         <AvailableRoutesModal
-          rabbitId={routesModalListing.id}
-          rabbitName={`${routesModalListing.prefix ? `${routesModalListing.prefix} ` : ''}${routesModalListing.name}`}
-          rabbitPriceCents={routesModalListing.priceCents}
-          sellerName={routesModalListing.rabbitryName}
-          sellerLocation={routesModalListing.rabbitryLocation}
-          sellerUserId={routesModalListing.userId}
-          sellerSlug={routesModalListing.rabbitrySlug}
-          effectiveRouteMeetMiles={routesModalListing.effectiveRouteMeetMiles}
-          buyerCity={hasActiveBuyerFilter ? buyerCity : undefined}
-          buyerMaxMiles={hasActiveBuyerFilter ? buyerMaxMiles : undefined}
-          routes={routesModalListing.availableRoutes}
-          currency={routesModalListing.currency}
+          rabbitId={routesModalListing.listing.id}
+          rabbitName={`${routesModalListing.listing.prefix ? `${routesModalListing.listing.prefix} ` : ''}${routesModalListing.listing.name}`}
+          rabbitPriceCents={routesModalListing.listing.priceCents}
+          sellerName={routesModalListing.listing.rabbitryName}
+          sellerLocation={routesModalListing.listing.rabbitryLocation}
+          sellerUserId={routesModalListing.listing.userId}
+          sellerSlug={routesModalListing.listing.rabbitrySlug}
+          effectiveRouteMeetMiles={routesModalListing.listing.effectiveRouteMeetMiles}
+          buyerCity={routesModalListing.buyerMatch?.city}
+          buyerMaxMiles={routesModalListing.buyerMatch?.maxMiles}
+          routes={routesModalListing.listing.availableRoutes}
+          currency={routesModalListing.listing.currency}
           isSignedIn={Boolean(user)}
-          isOwner={Boolean(user && user.id === routesModalListing.userId)}
-          hasDiscussedWithSeller={Boolean(messagedIds[routesModalListing.id])}
+          isOwner={Boolean(user && user.id === routesModalListing.listing.userId)}
+          hasDiscussedWithSeller={Boolean(messagedIds[routesModalListing.listing.id])}
           onMessageSeller={() => {
-            const r = routesModalListing;
+            const r = routesModalListing.listing;
             setRoutesModalListing(null);
             setMessageModalTarget({
               rabbitId: r.id,

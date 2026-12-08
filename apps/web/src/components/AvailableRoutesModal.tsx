@@ -63,6 +63,8 @@ export function AvailableRoutesModal({
   onClose,
   onMessageSeller,
 }: AvailableRoutesModalProps) {
+  const hasBuyerMatch = Boolean(buyerCity) && buyerMaxMiles !== undefined;
+
   function buildMessageDraft(rt: AvailableRouteSummary) {
     const pricePart = rabbitPriceCents ? ` (${formatCurrency(rabbitPriceCents, currency)})` : '';
     const pickupPart = rt.buyerPickupCity ? `, with buyer pickup in ${rt.buyerPickupCity}` : '';
@@ -76,12 +78,19 @@ export function AvailableRoutesModal({
           <div className="min-w-0">
             <h2 className="font-bold text-base sm:text-lg text-[#1C241E] flex items-center gap-2">
               <Truck className="w-5 h-5 text-[#1B4332] shrink-0" />
-              <span className="truncate">Possible Routes for {rabbitName}</span>
+              <span className="truncate">
+                {hasBuyerMatch ? 'Matching Routes' : 'Seller-Side Route Options'} for {rabbitName}
+              </span>
             </h2>
             <p className="text-xs text-stone-600 mt-0.5">
               Showing routes departing within the next <strong>3 weeks</strong> that pass within{' '}
               <strong>{effectiveRouteMeetMiles} miles</strong> of {sellerName}
               {sellerLocation ? ` (${sellerLocation})` : ''}.{' '}
+              {hasBuyerMatch ? (
+                <>These also match your <strong>{buyerMaxMiles}-mile search near {buyerCity}</strong>, with route detours where allowed.{' '}</>
+              ) : (
+                <>Buyer pickup has not been checked. Select your town in Marketplace to see which routes can reach you.{' '}</>
+              )}
               <span className="font-semibold text-amber-900">
                 Possible option only — buyer must contact the route director to schedule and confirm a hole.
               </span>
@@ -103,7 +112,7 @@ export function AvailableRoutesModal({
               <Truck className="w-8 h-8 text-stone-300 mx-auto" />
               <p className="text-sm font-semibold text-stone-700">
                 No open delivery routes currently match this listing
-                {buyerCity ? ` to ${buyerCity}` : ` within ${effectiveRouteMeetMiles} miles of this seller`}.
+                {hasBuyerMatch ? ` to ${buyerCity}` : ` within ${effectiveRouteMeetMiles} miles of this seller`}.
               </p>
               <p className="text-xs text-stone-500">
                 Message the seller to coordinate local pickup or ask about upcoming show runs.
@@ -244,7 +253,7 @@ export function AvailableRoutesModal({
                       </div>
                     )}
 
-                    {rt.buyerPickupCity && (
+                    {hasBuyerMatch && rt.buyerPickupCity && (
                       <div className="text-[11px] bg-[#EDF6F0] rounded-xl border border-[#B7E4C7] px-3 py-2 text-stone-700">
                         <div className="font-bold text-[#1B4332] text-[10px] uppercase tracking-wide flex items-center gap-1">
                           <ArrowRight className="w-3 h-3" /> Your pickup from driver
