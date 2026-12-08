@@ -1,0 +1,113 @@
+name: Native test builds
+
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'package*.json'
+      - 'tsconfig.base.json'
+      - 'scripts/native-*'
+      - '.github/workflows/native-builds.yml'
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'package*.json'
+      - 'tsconfig.base.json'
+      - 'scripts/native-*'
+      - '.github/workflows/native-builds.yml'
+  workflow_dispatch:
+    inputs:
+      api_origin:
+        description: 'Public HTTPS API origin (no credentials)'
+        type: string
+        default: 'https://rabbit.lunes.host'
+      public_origin:
+        description: 'Public HTTPS website origin (blank uses API origin)'
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22.16.0'
+  VITE_API_BASE_URL: ${{ inputs.api_origin || 'https://rabbit.lunes.host' }}
+  VITE_PUBLIC_URL: ${{ inputs.public_origin || inputs.api_origin || 'https://rabbit.lunes.host' }}
+
+jobs:
+  network-fixture:
+    name: Native network contract (loopback fixture)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @rabbittree/shared && npm run build -w @rabbittree/api
+      - name: Exercise Android and iOS origin requests
+        shell: bash
+        run: |
+          {
+            echo '### Native-origin network contract'
+            echo "Commit: $(git rev-parse HEAD)"
+            echo 'Environment: disposable loopback SQLite fixture; no app/device or production requests.'
+            echo
+            node scripts/native-network-smoke.mjs
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  packages:
+    name: ${{ matrix.platform }} test package
+    needs: network-fixture
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+          - platform: ios
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify runner Android SDK
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          : "${ANDROID_HOME:?The runner did not provide an Android SDK}"
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
+      - name: Select Xcode
+        if: matrix.platform == 'ios'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+      - run: npm ci
+      - run: bash scripts/native-build.sh "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rabbittree-${{ matrix.platform }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: native-artifacts/
+          if-no-files-found: error
+          retention-days: 30

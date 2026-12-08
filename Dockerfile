@@ -1,6 +1,7 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package*.json tsconfig.base.json ./
+COPY scripts/check-runtime.mjs scripts/
 COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
@@ -14,6 +15,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 COPY --from=builder /app/package*.json ./
+COPY --from=builder /app/scripts/check-runtime.mjs scripts/
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/shared/package.json ./packages/shared/
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, MapPin, Search } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 
@@ -44,6 +44,12 @@ export function VerifiedPlaceInput({
   const [loading, setLoading] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const listId = `${useId()}-place-suggestions`;
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const expanded = open && !verified && suggestions.length > 0;
+  const optionId = (index: number) => `${listId}-${index}`;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
   const requestSeqRef = useRef(0);
@@ -54,14 +60,16 @@ export function VerifiedPlaceInput({
     abortRef.current?.abort();
     requestSeqRef.current += 1;
     setSuggestions([]);
+    setActiveIndex(-1);
     setSearchFailed(false);
     setLoading(false);
-  }, [near, nearLat, nearLon]);
+  }, [kind, near, nearLat, nearLon, publicSearch]);
 
   useEffect(() => {
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
       abortRef.current?.abort();
+      requestSeqRef.current += 1;
     };
   }, []);
 
@@ -69,17 +77,27 @@ export function VerifiedPlaceInput({
     function handleOutside(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
+        setActiveIndex(-1);
       }
     }
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
+  useEffect(() => {
+    if (expanded && activeIndex >= 0) {
+      listRef.current?.children.item(activeIndex)?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [activeIndex, expanded]);
+
   function runSearch(queryText: string, immediate = false) {
     if (timerRef.current) window.clearTimeout(timerRef.current);
     abortRef.current?.abort();
     const seq = ++requestSeqRef.current;
     setSearchFailed(false);
+    // Old results must not be selectable during the next debounce or request.
+    setSuggestions([]);
+    setActiveIndex(-1);
 
     if (queryText.trim().length < 2) {
       setSuggestions([]);
@@ -123,6 +141,7 @@ export function VerifiedPlaceInput({
       if (timerRef.current) window.clearTimeout(timerRef.current);
       abortRef.current?.abort();
       requestSeqRef.current += 1;
+      setActiveIndex(-1);
       setSuggestions([]);
       setLoading(false);
       setOpen(kind === 'address' && Boolean(near));
@@ -132,6 +151,7 @@ export function VerifiedPlaceInput({
   }
 
   function handleQuickChip(chip: string) {
+    inputRef.current?.focus();
     onChange({ value: chip, verified: false, lat: null, lon: null });
     runSearch(chip, true);
   }
@@ -143,30 +163,66 @@ export function VerifiedPlaceInput({
     setLoading(false);
     onChange({ value: s.label, verified: true, lat: s.lat, lon: s.lon });
     setSuggestions([]);
+    setActiveIndex(-1);
+    setSearchFailed(false);
     setOpen(false);
   }
 
+  function handleInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || verified) return;
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestions.length > 0) {
+      event.preventDefault();
+      const previous = expanded ? activeIndex : -1;
+      const last = suggestions.length - 1;
+      setOpen(true);
+      setActiveIndex(event.key === 'ArrowDown'
+        ? (previous >= last ? 0 : previous + 1)
+        : (previous <= 0 ? last : previous - 1));
+    } else if (event.key === 'Enter' && expanded && suggestions[activeIndex]) {
+      event.preventDefault();
+      selectSuggestion(suggestions[activeIndex]);
+    }
+  }
+
+  let announcement = '';
+  if (verified) announcement = 'Place verified.';
+  else if (open && loading) announcement = 'Searching for verified places.';
+  else if (expanded) announcement = `${suggestions.length} verified ${suggestions.length === 1 ? 'match' : 'matches'} available.`;
+  else if (open && !searchFailed && value.trim().length >= 2) announcement = 'No verified matches.';
+
   return (
     <div ref={containerRef} className="relative" onBlur={(event) => {
-      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      if (!event.currentTarget.contains(event.relatedTarget)) {
+        setOpen(false);
+        setActiveIndex(-1);
+      }
     }} onKeyDown={(event) => {
-      if (open && event.key === 'Escape') {
+      if (open && event.key === 'Escape' && !event.nativeEvent.isComposing) {
         event.preventDefault();
         event.stopPropagation();
+        inputRef.current?.focus();
         setOpen(false);
+        setActiveIndex(-1);
       }
     }}>
       <div className="relative">
         <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
+          ref={inputRef}
           id={id}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={expanded}
+          aria-controls={expanded ? listId : undefined}
+          aria-activedescendant={expanded && activeIndex >= 0 ? optionId(activeIndex) : undefined}
           aria-label={id ? undefined : placeholder}
           autoComplete="off"
           required={required}
           value={value}
           onChange={(e) => handleInputChange(e.target.value)}
+          onKeyDown={handleInputKeyDown}
           onFocus={() => {
-            if (suggestions.length > 0 && !verified) {
+            if (!verified && (suggestions.length > 0 || loading || searchFailed)) {
               setOpen(true);
             } else if (kind === 'address' && !verified && near) {
               setOpen(true);
@@ -197,7 +253,9 @@ export function VerifiedPlaceInput({
         </div>
       </div>
 
-      {open && (
+      <div className="sr-only" role="status" aria-atomic="true">{announcement}</div>
+
+      {open && !verified && (
         <div className="absolute z-40 mt-1 w-full bg-white rounded-xl border border-stone-200 shadow-lg max-h-64 overflow-y-auto divide-y divide-stone-100">
           {/* Quick venue search chips for fairgrounds, expo centers, & meetup spots near the chosen town */}
           {kind === 'address' && near && (
@@ -225,7 +283,7 @@ export function VerifiedPlaceInput({
           ) : searchFailed ? (
             <div role="alert" className="px-3 py-2.5 text-xs text-stone-700">
               <p>Place search is unavailable. {allowManual ? 'You can keep the typed location or try again.' : 'Check your connection and try again.'}</p>
-              <button type="button" className="mt-1 font-semibold underline" onClick={() => runSearch(value, true)}>Retry place search</button>
+              <button type="button" className="mt-1 font-semibold underline" onClick={() => { inputRef.current?.focus(); runSearch(value, true); }}>Retry place search</button>
             </div>
           ) : value.trim().length < 2 ? (
             <div className="px-3 py-2 text-[11px] text-stone-500">
@@ -240,20 +298,31 @@ export function VerifiedPlaceInput({
                 : `No ${kind === 'city' ? 'town' : 'venue or street'} matches found — try typing the county name, venue name (e.g. “County Fairgrounds”), or street number.`}
             </div>
           ) : (
-            suggestions.map((s, idx) => (
-              <button
-                key={`${s.label}-${idx}`}
-                type="button"
-                onClick={() => selectSuggestion(s)}
-                className="w-full text-left px-3 py-2 hover:bg-[#EDF6F0] transition flex items-start gap-2 cursor-pointer"
-              >
-                <MapPin className="w-3.5 h-3.5 text-[#1B4332] shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-[#1C241E] truncate">{s.label}</div>
-                  {s.secondary && <div className="text-[10px] text-stone-500 capitalize truncate">{s.secondary}</div>}
-                </div>
-              </button>
-            ))
+            <ul id={listId} ref={listRef} role="listbox" aria-label="Verified places">
+              {suggestions.map((s, idx) => (
+                <li
+                  key={`${s.label}-${idx}`}
+                  id={optionId(idx)}
+                  role="option"
+                  aria-selected={idx === activeIndex}
+                  onPointerMove={(event) => {
+                    if (event.pointerType === 'mouse') setActiveIndex(idx);
+                  }}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    inputRef.current?.focus();
+                    selectSuggestion(s);
+                  }}
+                  className={`w-full text-left px-3 py-2 hover:bg-[#EDF6F0] transition flex items-start gap-2 cursor-pointer ${idx === activeIndex ? 'bg-[#D8F3DC]' : ''}`}
+                >
+                  <MapPin aria-hidden="true" className="w-3.5 h-3.5 text-[#1B4332] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#1C241E] truncate">{s.label}</div>
+                    {s.secondary && <div className="text-[10px] text-stone-500 capitalize truncate">{s.secondary}</div>}
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       )}
