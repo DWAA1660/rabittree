@@ -588,6 +588,13 @@ export function runMigrations(db: DB, dbPath?: string): void {
     );
     CREATE INDEX IF NOT EXISTS idx_rabbit_photos_rabbit ON rabbit_photos(rabbit_id, taken_date DESC, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS backup_imports (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL,
+      imported_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, fingerprint)
+    );
+
     CREATE TABLE IF NOT EXISTS upcoming_shows (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -669,6 +676,7 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('rabbits', 'species', "TEXT NOT NULL DEFAULT 'rabbit'");
   ensureColumn('litters', 'species', "TEXT NOT NULL DEFAULT 'rabbit'");
   ensureColumn('pedigree_transfers', 'photos_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('delivery_routes', 'departure_time_zone', 'TEXT');
   ensureColumn('delivery_routes', 'origin_lat', 'REAL');
   ensureColumn('delivery_routes', 'origin_lon', 'REAL');
   ensureColumn('delivery_routes', 'destination_lat', 'REAL');

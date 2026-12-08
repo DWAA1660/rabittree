@@ -1,3 +1,4 @@
+import { localDateKey, stopEtaOutsideRoute } from '@rabbittree/shared';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Clock, X } from 'lucide-react';
 
@@ -49,6 +50,7 @@ interface MonthGridProps {
   endDate: string;
   hoverDate: string | null;
   minDate?: string;
+  maxDate?: string;
   activeField: 'start' | 'end';
   onSelectDate: (iso: string) => void;
   onHoverDate: (iso: string | null) => void;
@@ -61,12 +63,13 @@ function MonthGrid({
   endDate,
   hoverDate,
   minDate,
+  maxDate,
   activeField,
   onSelectDate,
   onHoverDate,
 }: MonthGridProps) {
   const cells = useMemo(() => buildMonthGrid(year, month), [year, month]);
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localDateKey();
 
   // Preview range while hovering a candidate return date
   const effectiveEnd =
@@ -89,7 +92,7 @@ function MonthGrid({
       <div className="grid grid-cols-7 gap-y-0.5 text-center">
         {cells.map((iso, i) => {
           if (!iso) return <div key={`blank-${i}`} className="h-8" />;
-          const isDisabled = Boolean(minDate && iso < minDate);
+          const isDisabled = Boolean((minDate && iso < minDate) || (maxDate && iso > maxDate));
           const isStart = Boolean(startDate && iso === startDate);
           const isEnd = Boolean(endDate && iso === endDate);
           const isInRange = Boolean(
@@ -419,6 +422,7 @@ interface FlightDateTimePickerProps {
   value: string; // YYYY-MM-DDTHH:mm
   routeStartDate?: string;
   routeEndDate?: string;
+  timeZone?: string | null;
   onChange: (nextIsoDateTime: string) => void;
 }
 
@@ -446,12 +450,13 @@ export function FlightDateTimePicker({
   value,
   routeStartDate,
   routeEndDate,
+  timeZone,
   onChange,
 }: FlightDateTimePickerProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const datePart = value && value.includes('T') ? value.slice(0, 10) : routeStartDate || new Date().toISOString().slice(0, 10);
+  const datePart = value && value.includes('T') ? value.slice(0, 10) : routeStartDate || localDateKey();
   const timePart = value && value.includes('T') ? value.slice(11, 16) : '10:00';
 
   const anchor = parseIsoParts(datePart) || parseIsoParts(routeStartDate || '') || {
@@ -487,9 +492,7 @@ export function FlightDateTimePicker({
     setViewMonth(next.month);
   }
 
-  const outOfRange = Boolean(
-    datePart && ((routeStartDate && datePart < routeStartDate) || (routeEndDate && datePart > routeEndDate))
-  );
+  const outOfRange = stopEtaOutsideRoute(`${datePart}T${timePart}`, routeStartDate, routeEndDate);
 
   return (
     <div ref={containerRef} className="relative">
@@ -505,14 +508,14 @@ export function FlightDateTimePicker({
         <span className="inline-flex items-center gap-1.5 truncate">
           <Clock className="w-3.5 h-3.5 text-[#1B4332] shrink-0" />
           <span className="truncate">
-            {datePart ? `${formatFriendlyDate(datePart)} • ${formatTime12h(timePart)}` : 'Pick Date & Time'}
+            {datePart ? `${formatFriendlyDate(datePart)} • ${formatTime12h(timePart)} (${timeZone || 'time zone not specified'})` : 'Pick Date & Time'}
           </span>
         </span>
       </button>
 
       {outOfRange && (
-        <div className="text-[10px] text-amber-700 font-semibold mt-0.5">
-          Note: ETA date is outside route departure/return dates.
+        <div role="alert" className="text-xs text-amber-800 font-semibold mt-0.5">
+          This ETA is outside the route dates. Pick a date on or after {routeStartDate}{routeEndDate ? ` and on or before ${routeEndDate}` : ''}.
         </div>
       )}
 
@@ -542,9 +545,10 @@ export function FlightDateTimePicker({
             year={viewYear}
             month={viewMonth}
             startDate={datePart}
-            endDate={routeEndDate && routeStartDate ? '' : ''}
+            endDate=""
             hoverDate={null}
             minDate={routeStartDate || undefined}
+            maxDate={routeEndDate || undefined}
             activeField="start"
             onSelectDate={(iso) => onChange(`${iso}T${timePart}`)}
             onHoverDate={() => {}}
