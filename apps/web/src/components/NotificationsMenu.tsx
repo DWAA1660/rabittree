@@ -60,12 +60,14 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onCounts = useRef({ onCountChange, onCountsChange });
   onCounts.current = { onCountChange, onCountsChange };
+  const notePollSuccess = useRef<(() => void) | null>(null);
   const feedRef = useRef<ReturnType<typeof createNotificationRefresh<NotificationsPayload>> | null>(null);
   if (!feedRef.current) {
     feedRef.current = createNotificationRefresh(
       (signal) => apiFetch<NotificationsPayload>('/notifications', { signal, cache: 'no-store', offlineCache: false }),
       (res) => {
         if (!res || !Array.isArray(res.items) || !Number.isFinite(res.unreadCount)) throw new Error('Invalid notification snapshot');
+        notePollSuccess.current?.();
         setData(res);
         onCounts.current.onCountChange?.(res.unreadCount);
         onCounts.current.onCountsChange?.({ total: res.unreadCount, messages: (res.dmUnreadCount || 0) + (res.inquiryUnreadCount || 0) });
@@ -86,6 +88,7 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
       if (!canPoll() || pendingMarkAll.current) return undefined;
       return feed.refresh();
     });
+    notePollSuccess.current = poll.noteSuccess;
     function updatePolling() {
       if (!canPoll()) {
         poll.pause();
@@ -115,6 +118,7 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     }
     return () => {
       active.current = false;
+      notePollSuccess.current = null;
       poll.pause();
       window.clearTimeout(selectedTimer.current);
       feed.cancel();
