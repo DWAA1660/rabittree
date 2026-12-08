@@ -221,6 +221,19 @@ export function createBarnRouter(db: DB): Router {
   router.get('/reports/production', (req: AuthRequest, res) => {
     const uid = req.userId!;
 
+    const parseDate = (value: unknown) => {
+      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+      const date = new Date(`${value}T00:00:00Z`);
+      return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null;
+    };
+    const start = parseDate(req.query.start);
+    const end = parseDate(req.query.end);
+    if ((req.query.start !== undefined && !start) || (req.query.end !== undefined && !end) || (start && end && start > end)) {
+      res.status(400).json({ error: 'Enter a valid reporting date range (YYYY-MM-DD).' });
+      return;
+    }
+    const inPeriod = (date: string) => (!start || date >= start) && (!end || date <= end);
+
     const breeders = db.prepare(`
       SELECT id, prefix, name, tattoo, sex, breed, variety, status
       FROM rabbits
@@ -228,9 +241,12 @@ export function createBarnRouter(db: DB): Router {
       ORDER BY name ASC
     `).all(uid) as any[];
 
-    const litters = db.prepare('SELECT * FROM litters WHERE user_id = ?').all(uid) as any[];
-    const kits = db.prepare('SELECT * FROM kits WHERE user_id = ?').all(uid) as any[];
-    const txs = db.prepare('SELECT * FROM transactions WHERE user_id = ?').all(uid) as any[];
+    const litters = db.prepare('SELECT * FROM litters WHERE user_id = ?').all(uid)
+      .filter((l) => inPeriod(l.kindle_date || l.bred_date));
+    const litterIds = new Set(litters.map((l) => l.id));
+    const kits = db.prepare('SELECT * FROM kits WHERE user_id = ?').all(uid)
+      .filter((k) => litterIds.has(k.litter_id));
+    const txs = db.prepare('SELECT * FROM transactions WHERE user_id = ?').all(uid).filter((tx) => inPeriod(tx.date));
 
     const kitsByLitter = new Map<string, any[]>();
     for (const k of kits) {
@@ -307,6 +323,7 @@ export function createBarnRouter(db: DB): Router {
     const totalKitsBornDead = litters.reduce((s, l) => s + Number(l.born_dead || 0), 0);
 
     res.json({
+      period: { start, end },
       overview: {
         totalLitters: totalLittersCount,
         totalKitsBornAlive,

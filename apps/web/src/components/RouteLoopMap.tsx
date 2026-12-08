@@ -226,6 +226,8 @@ export function RouteLoopMap({
     const map = L.map(el, {
       zoomControl: true,
       scrollWheelZoom: false,
+      // Preserve single-finger page scrolling on touch devices. Zoom controls still work.
+      dragging: !window.matchMedia('(pointer: coarse)').matches,
       attributionControl: true,
     });
     mapRef.current = map;
@@ -319,6 +321,7 @@ export function RouteLoopMap({
       <div
         ref={containerRef}
         className="w-full h-full z-10"
+        style={{ touchAction: 'pan-y' }}
         aria-label={`${title} OpenStreetMap driving route map`}
       />
 

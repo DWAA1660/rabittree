@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Printer, Trophy } from 'lucide-react';
-import { formatCurrency, formatWeight, localDateKey } from '@rabbittree/shared';
+import { addDays, formatCurrency, formatWeight, localDateKey } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
+type ReportPeriod = { start: string; end: string };
+
 interface ProductionReport {
+  period?: { start: string | null; end: string | null };
   overview: {
     totalLitters: number;
     totalKitsBornAlive: number;
@@ -42,12 +45,30 @@ export function ReportsPage() {
   const { settings } = useAuth();
   const [state, setState] = useState<{ status: 'loading' } | { status: 'error' } | { status: 'ready'; report: ProductionReport }>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const [period, setPeriod] = useState<ReportPeriod>({ start: '', end: '' });
+  const [draft, setDraft] = useState(period);
+  const [rangeError, setRangeError] = useState('');
+  const today = localDateKey(undefined, settings?.timeZone ?? undefined);
+
+  function applyPeriod(next: ReportPeriod) {
+    if (next.start && next.end && next.start > next.end) {
+      setRangeError('The start date must come before or match the end date.');
+      return;
+    }
+    setRangeError('');
+    setDraft(next);
+    setPeriod(next);
+    setState({ status: 'loading' });
+  }
   const [sexFilter, setSexFilter] = useState<'all' | 'doe' | 'buck'>('all');
 
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    void apiFetch<ProductionReport>('/reports/production', { signal: controller.signal })
+    const params = new URLSearchParams();
+    if (period.start) params.set('start', period.start);
+    if (period.end) params.set('end', period.end);
+    void apiFetch<ProductionReport>(`/reports/production${params.size ? `?${params}` : ''}`, { signal: controller.signal })
       .then((report) => {
         if (!report?.overview || !report.harvest || !Array.isArray(report.breederLeaderboard) || !Array.isArray(report.herdByBreed)) {
           throw new Error('Invalid production report.');
@@ -61,35 +82,15 @@ export function ReportsPage() {
       cancelled = true;
       controller.abort();
     };
-  }, [attempt]);
+  }, [attempt, period]);
 
-  if (state.status === 'loading') {
-    return <div role="status" className="py-12 text-center text-sm text-stone-500">Generating rabbitry production report…</div>;
-  }
-  if (state.status === 'error') {
-    return (
-      <div className="py-12 text-center space-y-3">
-        <h1 className="text-2xl font-bold">Production Reports</h1>
-        <p role="alert" className="text-sm text-stone-600">Could not load the production report. Check your connection and try again.</p>
-        <button type="button" className="workspace-button" onClick={() => {
-          setState({ status: 'loading' });
-          setAttempt((value) => value + 1);
-        }}>Retry report</button>
-      </div>
-    );
-  }
-  const { report } = state;
-  if (!report.overview.totalLitters && !report.harvest.butcheredCount && !report.herdByBreed.length && !report.breederLeaderboard.length) {
-    return (
-      <div className="py-12 text-center space-y-3">
-        <h1 className="text-2xl font-bold">Production Reports</h1>
-        <p className="text-sm text-stone-600">There is no herd or production data to report yet.</p>
-        <Link to="/rabbits" className="workspace-button">Open herd</Link>
-      </div>
-    );
-  }
-
-  const leaders = report.breederLeaderboard.filter((b) => sexFilter === 'all' || b.sex === sexFilter);
+  const report = state.status === 'ready' ? state.report : null;
+  const activePeriod = report?.period ?? period;
+  const periodLabel = activePeriod.start && activePeriod.end
+    ? `${activePeriod.start} through ${activePeriod.end}`
+    : activePeriod.start ? `From ${activePeriod.start}` : activePeriod.end ? `Through ${activePeriod.end}` : 'All dates';
+  const leaders = report?.breederLeaderboard.filter((b) => sexFilter === 'all' || b.sex === sexFilter) ?? [];
+  const noProduction = report && !report.overview.totalLitters && !report.breederLeaderboard.length;
 
   return (
     <div className="space-y-6">
@@ -101,18 +102,52 @@ export function ReportsPage() {
           </p>
         </div>
         <button
+          type="button"
+          disabled={!report}
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer self-start"
+          className="disabled:opacity-50 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer self-start"
         >
           <Printer className="w-4 h-4" /> Print Barn Report
         </button>
       </div>
 
+      <form onSubmit={(event) => { event.preventDefault(); applyPeriod({ ...draft }); }} className="no-print rounded-2xl border border-stone-200 bg-white p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <strong className="mr-2 text-sm">Reporting period</strong>
+          <button type="button" className="workspace-button" onClick={() => applyPeriod({ start: '', end: '' })}>All dates</button>
+          <button type="button" className="workspace-button" onClick={() => applyPeriod({ start: addDays(today, -29), end: today })}>Last 30 days</button>
+          <button type="button" className="workspace-button" onClick={() => applyPeriod({ start: `${today.slice(0, 4)}-01-01`, end: today })}>This year</button>
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-sm font-medium">Start date
+            <input type="date" value={draft.start} aria-invalid={Boolean(rangeError)} aria-describedby={rangeError ? 'report-range-error' : undefined}
+              onChange={(event) => { setDraft({ ...draft, start: event.target.value }); setRangeError(''); }} className="block rounded-lg border border-stone-300 px-2 py-1.5" />
+          </label>
+          <label className="text-sm font-medium">End date
+            <input type="date" value={draft.end} aria-invalid={Boolean(rangeError)} aria-describedby={rangeError ? 'report-range-error' : undefined}
+              onChange={(event) => { setDraft({ ...draft, end: event.target.value }); setRangeError(''); }} className="block rounded-lg border border-stone-300 px-2 py-1.5" />
+          </label>
+          <button type="submit" className="workspace-button">Apply dates</button>
+        </div>
+        {rangeError && <p id="report-range-error" role="alert" className="text-sm text-red-700">{rangeError}</p>}
+      </form>
+      <p className="no-print text-sm font-semibold">Active range: {periodLabel}</p>
+      {state.status === 'loading' && <p role="status" className="text-sm text-stone-600">Generating rabbitry production report…</p>}
+      {state.status === 'error' && (
+        <div className="space-y-2">
+          <p role="alert" className="text-sm text-red-700">Could not load the production report. Check your connection and try again.</p>
+          <button type="button" className="workspace-button" onClick={() => { setState({ status: 'loading' }); setAttempt((value) => value + 1); }}>Retry report</button>
+        </div>
+      )}
+      {report && <>
       {/* Print Header */}
       <div className="hidden print:block border-b-2 border-[#1B4332] pb-2">
         <div className="text-xl font-bold">{settings?.name} — Production &amp; Harvest Summary Report</div>
-        <div className="text-xs text-stone-600">Generated {localDateKey(undefined, settings?.timeZone ?? undefined)}</div>
+        <div className="text-xs text-stone-600">Reporting period: {periodLabel} • Generated {today}</div>
       </div>
+
+      {noProduction && <p className="text-sm text-stone-600">No production records in this period. <Link to="/rabbits" className="underline">Open herd</Link></p>}
+      <p className="text-xs text-stone-600">Litters are grouped by kindling date, or breeding date if not kindled. Harvest, survival, and weight use the latest results for those litters. Net ROI uses transactions dated in the period.</p>
 
       {/* Top Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -225,7 +260,7 @@ export function ReportsPage() {
       {/* Herd Composition by Breed */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
         <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-          <BarChart3 className="w-4 h-4 text-[#1B4332]" /> Active Herd Composition by Breed
+          <BarChart3 className="w-4 h-4 text-[#1B4332]" /> Current Herd Composition by Breed (not date-filtered)
         </div>
         {report.herdByBreed.length === 0 ? (
           <p className="text-sm text-stone-500">No active rabbits in herd yet.</p>
@@ -245,6 +280,7 @@ export function ReportsPage() {
           </div>
         )}
       </div>
+      </>}
     </div>
   );
 }

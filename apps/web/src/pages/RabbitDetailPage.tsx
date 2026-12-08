@@ -1672,7 +1672,6 @@ export function RabbitDetailPage() {
       {showTransferModal && (
         <SellTransferModal
           rabbit={rabbit}
-          photosCount={photos.length}
           onClose={() => setShowTransferModal(false)}
           onCreated={() => load()}
         />

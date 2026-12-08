@@ -105,6 +105,19 @@ describe('RabbitTree API acknowledgements', () => {
     }
   });
 
+  it('does not read or overwrite offline cache when a fresh preview is required', async () => {
+    const path = '/rabbits/fixture/photos';
+    fetchMock.mockResolvedValueOnce(json([]));
+    await expect(apiFetch(path)).resolves.toEqual([]);
+    fetchMock.mockResolvedValueOnce(json([{ id: 'fresh-photo' }]));
+    await expect(apiFetch(path, { cache: 'no-store' })).resolves.toEqual([{ id: 'fresh-photo' }]);
+    expect(fetchMock.mock.calls[1][1].cache).toBe('no-store');
+    fetchMock.mockRejectedValueOnce(new TypeError('Preview unavailable'));
+    await expect(apiFetch(path, { cache: 'no-store' })).rejects.toThrow('Preview unavailable');
+    fetchMock.mockRejectedValueOnce(new TypeError('Still offline'));
+    await expect(apiFetch(path)).resolves.toEqual([]);
+  });
+
   it('retransmits the original key after the first response is lost and confirms the saved change', async () => {
     let firstKey: string | null = null;
     fetchMock.mockImplementationOnce((_url, options: RequestInit) => {
