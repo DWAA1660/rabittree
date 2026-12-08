@@ -1,8 +1,14 @@
 import { Router } from 'express';
-import { addDays, checkLitterDates, LITTER_DATE_FIELDS, LITTER_DATE_LABELS, localDateKey, type LitterDates, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupCavyVariety, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
+import { addDays, checkLitterDates, LITTER_DATE_FIELDS, LITTER_DATE_LABELS, localDateKey, type LitterDates, type LitterLog, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupCavyVariety, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapKit, mapKitWeight, mapLitter, mapRabbit } from '../mappers.js';
+
+function kitAgeDays(recordedAt: string, biologicalBirth: string | null | undefined): number | null {
+  if (!biologicalBirth) return null;
+  const elapsed = new Date(recordedAt).getTime() - new Date(biologicalBirth).getTime();
+  return Number.isFinite(elapsed) ? Math.max(0, Math.round(elapsed / 86400000)) : null;
+}
 
 export function createLittersRouter(db: DB): Router {
   const router = Router();
@@ -169,7 +175,7 @@ export function createLittersRouter(db: DB): Router {
     });
 
     const tasks = db.prepare('SELECT * FROM tasks WHERE litter_id = ? AND user_id = ? ORDER BY due_date ASC').all(litter.id, uid);
-    const logs = db.prepare('SELECT * FROM litter_logs WHERE litter_id = ? AND user_id = ? ORDER BY event_date DESC, created_at DESC').all(litter.id, uid).map((r: any) => ({
+    const logs: LitterLog[] = db.prepare('SELECT * FROM litter_logs WHERE litter_id = ? AND user_id = ? ORDER BY event_date DESC, created_at DESC').all(litter.id, uid).map((r: any) => ({
       id: r.id,
       litterId: r.litter_id,
       userId: r.user_id,
@@ -179,6 +185,29 @@ export function createLittersRouter(db: DB): Router {
       notes: r.notes || '',
       createdAt: r.created_at,
     }));
+
+    const fosterHistory = db.prepare(`
+      SELECT * FROM kit_foster_moves
+      WHERE user_id = ? AND (source_litter_id = ? OR destination_litter_id = ?)
+    `).all(uid, litter.id, litter.id);
+    for (const move of fosterHistory) {
+      const outgoing = move.source_litter_id === litter.id;
+      logs.push({
+        id: move.id,
+        litterId: litter.id,
+        userId: uid,
+        eventType: 'fostered',
+        eventDate: move.fostered_on,
+        title: outgoing ? `${move.kit_name} fostered to ${move.destination_code}` : `${move.kit_name} fostered from ${move.source_code}`,
+        notes: move.notes,
+        createdAt: move.created_at,
+        fosterMove: {
+          kitId: move.kit_id, sourceLitterId: move.source_litter_id, destinationLitterId: move.destination_litter_id,
+          sourceCode: move.source_code, destinationCode: move.destination_code,
+        },
+      });
+    }
+    logs.sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt));
 
     const financials = db.prepare(`
       SELECT
@@ -230,31 +259,46 @@ export function createLittersRouter(db: DB): Router {
       return;
     }
     const recordedAt = String(req.body?.recordedAt || new Date().toISOString().slice(0, 10));
-    const notes = String(req.body?.notes || 'Batch litter weigh-in');
+    const notes = String(req.body?.notes || 'Batch litter weigh-in').slice(0, 2000);
     const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
-
-    let ageDays: number | null = null;
-    if (litter.kindle_date) {
-      const diffMs = new Date(recordedAt).getTime() - new Date(litter.kindle_date).getTime();
-      ageDays = Math.max(0, Math.round(diffMs / 86400000));
+    if (checkLitterDates({ bredDate: recordedAt }).invalid.bredDate || !entries.length || entries.length > 250) {
+      res.status(400).json({ error: 'Enter a valid weigh-in date and between 1 and 250 kits.' });
+      return;
     }
 
+    const findKit = db.prepare(`
+      SELECT k.id, birth.kindle_date FROM kits k JOIN litters birth ON birth.id = COALESCE(k.biological_litter_id, k.litter_id)
+      WHERE k.id = ? AND k.litter_id = ? AND k.user_id = ? AND k.status != 'died'
+    `);
+    const batch: Array<{ id: string; grams: number; ageDays: number | null }> = [];
+    const ids = new Set<string>();
+    for (const item of entries) {
+      const grams = item?.weightGrams;
+      if (typeof item?.kitId !== 'string' || typeof grams !== 'number' || !Number.isFinite(grams) || grams <= 0 || ids.has(item.kitId)) {
+        res.status(400).json({ error: 'Enter one positive weight for each selected kit.' });
+        return;
+      }
+      const kit = findKit.get(item.kitId, litter.id, uid);
+      if (!kit) {
+        res.status(409).json({ error: 'One or more kits are no longer available in this litter. Nothing was recorded.' });
+        return;
+      }
+      ids.add(kit.id);
+      batch.push({ id: kit.id, grams, ageDays: kitAgeDays(recordedAt, kit.kindle_date) });
+    }
     const insertWeight = db.prepare(
       'INSERT INTO kit_weight_logs (id, kit_id, weight_grams, age_days, recorded_at, notes) VALUES (?, ?, ?, ?, ?, ?)'
     );
     const updateKitStmt = db.prepare('UPDATE kits SET current_weight_grams = ?, updated_at = ? WHERE id = ? AND litter_id = ? AND user_id = ?');
     const now = new Date().toISOString();
-    let loggedCount = 0;
+    db.transaction(() => {
+      for (const kit of batch) {
+        insertWeight.run(newId('kwg'), kit.id, kit.grams, kit.ageDays, recordedAt, notes);
+        updateKitStmt.run(kit.grams, now, kit.id, litter.id, uid);
+      }
+    })();
 
-    for (const item of entries) {
-      const grams = Number(item?.weightGrams);
-      if (!item?.kitId || !grams || grams <= 0) continue;
-      insertWeight.run(newId('kwg'), item.kitId, grams, ageDays, recordedAt, notes);
-      updateKitStmt.run(grams, now, item.kitId, litter.id, uid);
-      loggedCount += 1;
-    }
-
-    res.status(201).json({ loggedCount, ageDays });
+    res.status(201).json({ loggedCount: batch.length, ageDays: kitAgeDays(recordedAt, litter.kindle_date) });
   });
 
   // Litter Milestone / Observation Journal CRUD
@@ -344,6 +388,18 @@ export function createLittersRouter(db: DB): Router {
     }
 
     const d = parsed.data;
+    if (d.fosteredIn !== undefined || d.fosteredOut !== undefined) {
+      const recorded = db.prepare(`
+        SELECT COUNT(CASE WHEN destination_litter_id = ? THEN 1 END) AS received,
+               COUNT(CASE WHEN source_litter_id = ? THEN 1 END) AS sent
+        FROM kit_foster_moves WHERE user_id = ? AND (source_litter_id = ? OR destination_litter_id = ?)
+      `).get(existing.id, existing.id, uid, existing.id, existing.id);
+      if ((d.fosteredIn !== undefined && d.fosteredIn < recorded.received) ||
+          (d.fosteredOut !== undefined && d.fosteredOut < recorded.sent)) {
+        res.status(400).json({ error: 'Foster counts cannot be less than the transfers recorded in the journal.' });
+        return;
+      }
+    }
     const original: LitterDates = {
       bredDate: existing.bred_date, palpationDate: existing.palpation_date, expectedDueDate: existing.expected_due_date,
       kindleDate: existing.kindle_date, weanDate: existing.wean_date,
@@ -429,7 +485,7 @@ export function createLittersRouter(db: DB): Router {
       const targetAlive = d.bornAlive ?? existing.born_alive;
       const offspringWord = existing.species === 'cavy' ? 'Pup' : 'Kit';
       if (d.autoGenerateKits && targetAlive > 0) {
-        const currentKitsCount = (db.prepare('SELECT COUNT(*) as c FROM kits WHERE litter_id = ?').get(existing.id) as { c: number }).c;
+        const currentKitsCount = (db.prepare('SELECT COUNT(*) as c FROM kits WHERE COALESCE(biological_litter_id, litter_id) = ?').get(existing.id) as { c: number }).c;
         if (currentKitsCount < targetAlive) {
           const insertKit = db.prepare(`
             INSERT INTO kits (id, litter_id, user_id, name, tattoo, sex, variety, genotype, status, notes, created_at, updated_at)
@@ -458,14 +514,92 @@ export function createLittersRouter(db: DB): Router {
     res.json(mapLitter(updated));
   });
 
-  // Delete litter
+  // A foster home cannot be deleted while it holds another litter's biological kit;
+  // likewise, do not remove the only source of a fostered-out kit's ancestry.
   router.delete('/litters/:id', (req: AuthRequest, res) => {
+    const related = db.prepare(`
+      SELECT id FROM kits WHERE user_id = ? AND biological_litter_id <> litter_id
+        AND (biological_litter_id = ? OR litter_id = ?) LIMIT 1
+    `).get(req.userId, req.params.id, req.params.id);
+    if (related) {
+      res.status(409).json({ error: 'This litter has a kit fostered across litters. Keep or archive the litter instead.' });
+      return;
+    }
     const info = db.prepare('DELETE FROM litters WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
     if (info.changes === 0) {
       res.status(404).json({ error: 'Litter not found' });
       return;
     }
     res.json({ ok: true });
+  });
+
+  // Physical placement changes; pedigree and kit ID do not.
+  router.post('/litters/:id/foster', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const sourceId = String(req.params.id);
+    const { kitId, destinationLitterId, operationId, fosteredOn, notes = '' } = req.body || {};
+    if (typeof kitId !== 'string' || typeof destinationLitterId !== 'string' || destinationLitterId === sourceId ||
+        typeof operationId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(operationId) ||
+        typeof fosteredOn !== 'string' || checkLitterDates({ bredDate: fosteredOn }).invalid.bredDate ||
+        typeof notes !== 'string' || notes.trim().length > 1000) {
+      res.status(400).json({ error: 'Choose a kit, a different litter, and a valid foster date.' });
+      return;
+    }
+
+    const lookup = db.prepare('SELECT * FROM kit_foster_moves WHERE user_id = ? AND operation_id = ?');
+    const previous = lookup.get(uid, operationId);
+    if (previous) {
+      if (previous.kit_id !== kitId || previous.source_litter_id !== sourceId ||
+          previous.destination_litter_id !== destinationLitterId ||
+          previous.fostered_on !== fosteredOn || previous.notes !== notes.trim()) {
+        res.status(409).json({ error: 'This foster request has already been used.' });
+        return;
+      }
+      res.json({ moveId: previous.id, destinationLitterId });
+      return;
+    }
+
+    const litterById = db.prepare('SELECT * FROM litters WHERE id = ? AND user_id = ?');
+    const source = litterById.get(sourceId, uid);
+    const destination = litterById.get(destinationLitterId, uid);
+    const kit = db.prepare('SELECT * FROM kits WHERE id = ? AND user_id = ?').get(kitId, uid);
+    if (!source || !destination || !kit) {
+      res.status(404).json({ error: 'The kit or litter was not found.' });
+      return;
+    }
+    if (kit.litter_id !== sourceId || kit.promoted_rabbit_id || !['growing', 'kept', 'for_sale', 'fostered'].includes(kit.status)) {
+      res.status(409).json({ error: 'This kit is no longer available to foster from this litter.' });
+      return;
+    }
+    const natal = kit.biological_litter_id ? litterById.get(kit.biological_litter_id, uid) : source;
+    if (!natal || source.species !== destination.species || !['kindled', 'weaned'].includes(destination.status) ||
+        !destination.kindle_date || !natal.kindle_date) {
+      res.status(400).json({ error: 'Choose a litter of the same species with a recorded birth date. The kit also needs a recorded birth date.' });
+      return;
+    }
+    if (fosteredOn < natal.kindle_date || fosteredOn < destination.kindle_date) {
+      res.status(400).json({ error: 'The foster date cannot be before either recorded birth date.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const moveId = newId('fmove');
+    db.transaction(() => {
+      db.prepare(`
+        UPDATE kits SET litter_id = ?, biological_litter_id = ?, status = ?, updated_at = ?
+        WHERE id = ? AND litter_id = ? AND user_id = ?
+      `).run(destination.id, natal.id, kit.status === 'fostered' ? 'growing' : kit.status, now, kit.id, source.id, uid);
+      db.prepare('UPDATE litters SET fostered_out = fostered_out + 1, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(now, source.id, uid);
+      db.prepare('UPDATE litters SET fostered_in = fostered_in + 1, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(now, destination.id, uid);
+      db.prepare(`
+        INSERT INTO kit_foster_moves (id, user_id, kit_id, source_litter_id, destination_litter_id, source_code,
+          destination_code, kit_name, fostered_on, notes, operation_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(moveId, uid, kit.id, source.id, destination.id, source.code, destination.code,
+        kit.name || 'Kit', fosteredOn, notes.trim(), operationId, now);
+    })();
+    res.status(201).json({ moveId, destinationLitterId });
   });
 
   // Add individual kit to a litter
@@ -577,13 +711,9 @@ export function createLittersRouter(db: DB): Router {
       return;
     }
     const recordedAt = String(req.body?.recordedAt || new Date().toISOString().slice(0, 10));
-    const litter = db.prepare('SELECT kindle_date FROM litters WHERE id = ?').get(kit.litter_id) as any;
+    const litter = db.prepare('SELECT kindle_date FROM litters WHERE id = ?').get(kit.biological_litter_id || kit.litter_id) as any;
 
-    let ageDays: number | null = null;
-    if (litter?.kindle_date) {
-      const diffMs = new Date(recordedAt).getTime() - new Date(litter.kindle_date).getTime();
-      ageDays = Math.max(0, Math.round(diffMs / 86400000));
-    }
+    const ageDays = kitAgeDays(recordedAt, litter?.kindle_date);
 
     const id = newId('kwg');
     db.prepare('INSERT INTO kit_weight_logs (id, kit_id, weight_grams, age_days, recorded_at, notes) VALUES (?, ?, ?, ?, ?, ?)')
@@ -612,14 +742,15 @@ export function createLittersRouter(db: DB): Router {
       }
     }
 
-    const litter = db.prepare('SELECT * FROM litters WHERE id = ?').get(kit.litter_id) as any;
+    const litter = db.prepare('SELECT * FROM litters WHERE id = ? AND user_id = ?').get(kit.biological_litter_id || kit.litter_id, uid);
+    const home = kit.biological_litter_id ? db.prepare('SELECT cage FROM litters WHERE id = ? AND user_id = ?').get(kit.litter_id, uid) : litter;
     const settings = db.prepare('SELECT prefix FROM rabbitry_settings WHERE user_id = ?').get(uid) as any;
     const now = new Date().toISOString();
     const rabbitId = newId('rab');
 
     const name = String(req.body?.name || kit.name || `Kit ${kit.tattoo || ''}`).trim();
     const status = req.body?.status || 'junior';
-    const cage = String(req.body?.cage || litter?.cage || '');
+    const cage = String(req.body?.cage || home?.cage || '');
     const species = litter?.species === 'cavy' ? 'cavy' : 'rabbit';
     const rawVariety = String(req.body?.variety ?? kit.variety ?? '').trim();
     const matchedVariety = rawVariety

@@ -12,7 +12,7 @@ import { createRabbitsRouter } from './routes/rabbits.js';
 import { createLittersRouter } from './routes/litters.js';
 import { createTasksRouter } from './routes/tasks.js';
 import { createHealthRouter } from './routes/health.js';
-import { createShowsRouter } from './routes/shows.js';
+import { createPublicShowsRouter, createShowsRouter } from './routes/shows.js';
 import { createFinancesRouter } from './routes/finances.js';
 import { createCommunityRouter } from './routes/community.js';
 import { createDeliveriesRouter } from './routes/deliveries.js';
@@ -59,6 +59,7 @@ export function createApp(db: DB, authOptions?: AuthRouterOptions): express.Expr
 
   // Public unauthenticated endpoints (Shared pedigrees, Public showcase, iCal feed)
   app.use('/api/v1', createPublicRouter(db));
+  app.use('/api/v1', createPublicShowsRouter(db));
   app.use('/api/v1', createTransfersRouter(db));
 
   // Auth endpoints

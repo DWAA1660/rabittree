@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { DEFAULT_SANITATION_INTERVAL_DAYS, isSanitationDate, isSanitationInterval, type BarnCage, type InventoryItem } from '@rabbittree/shared';
+import { DEFAULT_SANITATION_INTERVAL_DAYS, isSanitationDate, isSanitationInterval, type BarnCage, type InventoryItem, type InventoryAdjustment } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
 
@@ -19,7 +19,42 @@ function mapCage(row: any): BarnCage {
   };
 }
 
-function mapInventory(row: any): InventoryItem {
+const INVENTORY_UNDO_MS = 30_000;
+
+interface InventoryAdjustmentRow {
+  id: string;
+  item_id: string;
+  quantity_before: number;
+  quantity_after: number;
+  unit: string;
+  kind: 'use' | 'restock' | 'manual' | 'undo';
+  reason: string;
+  restocked_before: string | null;
+  restocked_after: string | null;
+  undo_of: string | null;
+  created_at: string;
+}
+
+function adjustmentUndoDeadline(row: InventoryAdjustmentRow): number | null {
+  return row.kind === 'restock' || row.kind === 'use' ? Date.parse(row.created_at) + INVENTORY_UNDO_MS : null;
+}
+
+function mapInventory(row: any, recent: InventoryAdjustmentRow[] = []): InventoryItem {
+  const recentAdjustments: InventoryAdjustment[] = recent.map((event, index) => {
+    const deadline = index === 0 && row.quantity === event.quantity_after && row.unit === event.unit
+      ? adjustmentUndoDeadline(event) : null;
+    return {
+      id: event.id,
+      quantityBefore: event.quantity_before,
+      quantityAfter: event.quantity_after,
+      delta: event.quantity_after - event.quantity_before,
+      unit: event.unit,
+      reason: event.reason,
+      createdAt: event.created_at,
+      undoOf: event.undo_of,
+      undoUntil: deadline && deadline >= Date.now() ? new Date(deadline).toISOString() : null,
+    };
+  });
   return {
     id: row.id,
     userId: row.user_id,
@@ -31,6 +66,7 @@ function mapInventory(row: any): InventoryItem {
     unitCostCents: row.unit_cost_cents !== null && row.unit_cost_cents !== undefined ? Number(row.unit_cost_cents) : null,
     supplier: row.supplier || '',
     lastRestockedAt: row.last_restocked_at || null,
+    recentAdjustments,
     notes: row.notes || '',
     createdAt: row.created_at,
   };
@@ -163,11 +199,44 @@ export function createBarnRouter(db: DB): Router {
   });
 
   // --- FEED, HAY & SUPPLY INVENTORY ---
+  function recentInventoryAdjustments(uid: string, itemId: string): InventoryAdjustmentRow[] {
+    return db.prepare(`
+      SELECT * FROM inventory_adjustments WHERE user_id = ? AND item_id = ?
+      ORDER BY created_at DESC, rowid DESC LIMIT 8
+    `).all(uid, itemId) as InventoryAdjustmentRow[];
+  }
+
+  function recordInventoryAdjustment(data: {
+    item: { id: string; user_id: string; quantity: number; last_restocked_at: string | null };
+    nextQty: number; unit: string; restockedAt: string | null; reason: string;
+    kind: InventoryAdjustmentRow['kind']; undoOf?: string; now: string;
+  }) {
+    db.prepare(`
+      INSERT INTO inventory_adjustments (
+        id, item_id, user_id, quantity_before, quantity_after, unit,
+        kind, reason, restocked_before, restocked_after, undo_of, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(newId('iad'), data.item.id, data.item.user_id, data.item.quantity, data.nextQty, data.unit,
+      data.kind, data.reason, data.item.last_restocked_at, data.restockedAt, data.undoOf || null, data.now);
+  }
+
   router.get('/barn/inventory', (req: AuthRequest, res) => {
     const rows = db
       .prepare('SELECT * FROM inventory_items WHERE user_id = ? ORDER BY (quantity <= reorder_level) DESC, category ASC, name ASC')
       .all(req.userId);
-    res.json(rows.map(mapInventory));
+    const recent = db.prepare(`
+      SELECT * FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY created_at DESC, rowid DESC) AS recency
+        FROM inventory_adjustments WHERE user_id = ?
+      ) WHERE recency <= 8 ORDER BY item_id, recency
+    `).all(req.userId) as InventoryAdjustmentRow[];
+    const byItem = new Map<string, InventoryAdjustmentRow[]>();
+    for (const event of recent) {
+      const entries = byItem.get(event.item_id) || [];
+      entries.push(event);
+      byItem.set(event.item_id, entries);
+    }
+    res.json(rows.map((row) => mapInventory(row, byItem.get(row.id))));
   });
 
   router.post('/barn/inventory', (req: AuthRequest, res) => {
@@ -209,39 +278,99 @@ export function createBarnRouter(db: DB): Router {
       return;
     }
     const b = req.body || {};
-    const nextQty =
-      b.delta !== undefined
-        ? Math.max(0, Number(existing.quantity || 0) + Number(b.delta))
-        : b.quantity !== undefined
-          ? Math.max(0, Number(b.quantity))
-          : existing.quantity;
+    const now = new Date().toISOString();
+    const respond = () => res.json(mapInventory(
+      db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existing.id),
+      recentInventoryAdjustments(uid, existing.id),
+    ));
 
-    const restockedAt =
-      b.lastRestockedAt !== undefined
-        ? b.lastRestockedAt
-        : Number(nextQty) > Number(existing.quantity)
-          ? new Date().toISOString().slice(0, 10)
-          : existing.last_restocked_at;
+    // The existing durable outbox may wrap this PUT in its own transaction.
+    const withAdjustment = (write: () => void) => {
+      db.exec('SAVEPOINT inventory_adjustment');
+      try {
+        write();
+        db.exec('RELEASE inventory_adjustment');
+      } catch (error) {
+        db.exec('ROLLBACK TO inventory_adjustment; RELEASE inventory_adjustment');
+        throw error;
+      }
+    };
 
-    db.prepare(`
-      UPDATE inventory_items SET
-        name = ?, category = ?, quantity = ?, unit = ?, reorder_level = ?,
-        unit_cost_cents = ?, supplier = ?, last_restocked_at = ?, notes = ?
-      WHERE id = ? AND user_id = ?
-    `).run(
-      b.name ?? existing.name,
-      b.category ?? existing.category,
-      nextQty,
-      b.unit ?? existing.unit,
-      b.reorderLevel !== undefined ? Number(b.reorderLevel) : existing.reorder_level,
-      b.unitCostCents !== undefined ? b.unitCostCents : existing.unit_cost_cents,
-      b.supplier ?? existing.supplier,
-      restockedAt,
-      b.notes ?? existing.notes,
-      existing.id,
-      uid
-    );
-    res.json(mapInventory(db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(existing.id)));
+    if (b.undoAdjustmentId !== undefined) {
+      if (typeof b.undoAdjustmentId !== 'string' || Object.keys(b).length !== 1) {
+        res.status(400).json({ error: 'Undo must identify one inventory adjustment.' });
+        return;
+      }
+      const [latest] = recentInventoryAdjustments(uid, existing.id);
+      const deadline = latest && adjustmentUndoDeadline(latest);
+      if (!latest || latest.id !== b.undoAdjustmentId || !deadline || Date.now() > deadline ||
+          existing.quantity !== latest.quantity_after || existing.unit !== latest.unit) {
+        res.status(409).json({ error: 'This adjustment can no longer be undone. You can correct the quantity manually.' });
+        return;
+      }
+      const restockedAt = existing.last_restocked_at === latest.restocked_after
+        ? latest.restocked_before : existing.last_restocked_at;
+      withAdjustment(() => {
+        db.prepare('UPDATE inventory_items SET quantity = ?, last_restocked_at = ? WHERE id = ? AND user_id = ?')
+          .run(latest.quantity_before, restockedAt, existing.id, uid);
+        recordInventoryAdjustment({
+          item: existing, nextQty: latest.quantity_before, unit: existing.unit, restockedAt,
+          kind: 'undo', reason: `Undo: ${latest.reason}`, undoOf: latest.id, now,
+        });
+      });
+      respond();
+      return;
+    }
+
+    if ((b.delta !== undefined && (typeof b.delta !== 'number' || !Number.isFinite(b.delta))) ||
+        (b.quantity !== undefined && (typeof b.quantity !== 'number' || !Number.isFinite(b.quantity))) ||
+        (b.delta !== undefined && b.quantity !== undefined)) {
+      res.status(400).json({ error: 'Enter a valid inventory quantity or adjustment.' });
+      return;
+    }
+    if (b.adjustmentReason !== undefined && (typeof b.adjustmentReason !== 'string' || b.adjustmentReason.trim().length > 100)) {
+      res.status(400).json({ error: 'Inventory adjustment reasons are limited to 100 characters.' });
+      return;
+    }
+    const nextQty = b.delta !== undefined ? Math.max(0, existing.quantity + b.delta)
+      : b.quantity !== undefined ? Math.max(0, b.quantity) : existing.quantity;
+    if (!Number.isFinite(nextQty)) {
+      res.status(400).json({ error: 'The resulting quantity is too large.' });
+      return;
+    }
+    const restockedAt = b.lastRestockedAt !== undefined ? b.lastRestockedAt
+      : nextQty > existing.quantity ? now.slice(0, 10) : existing.last_restocked_at;
+    const unit = b.unit ?? existing.unit;
+    const isQuickTap = (b.delta === 1 || b.delta === -1) &&
+      Object.keys(b).every((key) => key === 'delta' || key === 'adjustmentReason');
+    const kind = isQuickTap ? (b.delta > 0 ? 'restock' : 'use') : 'manual';
+    const reason = b.adjustmentReason?.trim() ||
+      (kind === 'restock' ? 'Restocked' : kind === 'use' ? 'Used supplies' : 'Manual quantity correction');
+
+    withAdjustment(() => {
+      db.prepare(`
+        UPDATE inventory_items SET
+          name = ?, category = ?, quantity = ?, unit = ?, reorder_level = ?,
+          unit_cost_cents = ?, supplier = ?, last_restocked_at = ?, notes = ?
+        WHERE id = ? AND user_id = ?
+      `).run(
+        b.name ?? existing.name,
+        b.category ?? existing.category,
+        nextQty,
+        unit,
+        b.reorderLevel !== undefined ? Number(b.reorderLevel) : existing.reorder_level,
+        b.unitCostCents !== undefined ? b.unitCostCents : existing.unit_cost_cents,
+        b.supplier ?? existing.supplier,
+        restockedAt,
+        b.notes ?? existing.notes,
+        existing.id,
+        uid
+      );
+      if (nextQty !== existing.quantity) recordInventoryAdjustment({
+        item: existing, nextQty, unit, restockedAt, reason, kind, now,
+      });
+    });
+    respond();
   });
 
   router.delete('/barn/inventory/:id', (req: AuthRequest, res) => {

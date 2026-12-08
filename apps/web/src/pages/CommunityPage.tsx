@@ -46,6 +46,7 @@ import { apiFetch, apiUrl } from '../lib/api';
 import { communityDraftKey, decodeCommunityDraft, decodeMessageDraft, EMPTY_POST, useComposerDraft, type CommunityDraft } from '../lib/communityDrafts';
 import { useAuth } from '../context/AuthContext';
 import { triggerNotificationsRefresh } from '../components/NotificationsMenu';
+import { CommunitySafety, type SafetyTarget } from '../components/CommunitySafety';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { ShowsPage } from './ShowsPage';
 
@@ -211,6 +212,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     avatarUrl?: string | null;
   } | null>(null);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
+  const [communicationBlocked, setCommunicationBlocked] = useState(false);
+  const [safetyTarget, setSafetyTarget] = useState<SafetyTarget | 'manage' | null>(null);
   const messageComposer = useComposerDraft(messageKey, '', decodeMessageDraft);
   const msgDraft = messageComposer.value;
   const [listingPreview, setAttachedListing] = useState<MessageListingAttachment | null>(null);
@@ -292,10 +295,11 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
 
   async function loadThreadMessages(otherUserId: string) {
     if (!otherUserId) return;
-    const res = await apiFetch<{ partner: any; messages: DirectMessage[] }>(`/community/messages/${otherUserId}`);
+    const res = await apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${otherUserId}`);
     if (activePartnerRef.current !== otherUserId) return;
     setActivePartner(res.partner);
     setMessages(res.messages);
+    setCommunicationBlocked(Boolean(res.communicationBlocked));
     void loadThreadsAndInquiries().catch(() => {});
     triggerNotificationsRefresh();
   }
@@ -306,11 +310,12 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
       if (!navigator.onLine) return;
       void loadThreadsAndInquiries().catch(() => {});
       if (activePartnerId) {
-        apiFetch<{ partner: any; messages: DirectMessage[] }>(`/community/messages/${activePartnerId}`)
+        apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${activePartnerId}`)
           .then((res) => {
             if (activePartnerRef.current !== activePartnerId) return;
             setActivePartner(res.partner);
             setMessages(res.messages);
+            setCommunicationBlocked(Boolean(res.communicationBlocked));
           })
           .catch(() => {});
       }
@@ -503,7 +508,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!messageKey || !msgDraft.trim() || sendingRef.current || (listingId && !attachedListing)) return;
+    if (communicationBlocked || !messageKey || !msgDraft.trim() || sendingRef.current || (listingId && !attachedListing)) return;
     const scope = messageKey;
     setMessageError(undefined);
     if (!navigator.onLine) {
@@ -604,6 +609,13 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[#1C241E]">{defaultTab === 'messages' ? 'Messages' : 'Community'}</h1>
+          <button type="button" className="workspace-button mt-2" onClick={() => setSafetyTarget('manage')}>Community safety</button>
+          {safetyTarget && <CommunitySafety target={safetyTarget} onClose={() => setSafetyTarget(null)} onChanged={() => {
+            void loadFeed().catch(() => {});
+            void loadThreadsAndInquiries().catch(() => {});
+            if (activePartnerId) void loadThreadMessages(activePartnerId).catch(() => {});
+            triggerNotificationsRefresh();
+          }} />}
           <p className="text-sm text-stone-600">
             Profiles, Breed Groups, barn updates, breeder connections, and messaging. Looking to buy or list rabbits? Visit the{' '}
             <Link to="/marketplace" className="font-bold text-[#1B4332] hover:underline">
@@ -1142,6 +1154,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                               >
                                 <MessageSquare className="w-3.5 h-3.5" />
                               </button>
+                              <button type="button" className="workspace-button" aria-label={`Safety controls for ${post.authorRabbitryName}'s post`}
+                                onClick={() => setSafetyTarget({ kind: 'post', targetId: post.id, userId: post.userId, name: post.authorRabbitryName })}>Safety</button>
                             </>
                           ) : (
                             <>
@@ -1561,6 +1575,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           {activePartner.ownerName} {activePartner.location ? `• ${activePartner.location}` : ''}
                         </div>
                       </div>
+                      <button type="button" className="workspace-button ml-auto" aria-label="Conversation safety controls"
+                        onClick={() => setSafetyTarget({ kind: 'conversation', targetId: activePartnerId, userId: activePartnerId, name: activePartner.rabbitryName })}>Safety</button>
                     </div>
 
                     {/* Pinned Marketplace Listing Context Banner (Facebook Marketplace style!) */}
@@ -1740,7 +1756,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                       )}
                     </div>
 
-                    <form onSubmit={handleSendMessage} className="p-3 border-t border-stone-200 space-y-2">
+                    {communicationBlocked ? (
+                      <p className="border-t border-stone-200 p-3 text-sm text-stone-600">You can view past messages, but sending is unavailable in this conversation.</p>
+                    ) : <form onSubmit={handleSendMessage} className="p-3 border-t border-stone-200 space-y-2">
                       {listingId && !attachedListing && (
                         <p role="status" className="text-xs text-stone-600">
                           {listingError || 'Loading attached listing…'}
@@ -1787,7 +1805,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                       {msgDraft && <p role="status" className="text-xs text-stone-600">{messageComposer.persisted
                         ? 'Draft saved on this device. Not sent.'
                         : 'This device could not save your message draft. Keep this page open.'}</p>}
-                    </form>
+                    </form>}
                   </>
                 ) : (
                   <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-stone-500">

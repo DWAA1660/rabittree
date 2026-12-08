@@ -20,6 +20,7 @@ import { config } from '../config.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapHealth, mapLitter, mapPelletLog, mapRabbit, mapShow, mapWeightLog } from '../mappers.js';
 import { hydrateRouteRow } from '../routeMatching.js';
+import { registerHerdBatchRoutes } from '../herdBatch.js';
 import { duplicateActiveTattoos, type TattooCandidate } from '../tattooConflicts.js';
 
 function tattooConflict(db: DB, req: AuthRequest, res: Response, candidate: TattooCandidate, previous?: TattooCandidate) {
@@ -54,6 +55,7 @@ function loadUserRabbitMap(db: DB, userId: string): Map<string, Rabbit> {
 export function createRabbitsRouter(db: DB): Router {
   const router = Router();
   router.use(requireAuth);
+  registerHerdBatchRoutes(router, db);
 
   fs.mkdirSync(config.uploadsDir, { recursive: true });
   const upload = multer({

@@ -14,6 +14,7 @@ export function offlineWriteLabel(method: string, path: string): string | undefi
   if (collection && group === 'barn' && id === 'cages' && child === 'sanitize' && parts.length === 3) {
     return 'Record cage cleaning';
   }
+  if (collection && group === 'litters' && child === 'batch-weights' && parts.length === 3) return 'Log batch kit weights';
   if (group === 'barn' && (id === 'cages' || id === 'inventory') && parts.length === (collection ? 2 : 3)) {
     return verb + (id === 'cages' ? ' cage' : ' inventory item');
   }

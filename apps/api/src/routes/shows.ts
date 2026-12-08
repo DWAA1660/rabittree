@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { showCreateSchema, type ShowEntryItem, type UpcomingShow, type UpcomingShowType } from '@rabbittree/shared';
+import { showCreateSchema, type PublicShowDetail, type ShowEntryItem, type UpcomingShow, type UpcomingShowType } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
@@ -54,6 +54,27 @@ function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number):
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function createPublicShowsRouter(db: DB): Router {
+  const router = Router();
+  router.get('/public/shows/:id', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    // Allowlist only the details the host explicitly published. Never hydrate RSVP or entry rows here.
+    const show = db.prepare(`
+      SELECT id, title, club_name AS clubName, city, venue_name AS venueName, address,
+        start_date AS startDate, start_time AS startTime, NULLIF(end_date, '') AS endDate,
+        end_time AS endTime, NULLIF(entry_deadline, '') AS entryDeadline, cancelled
+      FROM upcoming_shows
+      WHERE id = ? AND publicly_listed = 1
+    `).get(req.params.id) as (Omit<PublicShowDetail, 'cancelled'> & { cancelled: number }) | undefined;
+    if (!show) {
+      res.status(404).json({ error: 'Public show not found' });
+      return;
+    }
+    res.json({ ...show, cancelled: Boolean(show.cancelled) } satisfies PublicShowDetail);
+  });
+  return router;
 }
 
 export function createShowsRouter(db: DB): Router {
@@ -129,6 +150,8 @@ export function createShowsRouter(db: DB): Router {
         hostSlug: row.host_slug || '',
         hostOwnerName: row.host_owner_name || '',
         title: row.title,
+        publiclyListed: Boolean(row.publicly_listed),
+        cancelled: Boolean(row.cancelled),
         clubName: row.club_name || '',
         showType: parsedShowTypes[0] || 'arba_all_breed',
         showTypes: parsedShowTypes,
@@ -309,8 +332,8 @@ export function createShowsRouter(db: DB): Router {
         id, user_id, title, club_name, show_type, show_types_json, start_date, start_time, end_date, end_time,
         city, venue_name, address, lat, lon, sanctioned_breeds_json,
         entry_deadline, entry_fee_text, secretary_name, secretary_email,
-        catalog_url, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        catalog_url, notes, created_at, publicly_listed
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       uid,
@@ -334,7 +357,8 @@ export function createShowsRouter(db: DB): Router {
       String(b.secretaryEmail || '').trim().slice(0, 140),
       String(b.catalogUrl || '').trim().slice(0, 300),
       String(b.notes || '').trim().slice(0, 2000),
-      now
+      now,
+      b.publiclyListed === true ? 1 : 0
     );
 
     // Mark poster as Going by default so it appears in their schedule
@@ -385,7 +409,7 @@ export function createShowsRouter(db: DB): Router {
         title = ?, club_name = ?, show_type = ?, show_types_json = ?, start_date = ?, start_time = ?, end_date = ?, end_time = ?,
         city = ?, venue_name = ?, address = ?, lat = ?, lon = ?,
         sanctioned_breeds_json = ?, entry_deadline = ?, entry_fee_text = ?,
-        secretary_name = ?, secretary_email = ?, catalog_url = ?, notes = ?
+        secretary_name = ?, secretary_email = ?, catalog_url = ?, notes = ?, publicly_listed = ?, cancelled = ?
       WHERE id = ? AND user_id = ?
     `).run(
       b.title ?? existing.title,
@@ -408,6 +432,8 @@ export function createShowsRouter(db: DB): Router {
       b.secretaryEmail ?? existing.secretary_email,
       b.catalogUrl ?? existing.catalog_url,
       b.notes ?? existing.notes,
+      typeof b.publiclyListed === 'boolean' ? Number(b.publiclyListed) : existing.publicly_listed,
+      typeof b.cancelled === 'boolean' ? Number(b.cancelled) : existing.cancelled,
       existing.id,
       uid
     );
@@ -569,15 +595,32 @@ export function createShowsRouter(db: DB): Router {
     res.json({ ok: true });
   });
 
+  router.get('/shows/upcoming/:id/rsvp', (req: AuthRequest, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const show = db.prepare('SELECT id FROM upcoming_shows WHERE id = ? AND publicly_listed = 1').get(req.params.id);
+    if (!show) {
+      res.status(404).json({ error: 'Public show not found' });
+      return;
+    }
+    const mine = db.prepare('SELECT status, bringing_count AS bringingCount FROM show_rsvps WHERE show_id = ? AND user_id = ?')
+      .get(req.params.id, req.userId);
+    res.json(mine ?? { status: null, bringingCount: 0 });
+  });
+
   router.post('/shows/upcoming/:id/rsvp', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const show = db.prepare('SELECT * FROM upcoming_shows WHERE id = ?').get(req.params.id) as any;
-    if (!show) {
+    const publicDetail = req.query.view === 'public';
+    if (!show || (publicDetail && !show.publicly_listed)) {
       res.status(404).json({ error: 'Upcoming show not found' });
       return;
     }
 
     const status = String(req.body?.status || 'going');
+    if (show.cancelled && status !== 'none') {
+      res.status(409).json({ error: 'This show has been cancelled; new RSVPs are closed.' });
+      return;
+    }
     const bringingCount = Math.max(0, Number(req.body?.bringingCount || 0));
     const addCalendarTask = req.body?.addCalendarTask !== false;
     const now = new Date().toISOString();
@@ -614,6 +657,12 @@ export function createShowsRouter(db: DB): Router {
       }
     } else {
       res.status(400).json({ error: 'status must be going, interested, or none' });
+      return;
+    }
+
+    if (publicDetail) {
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ status: status === 'none' ? null : status, bringingCount: status === 'none' ? 0 : bringingCount });
       return;
     }
 

@@ -21,6 +21,7 @@ import { apiFetch, apiUrl } from '../lib/api';
 import { useTattooConfirmation } from '../components/TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
+import { canSelectForBatch, HerdBatchActions } from '../components/HerdBatchActions';
 
 export function RabbitsPage() {
   const { settings } = useAuth();
@@ -29,6 +30,8 @@ export function RabbitsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [allBreeders, setAllBreeders] = useState<Rabbit[]>([]);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [speciesFilter, setSpeciesFilter] = useState<'all' | Species>('all');
@@ -230,10 +233,26 @@ export function RabbitsPage() {
   const caviesFirst = settings?.speciesMode === 'cavies';
 
   const renderAnimalCard = (r: Rabbit) => (
-    <Link
-      key={r.id}
+    <div key={r.id} className="flex min-w-0 gap-2">
+      {batchMode && canSelectForBatch(r) && (
+        <label className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-stone-300 bg-white">
+          <input type="checkbox" checked={batchSelected.has(r.id)} disabled={batchSelected.size >= 50 && !batchSelected.has(r.id)}
+            aria-label={`Select ${r.prefix ? `${r.prefix} ` : ''}${r.name}${r.tattoo ? ` (#${r.tattoo})` : ''}`}
+            onChange={(event) => {
+              const choice = event.currentTarget.checked;
+              setBatchSelected((previous) => {
+                const next = new Set(previous);
+                if (choice && next.size < 50) next.add(r.id);
+                if (!choice) next.delete(r.id);
+                return next;
+              });
+            }}
+            className="size-5 accent-[#1B4332]" />
+        </label>
+      )}
+      <Link
       to={`/rabbits/${r.id}`}
-      className={`group min-w-0 bg-white rounded-2xl border hover:shadow-md transition p-3.5 sm:p-4 flex gap-3 ${
+      className={`group flex-1 self-stretch min-w-0 bg-white rounded-2xl border hover:shadow-md transition p-3.5 sm:p-4 flex gap-3 ${
         r.species === 'cavy'
           ? 'border-amber-200/80 hover:border-amber-600'
           : 'border-[#E5E2D8] hover:border-[#1B4332]'
@@ -296,7 +315,8 @@ export function RabbitsPage() {
           )}
         </div>
       </div>
-    </Link>
+      </Link>
+    </div>
   );
 
   const rabbitsSection = showRabbitSection ? (
@@ -384,6 +404,12 @@ export function RabbitsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={batchMode} onClick={() => {
+            if (batchMode) setBatchSelected(new Set());
+            setBatchMode(!batchMode);
+          }} className="workspace-button">
+            {batchMode ? 'Done selecting' : 'Select animals'}
+          </button>
           <button
             onClick={() => setShowTransfers((s) => !s)}
             className={`inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border text-sm font-semibold shadow-xs cursor-pointer ${
@@ -419,6 +445,9 @@ export function RabbitsPage() {
           </button>
         </div>
       </div>
+
+      <HerdBatchActions active={batchMode} selected={batchSelected} setSelected={setBatchSelected} visible={filtered}
+        onChanged={() => { void load(); }} onClose={() => { setBatchMode(false); setBatchSelected(new Set()); }} />
 
       {/* Incoming Pending Pedigree Transfers Alert Banner */}
       {pendingIncoming.length > 0 && !showTransfers && (

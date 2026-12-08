@@ -12,9 +12,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatWeight, gramsToLbsOz, lbsOzToGramsExact, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
+import { formatWeight, lbsOzToGramsExact, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
 import { apiFetch, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { BatchWeighKits } from '../components/BatchWeighKits';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 
 interface LitterDetailPayload {
@@ -54,7 +55,7 @@ const CHART_COLORS = ['#1B4332', '#2563EB', '#DB2777', '#D97706', '#7C3AED', '#0
 export function LitterDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { settings } = useAuth();
+  const { user, settings } = useAuth();
   const [data, setData] = useState<LitterDetailPayload | null>(null);
   const [kindleDate, setKindleDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [bornAlive, setBornAlive] = useState('6');
@@ -65,6 +66,25 @@ export function LitterDetailPage() {
   const [showEditLitter, setShowEditLitter] = useState(false);
   const [litterForm, setLitterForm] = useState<any>(null);
   const [editingKit, setEditingKit] = useState<Kit | null>(null);
+  const [fosterKit, setFosterKit] = useState<Kit | null>(null);
+  const [fosterChoices, setFosterChoices] = useState<Litter[]>([]);
+  const [fosterDestination, setFosterDestination] = useState('');
+  const [fosterDate, setFosterDate] = useState('');
+  const [fosterNotes, setFosterNotes] = useState('');
+  const [fosterError, setFosterError] = useState('');
+  const [fosterNotice, setFosterNotice] = useState<{ destinationId: string; destinationCode: string } | null>(null);
+  const [savingFoster, setSavingFoster] = useState(false);
+  const [loadingFosterChoices, setLoadingFosterChoices] = useState(false);
+  const fosterRequest = useRef<{ fingerprint: string; operationId: string } | null>(null);
+  const fosterDialog = useRef<HTMLDialogElement>(null);
+  const fosterTitleId = React.useId();
+  const fosterOpen = Boolean(fosterKit);
+
+  useEffect(() => {
+    const dialog = fosterDialog.current;
+    if (fosterOpen && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [fosterOpen]);
   const [dateError, setDateError] = useState('');
   const [allowDateCorrection, setAllowDateCorrection] = useState(false);
   const [dateCorrectionReason, setDateCorrectionReason] = useState('');
@@ -93,11 +113,6 @@ export function LitterDetailPage() {
   const invalidDate = changedDates && Object.keys(dateCheck.invalid).length > 0;
   const dateCorrectionReady = allowDateCorrection && dateCorrectionReason.trim().length >= 8;
 
-  // Batch Weigh state (lbs & oz per kit, no rounding)
-  const [showBatchWeigh, setShowBatchWeigh] = useState(false);
-  const [batchDate, setBatchDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
-  const [batchValues, setBatchValues] = useState<Record<string, { lbs: string; oz: string }>>({});
-
   // Litter Journal Log state
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [logForm, setLogForm] = useState({
@@ -107,9 +122,12 @@ export function LitterDetailPage() {
     notes: '',
   });
 
+  const loadSequence = useRef(0);
   async function load() {
     if (!id) return;
+    const sequence = ++loadSequence.current;
     const res = await apiFetch<LitterDetailPayload>(`/litters/${id}`);
+    if (sequence !== loadSequence.current) return;
     setData(res);
     if (res.litter.kindleDate) setKindleDate(res.litter.kindleDate);
     if (res.litter.bornAlive) setBornAlive(String(res.litter.bornAlive));
@@ -117,6 +135,7 @@ export function LitterDetailPage() {
   }
 
   useEffect(() => {
+    setFosterNotice(null);
     load();
   }, [id]);
 
@@ -233,10 +252,60 @@ export function LitterDetailPage() {
     load();
   }
 
+  async function openFoster(kit: Kit) {
+    if (!data) return;
+    setFosterKit(kit);
+    setFosterError('');
+    setFosterChoices([]);
+    setFosterDestination('');
+    setFosterDate(localDateKey(undefined, settings?.timeZone ?? undefined));
+    setFosterNotes('');
+    setLoadingFosterChoices(true);
+    fosterRequest.current = null;
+    try {
+      const entries = await apiFetch<Litter[]>('/litters');
+      setFosterChoices(entries.filter((entry) => entry.id !== id && entry.species === data.litter.species
+        && entry.kindleDate && ['kindled', 'weaned'].includes(entry.status)));
+    } catch (error) {
+      setFosterError(error instanceof Error ? error.message : 'Could not load litters.');
+    } finally {
+      setLoadingFosterChoices(false);
+    }
+  }
+
+  async function moveFosterKit(event: React.FormEvent) {
+    event.preventDefault();
+    const destination = fosterChoices.find((entry) => entry.id === fosterDestination);
+    if (!id || !fosterKit || !destination || !fosterDate || savingFoster) return;
+    const payload = { kitId: fosterKit.id, destinationLitterId: destination.id, fosteredOn: fosterDate, notes: fosterNotes.trim() };
+    const fingerprint = JSON.stringify(payload);
+    if (fosterRequest.current?.fingerprint !== fingerprint) {
+      fosterRequest.current = { fingerprint, operationId: crypto.randomUUID() };
+    }
+    setSavingFoster(true);
+    setFosterError('');
+    try {
+      await apiFetch(`/litters/${id}/foster`, {
+        method: 'POST', body: JSON.stringify({ ...payload, operationId: fosterRequest.current.operationId }),
+      });
+      setFosterKit(null);
+      setFosterNotice({ destinationId: destination.id, destinationCode: destination.code });
+      void load().catch(() => {});
+    } catch (error) {
+      setFosterError(error instanceof Error ? error.message : 'Could not move this kit.');
+    } finally {
+      setSavingFoster(false);
+    }
+  }
+
   async function deleteLitter() {
     if (!id || !confirm('Delete this litter and its kits?')) return;
-    await apiFetch(`/litters/${id}`, { method: 'DELETE' });
-    navigate('/litters');
+    try {
+      await apiFetch(`/litters/${id}`, { method: 'DELETE' });
+      navigate('/litters');
+    } catch (error) {
+      setDateError(error instanceof Error ? error.message : 'Could not delete this litter.');
+    }
   }
 
   function openEditLitter() {
@@ -279,8 +348,8 @@ export function LitterDetailPage() {
           fallOffs: Number(litterForm.fallOffs),
           bornAlive: Number(litterForm.bornAlive),
           bornDead: Number(litterForm.bornDead),
-          fosteredIn: Number(litterForm.fosteredIn),
-          fosteredOut: Number(litterForm.fosteredOut),
+          fosteredIn: Number(litterForm.fosteredIn) === data?.litter.fosteredIn ? undefined : Number(litterForm.fosteredIn),
+          fosteredOut: Number(litterForm.fosteredOut) === data?.litter.fosteredOut ? undefined : Number(litterForm.fosteredOut),
           palpationDate: litterForm.palpationDate || null,
           expectedDueDate: litterForm.expectedDueDate || null,
           kindleDate: litterForm.kindleDate || null,
@@ -320,40 +389,6 @@ export function LitterDetailPage() {
     setEditingKit(null);
   }
 
-  function openBatchWeighModal() {
-    if (!data) return;
-    const init: Record<string, { lbs: string; oz: string }> = {};
-    for (const k of data.kits.filter((x) => x.status !== 'died')) {
-      if (k.currentWeightGrams) {
-        const { lbs, oz } = gramsToLbsOz(k.currentWeightGrams);
-        init[k.id] = { lbs: String(lbs), oz: String(oz) };
-      } else {
-        init[k.id] = { lbs: '', oz: '' };
-      }
-    }
-    setBatchValues(init);
-    setBatchDate(localDateKey(undefined, settings?.timeZone ?? undefined));
-    setShowBatchWeigh(true);
-  }
-
-  async function saveBatchWeights(e: React.FormEvent) {
-    e.preventDefault();
-    if (!id) return;
-    const entries = Object.entries(batchValues)
-      .map(([kitId, val]) => ({
-        kitId,
-        weightGrams: lbsOzToGramsExact(Number(val.lbs || 0), Number(val.oz || 0)),
-      }))
-      .filter((e) => Number.isFinite(e.weightGrams) && e.weightGrams > 0);
-    if (entries.length === 0) return;
-    await apiFetch(`/litters/${id}/batch-weights`, {
-      method: 'POST',
-      body: JSON.stringify({ recordedAt: batchDate, entries }),
-    });
-    setShowBatchWeigh(false);
-    load();
-  }
-
   async function saveLitterLog(e: React.FormEvent) {
     e.preventDefault();
     if (!id || !logForm.title.trim()) return;
@@ -372,7 +407,7 @@ export function LitterDetailPage() {
     load();
   }
 
-  if (!data) {
+  if (!data || data.litter.id !== id) {
     return <div className="py-12 text-center text-stone-500 text-sm">Loading litter...</div>;
   }
 
@@ -614,6 +649,10 @@ export function LitterDetailPage() {
       )}
 
       {/* Individual Kits Table */}
+      {fosterNotice && <p role="status" className="text-sm bg-emerald-50 rounded-xl p-3">
+        Kit fostered successfully. <Link className="underline font-semibold" to={`/litters/${fosterNotice.destinationId}`}>View litter {fosterNotice.destinationCode}</Link>
+      </p>}
+
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold text-base text-[#1C241E]">Individual Kits ({kits.length})</h2>
@@ -625,13 +664,9 @@ export function LitterDetailPage() {
                 <option value="promoted">Promoted</option>
               </select>
             )}
-            {kits.length > 0 && (
-              <button
-                onClick={openBatchWeighModal}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer"
-              >
-                <Scale className="w-3.5 h-3.5" /> Batch Weigh All Kits
-              </button>
+            {user && id && (
+              <BatchWeighKits key={`${user.id}:${id}`} owner={user.id} litterId={id} kits={kits}
+                preferredUnit={settings?.weightUnit} timeZone={settings?.timeZone} onSaved={() => void load().catch(() => {})} />
             )}
             <button
               onClick={addSingleKit}
@@ -673,6 +708,9 @@ export function LitterDetailPage() {
                     <tr key={k.id} className="hover:bg-stone-50/70">
                       <td className="py-3 pr-3">
                         <div className="font-semibold text-[#1C241E]">{k.name}</div>
+                        {k.biologicalLitterId && k.biologicalLitterId !== litter.id && (
+                          <Link className="block text-xs underline" to={`/litters/${k.biologicalLitterId}`}>Biological litter</Link>
+                        )}
                         <input
                           defaultValue={k.tattoo}
                           onBlur={(e) => e.target.value !== k.tattoo && updateKit(k.id, { tattoo: e.target.value })}
@@ -759,6 +797,12 @@ export function LitterDetailPage() {
                         >
                           <Scale className="w-3 h-3" /> Weigh
                         </button>
+                        {!k.promotedRabbitId && ['growing', 'kept', 'for_sale', 'fostered'].includes(k.status) && (
+                          <button type="button" onClick={() => openFoster(k)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-xs font-semibold">
+                            Foster
+                          </button>
+                        )}
                         {k.promotedRabbitId ? (
                           <Link
                             id={`kit-${k.id}-rabbit`}
@@ -786,6 +830,38 @@ export function LitterDetailPage() {
         )}
       </div>
 
+      {fosterKit && (
+        <dialog ref={fosterDialog} aria-labelledby={fosterTitleId}
+          className="w-11/12 max-w-md m-auto rounded-2xl bg-white p-5 backdrop:bg-black/50"
+          onCancel={(event) => { event.preventDefault(); if (!savingFoster) setFosterKit(null); }}>
+          <h2 id={fosterTitleId} className="font-bold text-lg">Foster {fosterKit.name}</h2>
+          <p className="text-sm py-2">
+            Move this kit from litter {litter.code} to a foster litter. Its original parents, date of birth and weight history stay with it.
+          </p>
+          <form onSubmit={moveFosterKit} className="space-y-3 text-sm">
+            <label className="block">Destination litter
+              <select required value={fosterDestination} onChange={(event) => setFosterDestination(event.target.value)} className="block w-full rounded border px-2 py-1">
+                <option value="">{loadingFosterChoices ? 'Loading litters…' : 'Select a litter'}</option>
+                {fosterChoices.map((entry) => <option key={entry.id} value={entry.id}>{entry.code}{entry.damNameSnapshot ? ` · ${entry.damNameSnapshot}` : ''}</option>)}
+              </select>
+            </label>
+            {!loadingFosterChoices && !fosterChoices.length && !fosterError && <p>No eligible litters of the same species have a recorded birth date.</p>}
+            <label className="block">Foster date
+              <input required type="date" value={fosterDate} onChange={(event) => setFosterDate(event.target.value)} className="block w-full rounded border px-2 py-1" />
+            </label>
+            <label className="block">Notes (optional)
+              <textarea rows={2} maxLength={1000} value={fosterNotes} onChange={(event) => setFosterNotes(event.target.value)} className="block w-full rounded border px-2 py-1" />
+            </label>
+            {fosterError && <p role="alert" className="text-red-800">{fosterError}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={savingFoster} onClick={() => setFosterKit(null)} className="px-3 py-2 rounded-lg border">Cancel</button>
+              <button type="submit" disabled={savingFoster || !fosterDestination}
+                className="px-3 py-2 rounded-lg bg-[#1B4332] text-white disabled:opacity-60">{savingFoster ? 'Moving…' : 'Move kit'}</button>
+            </div>
+          </form>
+        </dialog>
+      )}
+
       {promotion && (
         <dialog ref={promotionDialog} aria-labelledby={promotionTitle}
           className="w-11/12 max-w-md m-auto rounded-2xl bg-white p-5 backdrop:bg-black/50"
@@ -801,7 +877,7 @@ export function LitterDetailPage() {
             </>
           ) : (
             <>
-              <p className="py-3 text-sm">The herd record starts as a junior. The kit’s name, tattoo, sex, variety, genotype, notes, price, and weight history carry over. The litter supplies the breed, parents, kindling date, and cage.</p>
+              <p className="py-3 text-sm">The herd record starts as a junior. The kit’s name, tattoo, sex, variety, genotype, notes, price, and weight history carry over. The biological litter supplies the breed, parents and kindling date. The current litter supplies the cage.</p>
               {promotionError && <p role="alert" className="text-sm text-red-800">{promotionError}</p>}
               <div className="flex flex-wrap gap-3 justify-end">
                 <button type="button" disabled={promoting} onClick={closePromotion} className="px-3 py-2 rounded-lg border">Cancel</button>
@@ -907,7 +983,14 @@ export function LitterDetailPage() {
                     </div>
                     {lg.notes && <p className="text-xs text-stone-600">{lg.notes}</p>}
                   </div>
-                  <div className="no-print flex items-center gap-1 shrink-0">
+                  {lg.fosterMove ? (
+                    <div className="flex gap-2 text-xs">
+                      {lg.fosterMove.sourceLitterId && lg.fosterMove.sourceLitterId !== litter.id &&
+                        <Link className="underline" to={`/litters/${lg.fosterMove.sourceLitterId}`}>{lg.fosterMove.sourceCode}</Link>}
+                      {lg.fosterMove.destinationLitterId && lg.fosterMove.destinationLitterId !== litter.id &&
+                        <Link className="underline" to={`/litters/${lg.fosterMove.destinationLitterId}`}>{lg.fosterMove.destinationCode}</Link>}
+                    </div>
+                  ) : <div className="no-print flex items-center gap-1">
                     <button
                       onClick={() => {
                         setEditingLogId(lg.id);
@@ -925,83 +1008,13 @@ export function LitterDetailPage() {
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
           )}
         </div>
       </div>
-
-      {/* Batch Weigh All Kits Modal */}
-      {showBatchWeigh && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Batch Weigh Entire Litter</h3>
-              <button onClick={() => setShowBatchWeigh(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={saveBatchWeights} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-stone-600 mb-1">Weigh-In Date</label>
-                <input
-                  type="date"
-                  value={batchDate}
-                  onChange={(e) => setBatchDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-              </div>
-              <div className="space-y-2">
-                {kits.filter((k) => k.status !== 'died').map((k) => (
-                  <div key={k.id} className="flex items-center justify-between gap-3 p-2 rounded-xl bg-stone-50">
-                    <div className="text-xs font-semibold text-[#1C241E]">
-                      {k.name} {k.tattoo ? `(${k.tattoo})` : ''}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        placeholder="0"
-                        value={batchValues[k.id]?.lbs || ''}
-                        onChange={(e) =>
-                          setBatchValues((v) => ({
-                            ...v,
-                            [k.id]: { lbs: e.target.value, oz: v[k.id]?.oz || '' },
-                          }))
-                        }
-                        className="w-16 px-2 py-1.5 rounded-lg border border-stone-300 text-xs text-right font-mono bg-white"
-                      />
-                      <span className="text-xs text-stone-500">lb</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        placeholder="0"
-                        value={batchValues[k.id]?.oz || ''}
-                        onChange={(e) =>
-                          setBatchValues((v) => ({
-                            ...v,
-                            [k.id]: { lbs: v[k.id]?.lbs || '', oz: e.target.value },
-                          }))
-                        }
-                        className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs text-right font-mono bg-white"
-                      />
-                      <span className="text-xs text-stone-500">oz</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowBatchWeigh(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save All Weights</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Edit Litter Modal */}
       {showEditLitter && litterForm && (

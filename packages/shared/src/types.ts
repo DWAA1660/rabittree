@@ -1,3 +1,5 @@
+import type { PedigreeLayoutStyle, PedigreeThemeId } from './pedigreeThemes.js';
+
 export type Sex = 'buck' | 'doe' | 'unknown';
 
 export type Species = 'rabbit' | 'cavy';
@@ -77,6 +79,8 @@ export interface RabbitrySettings {
   coverUrl: string | null;
   weightUnit: WeightUnit;
   currency: string;
+  certificateLayoutStyle: PedigreeLayoutStyle;
+  certificateThemeId: PedigreeThemeId;
   timeZone?: string | null;
   workspaceStartView?: WorkspaceStartView;
   publicProfileEnabled: boolean;
@@ -178,6 +182,7 @@ export interface Litter {
 export interface Kit {
   id: string;
   litterId: string;
+  biologicalLitterId?: string;
   userId: string;
   name: string;
   tattoo: string;
@@ -786,6 +791,13 @@ export type LitterLogEventType =
 
 export interface LitterLog {
   id: string;
+  fosterMove?: {
+    kitId: string | null;
+    sourceLitterId: string | null;
+    destinationLitterId: string | null;
+    sourceCode: string;
+    destinationCode: string;
+  };
   litterId: string;
   userId: string;
   eventType: LitterLogEventType;
@@ -814,6 +826,18 @@ export interface BarnCage {
 
 export type InventoryCategory = 'feed' | 'hay' | 'bedding' | 'medical' | 'equipment' | 'supplies' | 'other';
 
+export interface InventoryAdjustment {
+  id: string;
+  quantityBefore: number;
+  quantityAfter: number;
+  delta: number;
+  unit: string;
+  reason: string;
+  createdAt: string;
+  undoOf: string | null;
+  undoUntil: string | null;
+}
+
 export interface InventoryItem {
   id: string;
   userId: string;
@@ -825,6 +849,7 @@ export interface InventoryItem {
   unitCostCents: number | null;
   supplier: string;
   lastRestockedAt: string | null;
+  recentAdjustments?: InventoryAdjustment[];
   notes: string;
   createdAt: string;
 }
@@ -893,6 +918,21 @@ export type UpcomingShowType =
   | 'county_fair'
   | 'youth_4h';
 
+export interface PublicShowDetail {
+  id: string;
+  title: string;
+  clubName: string;
+  city: string;
+  venueName: string;
+  address: string;
+  startDate: string;
+  startTime: string;
+  endDate: string | null;
+  endTime: string;
+  entryDeadline: string | null;
+  cancelled: boolean;
+}
+
 export interface UpcomingShow {
   id: string;
   userId: string;
@@ -900,6 +940,8 @@ export interface UpcomingShow {
   hostSlug: string;
   hostOwnerName: string;
   title: string;
+  publiclyListed?: boolean;
+  cancelled?: boolean;
   clubName: string;
   showType: UpcomingShowType;
   showTypes: UpcomingShowType[];

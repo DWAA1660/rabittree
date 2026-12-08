@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME } from '@rabbittree/shared';
 
 export interface StatementWrapper {
   get: (...params: any[]) => any;
@@ -306,6 +307,24 @@ export function runMigrations(db: DB, dbPath?: string): void {
     );
     CREATE INDEX IF NOT EXISTS idx_kits_litter ON kits(litter_id);
 
+    CREATE TABLE IF NOT EXISTS kit_foster_moves (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kit_id TEXT REFERENCES kits(id) ON DELETE SET NULL,
+      source_litter_id TEXT REFERENCES litters(id) ON DELETE SET NULL,
+      destination_litter_id TEXT REFERENCES litters(id) ON DELETE SET NULL,
+      source_code TEXT NOT NULL,
+      destination_code TEXT NOT NULL,
+      kit_name TEXT NOT NULL,
+      fostered_on TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      operation_id TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(user_id, operation_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_foster_moves_source ON kit_foster_moves(user_id, source_litter_id, fostered_on);
+    CREATE INDEX IF NOT EXISTS idx_foster_moves_destination ON kit_foster_moves(user_id, destination_litter_id, fostered_on);
+
     CREATE TABLE IF NOT EXISTS kit_weight_logs (
       id TEXT PRIMARY KEY,
       kit_id TEXT NOT NULL REFERENCES kits(id) ON DELETE CASCADE,
@@ -534,6 +553,22 @@ export function runMigrations(db: DB, dbPath?: string): void {
     );
     CREATE INDEX IF NOT EXISTS idx_inventory_user ON inventory_items(user_id);
 
+    CREATE TABLE IF NOT EXISTS inventory_adjustments (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      quantity_before REAL NOT NULL,
+      quantity_after REAL NOT NULL,
+      unit TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      restocked_before TEXT,
+      restocked_after TEXT,
+      undo_of TEXT REFERENCES inventory_adjustments(id),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_inventory_adjustments_user_item ON inventory_adjustments(user_id, item_id, created_at DESC);
+
     CREATE TABLE IF NOT EXISTS route_reservations (
       id TEXT PRIMARY KEY,
       route_id TEXT NOT NULL REFERENCES delivery_routes(id) ON DELETE CASCADE,
@@ -701,8 +736,12 @@ export function runMigrations(db: DB, dbPath?: string): void {
     }
   };
   ensureColumn('barn_cages', 'sanitation_interval_days', 'INTEGER NOT NULL DEFAULT 14');
+  ensureColumn('kits', 'biological_litter_id', 'TEXT REFERENCES litters(id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_kits_biological_litter ON kits(biological_litter_id)');
   ensureColumn('rabbitry_settings', 'avatar_url', 'TEXT');
   ensureColumn('rabbitry_settings', 'cover_url', 'TEXT');
+  ensureColumn('rabbitry_settings', 'certificate_layout_style', `TEXT NOT NULL DEFAULT '${DEFAULT_CERTIFICATE_LAYOUT}'`);
+  ensureColumn('rabbitry_settings', 'certificate_theme_id', `TEXT NOT NULL DEFAULT '${DEFAULT_CERTIFICATE_THEME}'`);
   ensureColumn('rabbitry_settings', 'location_lat', 'REAL');
   ensureColumn('rabbitry_settings', 'location_lon', 'REAL');
   ensureColumn('rabbitry_settings', 'max_route_meet_miles', 'INTEGER NOT NULL DEFAULT 50');
@@ -734,6 +773,8 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('upcoming_shows', 'start_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('upcoming_shows', 'end_time', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('upcoming_shows', 'photo_url', 'TEXT');
+  ensureColumn('upcoming_shows', 'publicly_listed', 'INTEGER NOT NULL DEFAULT 0 CHECK (publicly_listed IN (0, 1))');
+  ensureColumn('upcoming_shows', 'cancelled', 'INTEGER NOT NULL DEFAULT 0 CHECK (cancelled IN (0, 1))');
   ensureColumn('delivery_routes', 'map_image_url', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('delivery_routes', 'accepted_species', "TEXT NOT NULL DEFAULT 'both'");
   ensureColumn('delivery_routes', 'rabbit_spots', 'INTEGER NOT NULL DEFAULT 0');
