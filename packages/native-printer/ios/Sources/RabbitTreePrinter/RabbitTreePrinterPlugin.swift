@@ -6,7 +6,7 @@ import WebKit
 public class RabbitTreePrinterPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "RabbitTreePrinterPlugin"
     public let jsName = "RabbitTreePrinter"
-    public let pluginMethods = [CAPPluginMethod(name: "printWebView", returnType: CAPPluginReturnPromise)]
+    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "printWebView", returnType: CAPPluginReturnPromise)]
 
     @objc func printWebView(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
