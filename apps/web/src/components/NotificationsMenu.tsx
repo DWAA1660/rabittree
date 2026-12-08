@@ -10,6 +10,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { formatCurrency, type NotificationItem, type NotificationsPayload } from '@rabbittree/shared';
+import { createNotificationPoll } from '../lib/notificationPoll';
 import { createNotificationRefresh } from '../lib/notificationRefresh';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch, apiUrl } from '../lib/api';
@@ -79,22 +80,23 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
 
   useEffect(() => {
     active.current = true;
-    let timer: number | undefined;
     let nativeHandle: PluginListenerHandle | undefined;
+    const canPoll = () => active.current && document.visibilityState !== 'hidden' && navigator.onLine;
+    const poll = createNotificationPoll(async () => {
+      if (!canPoll() || pendingMarkAll.current) return undefined;
+      return feed.refresh();
+    });
     function updatePolling() {
-      window.clearInterval(timer);
-      if (!active.current || document.visibilityState === 'hidden' || !navigator.onLine) {
+      if (!canPoll()) {
+        poll.pause();
         feed.cancel();
         return;
       }
       if (pendingMarkAll.current) void handleMarkAllRead();
-      else fetchNotifications();
-      timer = window.setInterval(fetchNotifications, 10000);
+      poll.resume();
     }
     function onForeground() {
-      if (!active.current || document.visibilityState === 'hidden') return;
-      if (pendingMarkAll.current) void handleMarkAllRead();
-      else fetchNotifications();
+      if (canPoll()) updatePolling();
     }
     updatePolling();
     document.addEventListener('visibilitychange', updatePolling);
@@ -113,7 +115,7 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     }
     return () => {
       active.current = false;
-      window.clearInterval(timer);
+      poll.pause();
       window.clearTimeout(selectedTimer.current);
       feed.cancel();
       mutation.current?.abort();
