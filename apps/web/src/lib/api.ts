@@ -9,6 +9,7 @@ export interface OfflineQueuedWrite {
   method: string;
   body: string | null;
   queuedAt: string;
+  failure?: string;
 }
 
 export class ApiError extends Error {
@@ -86,43 +87,110 @@ export function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
 
-export async function flushOfflineQueue(): Promise<{ synced: number; remaining: number }> {
-  if (!navigator.onLine) {
-    return { synced: 0, remaining: getOfflineQueueCount() };
+export class ApiResponseError extends ApiError {
+  constructor() {
+    super('RabbitTree received an unexpected response from the server. Try again in a moment.', 502);
   }
-  const queue = getOfflineQueue();
-  if (queue.length === 0) return { synced: 0, remaining: 0 };
+}
 
+const responseErrorListeners = new Set<() => void>();
+
+export function subscribeApiResponseErrors(listener: () => void): () => void {
+  responseErrorListeners.add(listener);
+  return () => responseErrorListeners.delete(listener);
+}
+
+async function readApiResponse(res: Response): Promise<unknown> {
+  // A response that explicitly means “no content” is a legitimate acknowledgement.
+  if (res.status === 204 || res.status === 205) return null;
+
+  const text = await res.text();
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+    if (res.ok && data === null) throw new Error('Unexpected null response');
+  } catch {
+    if (res.ok) throw new ApiResponseError();
+  }
+
+  if (!res.ok) {
+    const message = typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string'
+      ? data.error : `Request failed (${res.status})`;
+    throw new ApiError(message, res.status);
+  }
+  return data;
+}
+
+function updateQueuedWrite(id: string, update: (item: OfflineQueuedWrite) => OfflineQueuedWrite | null): void {
+  saveOfflineQueue(getOfflineQueue().flatMap((item) => item.id === id ? update(item) ?? [] : item));
+}
+
+export function discardOfflineWrite(id: string): void {
+  updateQueuedWrite(id, () => null);
+}
+
+export function retryOfflineWrite(id: string): Promise<OfflineSyncResult> {
+  updateQueuedWrite(id, (item) => {
+    const { failure: _failure, ...write } = item;
+    return write;
+  });
+  return flushOfflineQueue();
+}
+
+interface OfflineSyncResult {
+  synced: number;
+  remaining: number;
+}
+
+let activeFlush: Promise<OfflineSyncResult> | undefined;
+
+export function flushOfflineQueue(): Promise<OfflineSyncResult> {
+  if (activeFlush) return activeFlush;
+  activeFlush = replayOfflineQueue().finally(() => { activeFlush = undefined; });
+  return activeFlush;
+}
+
+async function replayOfflineQueue(): Promise<OfflineSyncResult> {
   const token = getToken();
-  let synced = 0;
-  const remaining: OfflineQueuedWrite[] = [];
+  if (!navigator.onLine || !token) return { synced: 0, remaining: getOfflineQueueCount() };
 
-  for (let i = 0; i < queue.length; i++) {
-    const item = queue[i];
-    const headers = new Headers({ 'Content-Type': 'application/json' });
-    if (token) headers.set('Authorization', `Bearer ${token}`);
+  let synced = 0;
+  for (const item of getOfflineQueue()) {
+    if (item.failure) continue; // A rejected change needs an explicit decision, not an automatic retry.
+    if (getToken() !== token) break;
+    const headers = new Headers({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` });
     try {
       const res = await fetch(apiUrl(`/api/v1${item.path}`), {
         method: item.method,
         headers,
         body: item.body ?? undefined,
       });
-      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429)) {
-        // Synced (or permanent client validation error so it doesn't block the queue forever)
-        synced++;
-      } else {
-        remaining.push(...queue.slice(i));
+      await readApiResponse(res);
+      discardOfflineWrite(item.id);
+      synced++;
+    } catch (err) {
+      if (err instanceof ApiResponseError) {
+        // A proxy response gives no reliable indication whether the change applied.
+        updateQueuedWrite(item.id, (write) => ({
+          ...write,
+          failure: 'The server did not confirm this change. Check the record before retrying.',
+        }));
         break;
       }
-    } catch {
-      // Network dropped again mid-sync; preserve the rest of the queue
-      remaining.push(...queue.slice(i));
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500 && ![401, 408, 425, 429].includes(err.status)) {
+        const reason = err.status === 409 ? 'The change conflicts with a newer record.'
+          : err.status === 404 ? 'The original record could not be found.'
+          : err.status === 403 ? 'This change is no longer permitted.'
+          : 'The server rejected the saved values.';
+        updateQueuedWrite(item.id, (write) => ({ ...write, failure: reason }));
+        continue;
+      }
+      // Preserve this and later writes on loss of connectivity or transient failures.
       break;
     }
   }
 
-  saveOfflineQueue(remaining);
-  return { synced, remaining: remaining.length };
+  return { synced, remaining: getOfflineQueueCount() };
 }
 
 export async function apiFetch<T = any>(
@@ -144,17 +212,7 @@ export async function apiFetch<T = any>(
 
   try {
     const res = await fetch(url, { ...options, headers });
-    const text = await res.text();
-    let data: any = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = null;
-    }
-
-    if (!res.ok) {
-      throw new ApiError(data?.error || `Request failed (${res.status})`, res.status);
-    }
+    const data = await readApiResponse(res);
 
     // Cache GET responses for seamless barn offline viewing
     if (method === 'GET') {
@@ -167,9 +225,10 @@ export async function apiFetch<T = any>(
 
     return data as T;
   } catch (err) {
-    if (err instanceof ApiError) {
-      throw err;
+    if (err instanceof ApiResponseError) {
+      for (const listener of responseErrorListeners) listener();
     }
+    if (err instanceof ApiError) throw err;
 
     // Network/offline fallback for GET requests
     if (method === 'GET') {

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { getSpeciesTerms } from '@rabbittree/shared';
 import { useAuth } from '../context/AuthContext';
+import { discardOfflineWrite, getOfflineQueue, retryOfflineWrite, subscribeOfflineQueue } from '../lib/api';
 import { HelpDrawer } from './HelpDrawer';
 import { PageHelpBanner } from './PageHelpBanner';
 import { RabbitTreeQrCard } from './RabbitTreeQrCard';
@@ -92,6 +93,18 @@ export function Layout() {
   const { pathname } = useLocation();
   const toolsMenu = useRef<HTMLDialogElement>(null);
   const qrDialog = useRef<HTMLDialogElement>(null);
+  const [failedOfflineWrites, setFailedOfflineWrites] = useState(() => getOfflineQueue().filter((write) => write.failure));
+  const [retryingOfflineWrite, setRetryingOfflineWrite] = useState<string | null>(null);
+  useEffect(() => subscribeOfflineQueue(() => {
+    setFailedOfflineWrites(getOfflineQueue().filter((write) => write.failure));
+  }), []);
+  const pendingOfflineWrites = offlineQueueCount - failedOfflineWrites.length;
+
+  async function retryRejectedWrite(id: string) {
+    setRetryingOfflineWrite(id);
+    try { await retryOfflineWrite(id); } finally { setRetryingOfflineWrite(null); }
+  }
+
   const [helpOpen, setHelpOpen] = useState(false);
   const [msgUnreadCount, setMsgUnreadCount] = useState(0);
   const [showTips, setShowTips] = useState(() => localStorage.getItem(TIPS_KEY) === 'true');
@@ -257,11 +270,11 @@ export function Layout() {
         </header>
 
         <main id="main-content" className="workspace-content">
-          {(isOffline || offlineQueueCount > 0) && (
+          {(isOffline || pendingOfflineWrites > 0) && (
             <div className="no-print mb-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2" role="status">
               <span className="flex items-center gap-2">
                 <WifiOff className="w-4 h-4 shrink-0" />
-                {isOffline ? `Offline. Viewing saved records. ${offlineQueueCount} changes queued.` : `${offlineQueueCount} changes ready to sync.`}
+                {isOffline ? `Offline. Viewing saved records. ${pendingOfflineWrites} changes queued.` : `${pendingOfflineWrites} changes ready to sync.`}
               </span>
               {!isOffline && (
                 <button type="button" disabled={syncingQueue} onClick={() => syncOfflineQueue()} className="workspace-button workspace-button-primary">
@@ -269,6 +282,24 @@ export function Layout() {
                 </button>
               )}
             </div>
+          )}
+          {failedOfflineWrites.length > 0 && (
+            <section className="no-print mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" aria-label="Offline changes that need attention">
+              <p className="font-semibold" role="status">{failedOfflineWrites.length} offline {failedOfflineWrites.length === 1 ? 'change was' : 'changes were'} not synced.</p>
+              <ul className="mt-2 space-y-2">
+                {failedOfflineWrites.map((write) => (
+                  <li key={write.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 break-words">{write.failure}</span>
+                    <div className="flex gap-2">
+                      <button type="button" className="workspace-button" disabled={isOffline || syncingQueue || retryingOfflineWrite !== null} onClick={() => retryRejectedWrite(write.id)}>Retry</button>
+                      <button type="button" className="workspace-button" disabled={syncingQueue || retryingOfflineWrite !== null} onClick={() => {
+                        if (window.confirm('Discard this unsynced change?')) discardOfflineWrite(write.id);
+                      }}>Discard</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
           <PageHelpBanner visible={showTips} onHide={() => toggleTips(false)} onOpenHelp={() => setHelpOpen(true)} />
           <Outlet />

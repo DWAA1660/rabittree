@@ -5,13 +5,219 @@ import multer from 'multer';
 import { addDays, DEFAULT_BREED_CHAINS } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
-import { newId, requireAuth, slugify, type AuthRequest } from '../auth.js';
+import { newId, newToken, requireAuth, slugify, type AuthRequest } from '../auth.js';
 import { mapLitter, mapSettings, mapTask } from '../mappers.js';
 
 function csvEscape(val: unknown): string {
   const s = val === null || val === undefined ? '' : String(val);
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
+}
+
+type BackupRow = Record<string, unknown>;
+type BackupValue = string | number | boolean | null;
+
+const BACKUP_TABLES = {
+  breedChainTemplates: {
+    table: 'breed_chain_templates', prefix: 'chain', owner: true,
+    fields: 'name description is_default steps_json created_at',
+  },
+  rabbits: {
+    table: 'rabbits', prefix: 'rab', owner: true,
+    fields: 'prefix name tattoo registration_number gc_number sex breed variety genotype dob acquired_date weight_grams cage status origin price_cents is_public_for_sale is_pedigree_public photo_url notes created_at updated_at breeder_name route_meet_miles daily_pellet_oz species',
+  },
+  litters: {
+    table: 'litters', prefix: 'lit', owner: true,
+    fields: 'code sire_name_snapshot dam_name_snapshot breed bred_date fall_offs palpation_date palpation_result expected_due_date kindle_date wean_date cage born_alive born_dead fostered_in fostered_out status notes created_at updated_at species',
+  },
+  weightLogs: {
+    table: 'weight_logs', prefix: 'wgt', owner: false,
+    fields: 'weight_grams recorded_at notes',
+  },
+  kits: {
+    table: 'kits', prefix: 'kit', owner: true,
+    fields: 'name tattoo sex variety genotype status current_weight_grams live_weight_grams dressed_weight_grams sale_price_cents notes created_at updated_at',
+  },
+  kitWeightLogs: {
+    table: 'kit_weight_logs', prefix: 'kwt', owner: false,
+    fields: 'weight_grams age_days recorded_at notes',
+  },
+  tasks: {
+    table: 'tasks', prefix: 'tsk', owner: true,
+    fields: 'title category due_date status priority recurrence notes completed_at created_at',
+  },
+  healthRecords: {
+    table: 'health_records', prefix: 'hlt', owner: true,
+    fields: 'record_type title date medication dosage withdrawal_days follow_up_date cost_cents notes created_at',
+  },
+  showRecords: {
+    table: 'show_records', prefix: 'shw', owner: true,
+    fields: 'show_name show_date location judge rabbit_class placement rabbits_in_class exhibitors_in_class won_leg leg_number remarks created_at',
+  },
+  contacts: {
+    table: 'contacts', prefix: 'con', owner: true,
+    fields: 'name rabbitry_name contact_type email phone location notes created_at',
+  },
+  transactions: {
+    table: 'transactions', prefix: 'txn', owner: true,
+    fields: 'type category amount_cents date description created_at',
+  },
+} as const;
+
+type BackupSection = keyof typeof BACKUP_TABLES;
+const BACKUP_SECTIONS = Object.keys(BACKUP_TABLES) as BackupSection[];
+const BACKUP_SETTINGS = 'name prefix arba_number owner_name email phone location location_lat location_lon website bio avatar_url cover_url weight_unit currency species_mode max_route_meet_miles';
+
+class InvalidBackup extends Error {}
+
+function isBackupRow(value: unknown): value is BackupRow {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function backupFields(row: BackupRow, allowList: string): Record<string, BackupValue> {
+  const output: Record<string, BackupValue> = {};
+  for (const field of allowList.split(' ')) {
+    if (!Object.hasOwn(row, field)) continue;
+    const value = row[field];
+    if (value !== null && typeof value !== 'string' && typeof value !== 'boolean' && !(typeof value === 'number' && Number.isFinite(value))) {
+      throw new InvalidBackup(`Invalid value for ${field}`);
+    }
+    output[field] = value;
+  }
+  return output;
+}
+
+function restoreBackup(db: DB, userId: string, backup: BackupRow) {
+  const rows = new Map<BackupSection, BackupRow[]>();
+  const newIds = new Map<BackupSection, Map<string, string>>();
+  for (const section of BACKUP_SECTIONS) {
+    const entries = backup[section] === undefined ? [] : backup[section];
+    if (!Array.isArray(entries)) throw new InvalidBackup(`Invalid ${section} section`);
+    const ids = new Map<string, string>();
+    for (const row of entries) {
+      if (!isBackupRow(row) || typeof row.id !== 'string' || !row.id || ids.has(row.id)) {
+        throw new InvalidBackup(`Invalid or duplicate record ID in ${section}`);
+      }
+      ids.set(row.id, newId(BACKUP_TABLES[section].prefix));
+    }
+    rows.set(section, entries);
+    newIds.set(section, ids);
+  }
+
+  if (backup.settings != null && !isBackupRow(backup.settings)) throw new InvalidBackup('Invalid settings section');
+  const now = new Date().toISOString();
+  const settings = isBackupRow(backup.settings) ? backupFields(backup.settings, BACKUP_SETTINGS) : {};
+  const count = (section: BackupSection) => rows.get(section)!.length;
+
+  function mapped(section: BackupSection, id: unknown, required = false): string | null {
+    const value = typeof id === 'string' ? newIds.get(section)?.get(id) : undefined;
+    if (!value && required) throw new InvalidBackup(`A record refers to a missing entry in ${section}`);
+    if (id != null && typeof id !== 'string') throw new InvalidBackup(`Invalid reference to ${section}`);
+    // Old backups can refer to deleted or excluded records. Never resolve an old ID against
+    // the destination account; surviving relationships are mapped only within this import.
+    return value ?? null;
+  }
+
+  const restore = db.transaction(() => {
+    const statements = new Map<string, ReturnType<DB['prepare']>>();
+    function insert(section: BackupSection, row: BackupRow, overrides: Record<string, BackupValue> = {}) {
+      const spec = BACKUP_TABLES[section];
+      const fields = {
+        ...backupFields(row, spec.fields),
+        ...overrides,
+        id: mapped(section, row.id, true)!,
+        ...(spec.owner ? { user_id: userId } : {}),
+      };
+      const columns = Object.keys(fields);
+      // Identifiers come only from the fixed schema above; all backup values are bound.
+      const sql = `INSERT INTO ${spec.table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
+      let statement = statements.get(sql);
+      if (!statement) {
+        statement = db.prepare(sql);
+        statements.set(sql, statement);
+      }
+      statement.run(...Object.values(fields));
+    }
+
+    const restoredDefaults = rows.get('breedChainTemplates')!.filter((row) => row.is_default === 1 || row.is_default === true);
+    if (restoredDefaults.length) {
+      db.prepare('UPDATE breed_chain_templates SET is_default = 0 WHERE user_id = ?').run(userId);
+    }
+    for (const row of rows.get('breedChainTemplates')!) {
+      insert('breedChainTemplates', row, { is_default: row === restoredDefaults[0] ? 1 : 0 });
+    }
+
+    // Parent IDs require existing rabbits; insert all rabbits before wiring up their pedigree.
+    for (const row of rows.get('rabbits')!) {
+      insert('rabbits', row, {
+        name: (row.name as string | undefined) || 'Rabbit',
+        created_at: (row.created_at as string | undefined) || now,
+        updated_at: (row.updated_at as string | undefined) || now,
+        share_token: newToken(),
+      });
+    }
+    for (const row of rows.get('litters')!) {
+      insert('litters', row, {
+        code: (row.code as string | undefined) || 'L-RESTORED',
+        bred_date: (row.bred_date as string | undefined) || now.slice(0, 10),
+        created_at: (row.created_at as string | undefined) || now,
+        updated_at: (row.updated_at as string | undefined) || now,
+        sire_id: mapped('rabbits', row.sire_id),
+        dam_id: mapped('rabbits', row.dam_id),
+        chain_template_id: mapped('breedChainTemplates', row.chain_template_id),
+      });
+    }
+
+    const linkRabbit = db.prepare('UPDATE rabbits SET sire_id = ?, dam_id = ?, litter_id = ? WHERE id = ? AND user_id = ?');
+    for (const row of rows.get('rabbits')!) {
+      linkRabbit.run(mapped('rabbits', row.sire_id), mapped('rabbits', row.dam_id), mapped('litters', row.litter_id), mapped('rabbits', row.id, true), userId);
+    }
+
+    for (const row of rows.get('weightLogs')!) insert('weightLogs', row, { rabbit_id: mapped('rabbits', row.rabbit_id, true) });
+    for (const row of rows.get('kits')!) {
+      insert('kits', row, { litter_id: mapped('litters', row.litter_id, true), promoted_rabbit_id: mapped('rabbits', row.promoted_rabbit_id) });
+    }
+    for (const row of rows.get('kitWeightLogs')!) insert('kitWeightLogs', row, { kit_id: mapped('kits', row.kit_id, true) });
+    for (const section of ['healthRecords', 'showRecords'] as const) {
+      for (const row of rows.get(section)!) insert(section, row, { rabbit_id: mapped('rabbits', row.rabbit_id, true) });
+    }
+    const taskLinksHealthRecord = db.prepare('PRAGMA table_info(tasks)').all().some((column) => column.name === 'health_record_id');
+    for (const row of rows.get('tasks')!) {
+      insert('tasks', row, {
+        rabbit_id: mapped('rabbits', row.rabbit_id),
+        litter_id: mapped('litters', row.litter_id),
+        ...(taskLinksHealthRecord ? { health_record_id: mapped('healthRecords', row.health_record_id) } : {}),
+      });
+    }
+    for (const row of rows.get('contacts')!) insert('contacts', row);
+    for (const row of rows.get('transactions')!) {
+      insert('transactions', row, {
+        type: (row.type as string | undefined) || 'expense',
+        category: (row.category as string | undefined) || 'Other',
+        amount_cents: (row.amount_cents as number | undefined) ?? 0,
+        date: (row.date as string | undefined) || now.slice(0, 10),
+        created_at: (row.created_at as string | undefined) || now,
+        rabbit_id: mapped('rabbits', row.rabbit_id),
+        litter_id: mapped('litters', row.litter_id),
+        contact_id: mapped('contacts', row.contact_id),
+      });
+    }
+
+    const settingsColumns = Object.keys(settings);
+    if (settingsColumns.length) {
+      // Leave account identity, public slug/visibility, and calendar credential unchanged.
+      db.prepare(`UPDATE rabbitry_settings SET ${settingsColumns.map((column) => `${column} = ?`).join(', ')}, updated_at = ? WHERE user_id = ?`)
+        .run(...Object.values(settings), now, userId);
+    }
+  });
+  restore();
+
+  return {
+    restoredRabbits: count('rabbits'),
+    restoredLitters: count('litters'),
+    restoredTransactions: count('transactions'),
+    restoredCounts: Object.fromEntries(BACKUP_SECTIONS.map((section) => [section, count(section)])),
+  };
 }
 
 export function createSettingsRouter(db: DB): Router {
@@ -304,110 +510,20 @@ export function createSettingsRouter(db: DB): Router {
 
   // Restore / Import JSON Backup (merges safely into current user's account)
   router.post('/import/json', (req: AuthRequest, res) => {
-    const uid = req.userId!;
-    const backup = req.body;
-    if (!backup || backup.format !== 'rabbittree-backup-v1') {
+    const backup: unknown = req.body;
+    if (!isBackupRow(backup) || backup.format !== 'rabbittree-backup-v1') {
       res.status(400).json({ error: 'Invalid RabbitTree JSON backup format' });
       return;
     }
-
-    const now = new Date().toISOString();
-    const idMap = new Map<string, string>();
-    const mapId = (oldId: string | null | undefined, prefix: string) => {
-      if (!oldId) return null;
-      if (!idMap.has(oldId)) idMap.set(oldId, `${prefix}_${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36).slice(-4)}`);
-      return idMap.get(oldId)!;
-    };
-
-    let restoredRabbits = 0;
-    let restoredLitters = 0;
-    let restoredTransactions = 0;
-
-    const tx = db.transaction(() => {
-      // Pass 1: insert rabbits without parent FKs first
-      if (Array.isArray(backup.rabbits)) {
-        const stmt = db.prepare(`
-          INSERT INTO rabbits (
-            id, user_id, prefix, name, tattoo, registration_number, gc_number,
-            sex, breed, variety, genotype, dob, acquired_date, weight_grams,
-            cage, status, origin, price_cents, is_public_for_sale, notes,
-            share_token, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const r of backup.rabbits) {
-          const newRabId = mapId(r.id, 'rab')!;
-          stmt.run(
-            newRabId, uid, r.prefix || '', r.name || 'Rabbit', r.tattoo || '',
-            r.registration_number || '', r.gc_number || '', r.sex || 'unknown',
-            r.breed || '', r.variety || '', r.genotype || '', r.dob || null,
-            r.acquired_date || null, r.weight_grams ?? null, r.cage || '',
-            r.status || 'active', r.origin || 'born_here', r.price_cents ?? null,
-            r.is_public_for_sale ? 1 : 0, r.notes || '',
-            `${newRabId}_${Math.random().toString(36).slice(2, 8)}`,
-            r.created_at || now, now
-          );
-          restoredRabbits += 1;
-        }
-        // Pass 2: link sire_id / dam_id
-        const linkStmt = db.prepare('UPDATE rabbits SET sire_id = ?, dam_id = ? WHERE id = ? AND user_id = ?');
-        for (const r of backup.rabbits) {
-          const newRabId = idMap.get(r.id);
-          const newSire = r.sire_id ? idMap.get(r.sire_id) ?? null : null;
-          const newDam = r.dam_id ? idMap.get(r.dam_id) ?? null : null;
-          if (newRabId && (newSire || newDam)) {
-            linkStmt.run(newSire, newDam, newRabId, uid);
-          }
-        }
+    try {
+      res.json({ ok: true, ...restoreBackup(db, req.userId!, backup) });
+    } catch (error) {
+      if (error instanceof InvalidBackup || (error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 0xff) === 19)) {
+        res.status(400).json({ error: error instanceof InvalidBackup ? error.message : 'The backup contains invalid records. Nothing was restored.' });
+        return;
       }
-
-      if (Array.isArray(backup.litters)) {
-        const stmt = db.prepare(`
-          INSERT INTO litters (
-            id, user_id, code, sire_id, dam_id, sire_name_snapshot, dam_name_snapshot,
-            breed, bred_date, fall_offs, palpation_date, palpation_result, expected_due_date,
-            kindle_date, wean_date, cage, born_alive, born_dead, fostered_in, fostered_out,
-            status, notes, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const l of backup.litters) {
-          const newLitId = mapId(l.id, 'lit')!;
-          stmt.run(
-            newLitId, uid, l.code || 'L-RESTORED',
-            l.sire_id ? idMap.get(l.sire_id) ?? null : null,
-            l.dam_id ? idMap.get(l.dam_id) ?? null : null,
-            l.sire_name_snapshot || '', l.dam_name_snapshot || '',
-            l.breed || '', l.bred_date || now.slice(0, 10), Number(l.fall_offs || 0),
-            l.palpation_date || null, l.palpation_result || 'pending',
-            l.expected_due_date || null, l.kindle_date || null, l.wean_date || null,
-            l.cage || '', Number(l.born_alive || 0), Number(l.born_dead || 0),
-            Number(l.fostered_in || 0), Number(l.fostered_out || 0),
-            l.status || 'bred', l.notes || '', l.created_at || now, now
-          );
-          restoredLitters += 1;
-        }
-      }
-
-      if (Array.isArray(backup.transactions)) {
-        const stmt = db.prepare(`
-          INSERT INTO transactions (
-            id, user_id, type, category, amount_cents, date, description, rabbit_id, litter_id, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const t of backup.transactions) {
-          stmt.run(
-            mapId(t.id, 'txn')!, uid, t.type || 'expense', t.category || 'Other',
-            Number(t.amount_cents || 0), t.date || now.slice(0, 10), t.description || '',
-            t.rabbit_id ? idMap.get(t.rabbit_id) ?? null : null,
-            t.litter_id ? idMap.get(t.litter_id) ?? null : null,
-            t.created_at || now
-          );
-          restoredTransactions += 1;
-        }
-      }
-    });
-
-    tx();
-    res.json({ ok: true, restoredRabbits, restoredLitters, restoredTransactions });
+      throw error;
+    }
   });
 
   // CSV exports for Rabbits, Litters, Transactions
