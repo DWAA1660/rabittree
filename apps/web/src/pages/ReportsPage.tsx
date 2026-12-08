@@ -40,15 +40,53 @@ interface ProductionReport {
 
 export function ReportsPage() {
   const { settings } = useAuth();
-  const [report, setReport] = useState<ProductionReport | null>(null);
+  const [state, setState] = useState<{ status: 'loading' } | { status: 'error' } | { status: 'ready'; report: ProductionReport }>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
   const [sexFilter, setSexFilter] = useState<'all' | 'doe' | 'buck'>('all');
 
   useEffect(() => {
-    apiFetch<ProductionReport>('/reports/production').then(setReport);
-  }, []);
+    let cancelled = false;
+    const controller = new AbortController();
+    void apiFetch<ProductionReport>('/reports/production', { signal: controller.signal })
+      .then((report) => {
+        if (!report?.overview || !report.harvest || !Array.isArray(report.breederLeaderboard) || !Array.isArray(report.herdByBreed)) {
+          throw new Error('Invalid production report.');
+        }
+        if (!cancelled) setState({ status: 'ready', report });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ status: 'error' });
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [attempt]);
 
-  if (!report) {
-    return <div className="py-12 text-center text-sm text-stone-500">Generating rabbitry production report...</div>;
+  if (state.status === 'loading') {
+    return <div role="status" className="py-12 text-center text-sm text-stone-500">Generating rabbitry production report…</div>;
+  }
+  if (state.status === 'error') {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <h1 className="text-2xl font-bold">Production Reports</h1>
+        <p role="alert" className="text-sm text-stone-600">Could not load the production report. Check your connection and try again.</p>
+        <button type="button" className="workspace-button" onClick={() => {
+          setState({ status: 'loading' });
+          setAttempt((value) => value + 1);
+        }}>Retry report</button>
+      </div>
+    );
+  }
+  const { report } = state;
+  if (!report.overview.totalLitters && !report.harvest.butcheredCount && !report.herdByBreed.length && !report.breederLeaderboard.length) {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <h1 className="text-2xl font-bold">Production Reports</h1>
+        <p className="text-sm text-stone-600">There is no herd or production data to report yet.</p>
+        <Link to="/rabbits" className="workspace-button">Open herd</Link>
+      </div>
+    );
   }
 
   const leaders = report.breederLeaderboard.filter((b) => sexFilter === 'all' || b.sex === sexFilter);
