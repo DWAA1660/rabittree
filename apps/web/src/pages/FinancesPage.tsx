@@ -1,3 +1,4 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DollarSign, Pencil, Plus, Trash2, Users } from 'lucide-react';
@@ -35,7 +36,7 @@ export function FinancesPage() {
     type: 'expense' as 'income' | 'expense',
     category: EXPENSE_CATEGORIES[0],
     amountDollars: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: localDateKey(undefined, settings?.timeZone ?? undefined),
     description: '',
     rabbitId: '',
     contactId: '',

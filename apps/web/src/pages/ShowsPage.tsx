@@ -1,3 +1,4 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -85,7 +86,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [form, setForm] = useState({
     rabbitId: '',
     showName: '',
-    showDate: new Date().toISOString().slice(0, 10),
+    showDate: localDateKey(undefined, settings?.timeZone ?? undefined),
     location: '',
     judge: '',
     rabbitClass: 'Senior Buck',
@@ -125,7 +126,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
     title: '',
     clubName: '',
     showTypes: ['arba_all_breed'] as UpcomingShowType[],
-    startDate: new Date().toISOString().slice(0, 10),
+    startDate: localDateKey(undefined, settings?.timeZone ?? undefined),
     startTime: '08:30',
     endDate: '',
     endTime: '',
@@ -233,7 +234,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   }
 
   function openNewUpcomingModal() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDateKey(undefined, settings?.timeZone ?? undefined);
     setEditingUpcomingId(null);
     setPostError('');
     setDuplicateCandidate(null);

@@ -1,10 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { publicUrl } from '../lib/publicUrl';
+import { CameraSession } from '../lib/cameraSession';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Camera, Printer, QrCode, Search, X } from 'lucide-react';
 import { formatWeight, type Rabbit } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+
+type QrDetector = { detect(video: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
+type QrDetectorConstructor = new (options: { formats: string[] }) => QrDetector;
+
+function getQrDetector(): QrDetectorConstructor | undefined {
+  return (window as Window & { BarcodeDetector?: QrDetectorConstructor }).BarcodeDetector;
+}
 
 export function CageCardsPage() {
   const { settings } = useAuth();
@@ -18,28 +27,51 @@ export function CageCardsPage() {
   const [lookupError, setLookupError] = useState('');
 
   // Camera QR Scanner state
-  const [scanning, setScanning] = useState(false);
+  const [cameraState, setCameraState] = useState<'closed' | 'opening' | 'scanning'>('closed');
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const camera = useRef(new CameraSession()).current;
+  const cancelScan = useRef<(() => void) | null>(null);
+
+  const stopCamera = useCallback(() => {
+    cancelScan.current?.();
+    camera.stop();
+    setCameraState('closed');
+  }, [camera]);
 
   useEffect(() => {
+    let active = true;
     apiFetch<Rabbit[]>('/rabbits').then(async (list) => {
-      const active = list.filter((r) => ['active', 'junior', 'for_sale'].includes(r.status));
-      setRabbits(active);
-      setSelectedIds(new Set(active.map((r) => r.id)));
+      if (!active) return;
+      const printable = list.filter((r) => ['active', 'junior', 'for_sale'].includes(r.status));
+      setRabbits(printable);
+      setSelectedIds(new Set(printable.map((r) => r.id)));
 
       const entries = await Promise.all(
-        active.map(async (r) => {
-          const url = `${window.location.origin}/rabbits/${r.id}`;
+        printable.map(async (r) => {
+          const url = publicUrl(`/rabbits/${r.id}`);
           const dataUrl = await QRCode.toDataURL(url, { width: 140, margin: 1 });
           return [r.id, dataUrl] as const;
         })
       );
-      setQrMap(Object.fromEntries(entries));
+      if (active) setQrMap(Object.fromEntries(entries));
     });
 
-    return () => stopCamera();
+    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    function pauseIfHidden() {
+      if (document.hidden) stopCamera();
+    }
+    document.addEventListener('visibilitychange', pauseIfHidden);
+    window.addEventListener('pagehide', stopCamera);
+    return () => {
+      document.removeEventListener('visibilitychange', pauseIfHidden);
+      window.removeEventListener('pagehide', stopCamera);
+      cancelScan.current?.();
+      camera.stop();
+    };
+  }, [camera, stopCamera]);
 
   function toggleId(id: string) {
     setSelectedIds((prev) => {
@@ -50,63 +82,95 @@ export function CageCardsPage() {
     });
   }
 
-  async function lookupAndOpen(code: string) {
+  const lookupAndOpen = useCallback(async (code: string, isCurrent: () => boolean = () => true): Promise<boolean> => {
     setLookupError('');
     try {
       const rabbit = await apiFetch<Rabbit>(`/rabbits/lookup?code=${encodeURIComponent(code.trim())}`);
+      if (!isCurrent()) return false;
       stopCamera();
       navigate(`/rabbits/${rabbit.id}`);
+      return true;
     } catch (err: any) {
-      setLookupError(err.message || 'Not found');
+      if (isCurrent()) setLookupError(err.message || 'Not found');
+      return false;
     }
-  }
+  }, [navigate, stopCamera]);
 
   async function startCamera() {
     setLookupError('');
+    const BarcodeDetector = getQrDetector();
+    if (!BarcodeDetector) {
+      setLookupError('Live QR scanning is not supported here. Enter the ear tattoo or paste a QR link.');
+      return;
+    }
+    setCameraState('opening');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-      });
-      streamRef.current = stream;
-      setScanning(true);
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-        }
-        // Use native BarcodeDetector if available (Chrome, Android, Edge)
-        const BD = (window as any).BarcodeDetector;
-        if (BD) {
-          const detector = new BD({ formats: ['qr_code'] });
-          const interval = window.setInterval(async () => {
-            if (!videoRef.current || !streamRef.current) {
-              clearInterval(interval);
-              return;
-            }
-            try {
-              const codes = await detector.detect(videoRef.current);
-              if (codes.length > 0 && codes[0].rawValue) {
-                clearInterval(interval);
-                lookupAndOpen(codes[0].rawValue);
-              }
-            } catch {
-              // ignore frame errors
-            }
-          }, 500);
-        }
-      }, 100);
+      const stream = await camera.start(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }));
+      if (!stream || camera.activeStream !== stream) return;
+      if (document.hidden) {
+        stopCamera();
+        return;
+      }
+      setCameraState('scanning');
     } catch {
+      stopCamera();
       setLookupError('Camera permission unavailable — enter ear tattoo or code manually below.');
     }
   }
 
-  function stopCamera() {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
+  useEffect(() => {
+    if (cameraState !== 'scanning') return;
+    const stream = camera.activeStream;
+    const videoElement = videoRef.current;
+    if (!stream || !videoElement) return;
+    const video = videoElement;
+    const BarcodeDetector = getQrDetector();
+    if (!BarcodeDetector) {
+      stopCamera();
+      return;
     }
-    setScanning(false);
-  }
+
+    const Detector = BarcodeDetector;
+    let stopped = false;
+    let timer: number | undefined;
+    function cancel() {
+      stopped = true;
+      window.clearTimeout(timer);
+      video.srcObject = null;
+    }
+    cancelScan.current = cancel;
+    video.srcObject = stream;
+    async function scan(detector: QrDetector) {
+      if (stopped) return;
+      try {
+        const [code] = await detector.detect(video);
+        if (!stopped && code?.rawValue) {
+          const opened = await lookupAndOpen(code.rawValue, () => !stopped);
+          if (!stopped && !opened) stopCamera();
+          return;
+        }
+      } catch {
+        // A frame may not be ready yet. Try again while this session is current.
+      }
+      if (!stopped) timer = window.setTimeout(() => void scan(detector), 500);
+    }
+    async function playAndScan() {
+      try {
+        const detector = new Detector({ formats: ['qr_code'] });
+        await video.play();
+        if (!stopped) timer = window.setTimeout(() => void scan(detector), 500);
+      } catch {
+        if (stopped) return;
+        stopCamera();
+        setLookupError('Could not start live QR scanning. Enter the ear tattoo or paste a QR link.');
+      }
+    }
+    void playAndScan();
+    return () => {
+      cancel();
+      if (cancelScan.current === cancel) cancelScan.current = null;
+    };
+  }, [camera, cameraState, lookupAndOpen, stopCamera]);
 
   const cardsToPrint = rabbits.filter((r) => selectedIds.has(r.id));
 
@@ -155,17 +219,17 @@ export function CageCardsPage() {
             </button>
           </form>
           <button
-            onClick={scanning ? stopCamera : startCamera}
+            onClick={cameraState === 'closed' ? startCamera : stopCamera}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] border border-[#B7E4C7] text-xs font-bold cursor-pointer"
           >
-            {scanning ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
-            {scanning ? 'Stop Camera' : 'Scan QR with Camera'}
+            {cameraState !== 'closed' ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+            {cameraState === 'opening' ? 'Cancel Camera' : cameraState === 'scanning' ? 'Stop Camera' : 'Scan QR with Camera'}
           </button>
         </div>
 
         {lookupError && <div className="text-xs text-red-600 font-medium">{lookupError}</div>}
 
-        {scanning && (
+        {cameraState === 'scanning' && (
           <div className="relative rounded-xl overflow-hidden bg-black max-w-sm">
             <video ref={videoRef} playsInline muted className="w-full h-56 object-cover" />
             <div className="absolute inset-0 border-2 border-[#D8F3DC]/60 m-8 rounded-xl pointer-events-none" />

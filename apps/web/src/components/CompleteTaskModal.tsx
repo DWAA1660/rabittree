@@ -1,7 +1,9 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useState } from 'react';
 import { CheckCircle2, ClipboardCheck, X } from 'lucide-react';
 import { lbsOzToGramsExact, type HealthRecordType, type Task, type TaskCompletionData } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
 export type TaskCompletionKind =
   | 'palpation'
@@ -50,7 +52,8 @@ export function CompleteTaskModal({
 }) {
   const kind = getTaskCompletionKind(task);
   const isCavy = task.litterSpecies === 'cavy' || task.rabbitSpecies === 'cavy';
-  const today = new Date().toISOString().slice(0, 10);
+  const { settings } = useAuth();
+  const today = localDateKey(undefined, settings?.timeZone ?? undefined);
 
   const [date, setDate] = useState(today);
   const [notes, setNotes] = useState('');

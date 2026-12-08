@@ -1,3 +1,4 @@
+import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -79,7 +80,7 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
   }, [id, pickupStopIndex, selectedBreed, speciesFilter, sex]);
 
   function copyShareUrl() {
-    const url = `${window.location.origin}/routes/${id}`;
+    const url = publicUrl(`/routes/${id}`);
     navigator.clipboard?.writeText(url).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);

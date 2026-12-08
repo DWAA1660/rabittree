@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Printer, Trophy } from 'lucide-react';
-import { formatCurrency, formatWeight } from '@rabbittree/shared';
+import { formatCurrency, formatWeight, localDateKey } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -111,7 +111,7 @@ export function ReportsPage() {
       {/* Print Header */}
       <div className="hidden print:block border-b-2 border-[#1B4332] pb-2">
         <div className="text-xl font-bold">{settings?.name} — Production &amp; Harvest Summary Report</div>
-        <div className="text-xs text-stone-600">Generated {new Date().toISOString().slice(0, 10)}</div>
+        <div className="text-xs text-stone-600">Generated {localDateKey(undefined, settings?.timeZone ?? undefined)}</div>
       </div>
 
       {/* Top Metrics */}

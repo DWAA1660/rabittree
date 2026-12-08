@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -55,7 +55,9 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const { user, settings, setSettings } = useAuth();
   const [data, setData] = useState<MarketplaceResponse>({ listings: [], breeds: [] });
   const [myRabbits, setMyRabbits] = useState<Rabbit[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [searchStatus, setSearchStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [searchVersion, setSearchVersion] = useState(0);
+  const [herdVersion, setHerdVersion] = useState(0);
 
   // Filters
   const [selectedBreed, setSelectedBreed] = useState('all');
@@ -64,6 +66,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [maxPrice, setMaxPrice] = useState('');
   const [sort, setSort] = useState('newest');
   const [q, setQ] = useState('');
+  const [submitted, setSubmitted] = useState({ q: '', maxPrice: '' });
   const [onlyMine, setOnlyMine] = useState(false);
   const [onlyWithRoutes, setOnlyWithRoutes] = useState(false);
 
@@ -146,7 +149,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       }
       const refreshed = await apiFetch<Array<{ id: string; photoUrl: string }>>(`/rabbits/${listRabbitId}/photos`);
       setListPhotos(refreshed);
-      await load();
+      refreshListings();
     } finally {
       setUploadingSalePhotos(false);
     }
@@ -156,44 +159,67 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     if (!listRabbitId) return;
     await apiFetch(`/rabbits/${listRabbitId}/photos/${photoId}`, { method: 'DELETE' });
     setListPhotos((prev) => prev.filter((p) => p.id !== photoId));
-    await load();
+    refreshListings();
   }
 
-  async function load() {
-    setLoading(true);
-    try {
-      const qs = new URLSearchParams();
-      if (selectedBreed !== 'all') qs.set('breed', selectedBreed);
-      if (speciesFilter !== 'all') qs.set('species', speciesFilter);
-      if (sex !== 'all') qs.set('sex', sex);
-      if (maxPrice && Number(maxPrice) > 0) qs.set('maxPriceCents', String(Math.round(Number(maxPrice) * 100)));
-      if (onlyWithRoutes) qs.set('hasRoutes', 'true');
-      if (sort !== 'newest') qs.set('sort', sort);
-      if (q.trim()) qs.set('q', q.trim());
-      if (hasActiveBuyerFilter) {
-        qs.set('buyerCity', buyerCity.trim());
-        if (buyerLat !== null && buyerLon !== null) {
-          qs.set('buyerLat', String(buyerLat));
-          qs.set('buyerLon', String(buyerLon));
-        }
-        qs.set('buyerMaxMiles', String(buyerMaxMiles));
-      }
-
-      const res = await apiFetch<MarketplaceResponse>(`/public/marketplace?${qs.toString()}`);
-      setData(res);
-
-      if (user) {
-        const mine = await apiFetch<Rabbit[]>('/rabbits');
-        setMyRabbits(mine.filter((r) => ['active', 'junior', 'for_sale'].includes(r.status)));
-      }
-    } finally {
-      setLoading(false);
+  const params = new URLSearchParams();
+  if (selectedBreed !== 'all') params.set('breed', selectedBreed);
+  if (speciesFilter !== 'all') params.set('species', speciesFilter);
+  if (sex !== 'all') params.set('sex', sex);
+  if (Number(submitted.maxPrice) > 0) params.set('maxPriceCents', String(Math.round(Number(submitted.maxPrice) * 100)));
+  if (onlyWithRoutes) params.set('hasRoutes', 'true');
+  if (sort !== 'newest') params.set('sort', sort);
+  if (submitted.q.trim()) params.set('q', submitted.q.trim());
+  if (hasActiveBuyerFilter) {
+    params.set('buyerCity', buyerCity.trim());
+    if (buyerLat !== null && buyerLon !== null) {
+      params.set('buyerLat', String(buyerLat));
+      params.set('buyerLon', String(buyerLon));
     }
+    params.set('buyerMaxMiles', String(buyerMaxMiles));
   }
+  const marketplaceQuery = params.toString();
 
   useEffect(() => {
-    load();
-  }, [selectedBreed, speciesFilter, sex, sort, onlyWithRoutes, user, buyerCity, buyerCityVerified, buyerLat, buyerLon, buyerMaxMiles]);
+    const request = new AbortController();
+    setSearchStatus('loading');
+    void apiFetch<MarketplaceResponse>(`/public/marketplace?${marketplaceQuery}`, { signal: request.signal })
+      .then((result) => {
+        if (request.signal.aborted) return;
+        if (!Array.isArray(result?.listings) || !Array.isArray(result?.breeds)) {
+          setSearchStatus('error');
+          return;
+        }
+        setData(result);
+        setSearchStatus('ready');
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setSearchStatus('error');
+      });
+    return () => request.abort();
+  }, [marketplaceQuery, searchVersion]);
+
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) {
+      setMyRabbits([]);
+      return;
+    }
+    const request = new AbortController();
+    void apiFetch<Rabbit[]>('/rabbits', { signal: request.signal })
+      .then((mine) => {
+        if (!request.signal.aborted) setMyRabbits(mine.filter((r) => ['active', 'junior', 'for_sale'].includes(r.status)));
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setMyRabbits([]);
+      });
+    return () => request.abort();
+  }, [userId, herdVersion]);
+
+  function refreshListings() {
+    setSearchVersion((version) => version + 1);
+    setHerdVersion((version) => version + 1);
+  }
 
   function clearBuyerLocation() {
     setBuyerCity('');
@@ -284,7 +310,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     setListRabbitId('');
     setListPriceDollars('');
     setListNotes('');
-    load();
+    refreshListings();
   }
 
   async function markSoldOrUnlist(id: string, nextStatus: 'sold' | 'active') {
@@ -292,9 +318,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
       method: 'PUT',
       body: JSON.stringify({ status: nextStatus, isPublicForSale: false }),
     });
-    load();
+    refreshListings();
   }
 
+  const knownBreeds = new Set(ALL_BREEDS);
+  const browseBreeds = [...ALL_BREEDS, ...data.breeds.map(({ breed }) => breed).filter((breed) => !knownBreeds.has(breed))];
   const visibleListings = onlyMine && user ? data.listings.filter((l) => l.userId === user.id) : data.listings;
 
   const content = (
@@ -358,7 +386,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold bg-white"
             >
               <option value="all">🌐 All Breeds</option>
-              {ALL_BREEDS.map((b) => (
+              {browseBreeds.map((b) => (
                 <option key={b} value={b}>
                   {b}
                 </option>
@@ -501,7 +529,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              load();
+              setSubmitted({ q, maxPrice });
+              setSearchVersion((version) => version + 1);
             }}
             className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap items-center gap-2.5"
           >
@@ -589,9 +618,21 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           </form>
 
           {/* Listings Grid */}
-          {loading ? (
-            <div className="py-12 text-center text-sm text-stone-500">Loading available rabbits...</div>
-          ) : visibleListings.length === 0 ? (
+          {searchStatus === 'loading' && (
+            <div role="status" className="py-6 text-center text-sm text-stone-500">Loading available rabbits...</div>
+          )}
+          {searchStatus === 'error' && (
+            <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-stone-800">
+              <p>Could not load Marketplace results. {visibleListings.length > 0 && 'The results below are from your last successful search.'}</p>
+              <button type="button" className="mt-2 font-semibold underline" onClick={() => setSearchVersion((version) => version + 1)}>
+                Retry search
+              </button>
+            </div>
+          )}
+          {searchStatus === 'ready' && (
+            <p role="status" className="sr-only">{visibleListings.length} Marketplace results.</p>
+          )}
+          {searchStatus === 'ready' && visibleListings.length === 0 && (
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center space-y-2">
               <ShoppingBag className="w-10 h-10 text-stone-300 mx-auto" />
               <p className="font-semibold text-stone-700">
@@ -619,7 +660,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 )}
               </div>
             </div>
-          ) : (
+          )}
+          {searchStatus !== 'loading' && visibleListings.length > 0 && (
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {visibleListings.map((r) => {
                 const isMine = user && r.userId === user.id;
@@ -1082,7 +1124,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               )}
 
               {listRabbitId && (
-                <RabbitRoutePinsEditor rabbitId={listRabbitId} onChanged={load} />
+                <RabbitRoutePinsEditor rabbitId={listRabbitId} onChanged={refreshListings} />
               )}
 
               <div>

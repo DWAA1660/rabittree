@@ -1,3 +1,4 @@
+import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Baby, Plus, X } from 'lucide-react';
@@ -22,7 +23,7 @@ export function LittersPage() {
     species: defaultSpecies as Species,
     sireId: '',
     damId: '',
-    bredDate: new Date().toISOString().slice(0, 10),
+    bredDate: localDateKey(undefined, settings?.timeZone ?? undefined),
     fallOffs: 2,
     cage: '',
     chainTemplateId: '',

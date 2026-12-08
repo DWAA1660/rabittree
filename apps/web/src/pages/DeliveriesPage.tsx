@@ -1,3 +1,4 @@
+import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -276,7 +277,7 @@ export function DeliveriesPage() {
   const shouldLoadTrains = searchParams.get('q') || '';
 
   function copyRouteShareLink(routeId: string) {
-    const url = `${window.location.origin}/routes/${routeId}`;
+    const url = publicUrl(`/routes/${routeId}`);
     navigator.clipboard?.writeText(url).then(() => {
       setCopiedRouteId(routeId);
       setTimeout(() => setCopiedRouteId((prev) => (prev === routeId ? null : prev)), 2000);
