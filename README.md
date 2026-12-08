@@ -50,6 +50,8 @@ rabbittree/
 
 ## Local Development
 
+Install Node.js 22.13 or newer before running these commands.
+
 ```bash
 npm install
 npm run dev
@@ -60,7 +62,12 @@ npm run dev
 Run all unit & API integration tests:
 ```bash
 npm test
+npm run test:web
 ```
+
+For responsive browser tests using a disposable database: build the app, run `npx playwright install chromium`, then `npm run test:browser`. Check the startup JavaScript budget with `npm run check:web-budget`.
+
+On HTTPS, the web app caches its shell and core barn screens after a connected visit. The first visit needs a connection, and offline records must have been viewed or loaded earlier. The browser worker does not cache API or upload responses; app data uses RabbitTree’s separate offline cache. Native apps use their packaged web files instead.
 
 ---
 
@@ -68,7 +75,7 @@ npm test
 
 RabbitTree runs the **REST API + SQLite database + built Web UI** from a **single Node.js process** and automatically respects Pterodactyl's `SERVER_PORT` (or `PORT`) environment variable.
 
-1. Use a **Node.js 20 / 22** Pterodactyl egg and point the Git repo to `https://github.com/DWAA1660/rabittree`.
+1. Use a **Node.js 22.13 or later** Pterodactyl egg (Node.js 20 is not supported) and point the Git repo to `https://github.com/DWAA1660/rabittree`.
 2. Set Environment Variables in Pterodactyl:
    - `NODE_ENV=production`
    - `JWT_SECRET=<long-random-secret>`

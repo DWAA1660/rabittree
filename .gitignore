@@ -12,3 +12,7 @@ uploads/
 coverage/
 apps/web/ios/
 apps/web/android/
+
+# Browser test artifacts
+/test-results/
+/playwright-report/

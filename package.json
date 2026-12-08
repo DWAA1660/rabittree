@@ -13,13 +13,19 @@
     "start": "node apps/api/dist/index.js",
     "test": "npm run test -w @rabbittree/shared && npm run test -w @rabbittree/api",
     "typecheck": "npm run typecheck -w @rabbittree/shared && npm run typecheck -w @rabbittree/api && npm run typecheck -w @rabbittree/web",
-    "cap:sync": "npm run build -w @rabbittree/web && npm run cap:sync -w @rabbittree/web"
+    "cap:sync": "npm run build -w @rabbittree/web && npm run cap:sync -w @rabbittree/web",
+    "test:web": "vitest run apps/web/src/lib",
+    "test:browser": "playwright test",
+    "check:web-budget": "node scripts/check-web-budget.mjs",
+    "prestart": "node scripts/check-runtime.mjs",
+    "prebuild": "node scripts/check-runtime.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.58.2",
     "concurrently": "^9.1.2",
     "typescript": "^5.8.2"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.13.0"
   }
 }

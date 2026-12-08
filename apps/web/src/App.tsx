@@ -1,32 +1,32 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
-import { HomePage } from './pages/HomePage';
-import { HelpCenterPage } from './pages/HelpCenterPage';
-import { AuthPage } from './pages/AuthPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { RabbitsPage } from './pages/RabbitsPage';
-import { RabbitDetailPage } from './pages/RabbitDetailPage';
-import { PedigreesPage } from './pages/PedigreesPage';
-import { OcrImportPage } from './pages/OcrImportPage';
-import { LittersPage } from './pages/LittersPage';
-import { LitterDetailPage } from './pages/LitterDetailPage';
-import { TasksPage } from './pages/TasksPage';
-import { CageCardsPage } from './pages/CageCardsPage';
-import { HealthPage } from './pages/HealthPage';
-import { ShowsPage } from './pages/ShowsPage';
-import { FinancesPage } from './pages/FinancesPage';
-import { CommunityPage } from './pages/CommunityPage';
-import { MarketplacePage } from './pages/MarketplacePage';
-import { DeliveriesPage } from './pages/DeliveriesPage';
-import { BarnPage } from './pages/BarnPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { PublicPedigreePage } from './pages/PublicPedigreePage';
-import { PublicRabbitryPage } from './pages/PublicRabbitryPage';
-import { PublicRoutePage } from './pages/PublicRoutePage';
-import { TransferClaimPage } from './pages/TransferClaimPage';
+const HomePage = lazy(() => import('./pages/HomePage').then((module) => ({ default: module.HomePage })));
+const HelpCenterPage = lazy(() => import('./pages/HelpCenterPage').then((module) => ({ default: module.HelpCenterPage })));
+const AuthPage = lazy(() => import('./pages/AuthPage').then((module) => ({ default: module.AuthPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const RabbitsPage = lazy(() => import('./pages/RabbitsPage').then((module) => ({ default: module.RabbitsPage })));
+const RabbitDetailPage = lazy(() => import('./pages/RabbitDetailPage').then((module) => ({ default: module.RabbitDetailPage })));
+const PedigreesPage = lazy(() => import('./pages/PedigreesPage').then((module) => ({ default: module.PedigreesPage })));
+const OcrImportPage = lazy(() => import('./pages/OcrImportPage').then((module) => ({ default: module.OcrImportPage })));
+const LittersPage = lazy(() => import('./pages/LittersPage').then((module) => ({ default: module.LittersPage })));
+const LitterDetailPage = lazy(() => import('./pages/LitterDetailPage').then((module) => ({ default: module.LitterDetailPage })));
+const TasksPage = lazy(() => import('./pages/TasksPage').then((module) => ({ default: module.TasksPage })));
+const CageCardsPage = lazy(() => import('./pages/CageCardsPage').then((module) => ({ default: module.CageCardsPage })));
+const HealthPage = lazy(() => import('./pages/HealthPage').then((module) => ({ default: module.HealthPage })));
+const ShowsPage = lazy(() => import('./pages/ShowsPage').then((module) => ({ default: module.ShowsPage })));
+const FinancesPage = lazy(() => import('./pages/FinancesPage').then((module) => ({ default: module.FinancesPage })));
+const CommunityPage = lazy(() => import('./pages/CommunityPage').then((module) => ({ default: module.CommunityPage })));
+const MarketplacePage = lazy(() => import('./pages/MarketplacePage').then((module) => ({ default: module.MarketplacePage })));
+const DeliveriesPage = lazy(() => import('./pages/DeliveriesPage').then((module) => ({ default: module.DeliveriesPage })));
+const BarnPage = lazy(() => import('./pages/BarnPage').then((module) => ({ default: module.BarnPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((module) => ({ default: module.ReportsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
+const PublicPedigreePage = lazy(() => import('./pages/PublicPedigreePage').then((module) => ({ default: module.PublicPedigreePage })));
+const PublicRabbitryPage = lazy(() => import('./pages/PublicRabbitryPage').then((module) => ({ default: module.PublicRabbitryPage })));
+const PublicRoutePage = lazy(() => import('./pages/PublicRoutePage').then((module) => ({ default: module.PublicRoutePage })));
+const TransferClaimPage = lazy(() => import('./pages/TransferClaimPage').then((module) => ({ default: module.TransferClaimPage })));
 
 function WorkspaceRoute() {
   const { user, loading } = useAuth();
@@ -57,6 +57,7 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={<div className="workspace-loading" role="status">Loading RabbitTree…</div>}>
         <Routes>
           {/* Public Showcase, Help Center, Auth & Shared Links */}
           <Route path="/home" element={<HomePage />} />
@@ -92,6 +93,7 @@ export function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

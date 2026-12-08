@@ -680,7 +680,8 @@ export function HomePage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link
+            <Link to="/help#install" className="hover:underline">Install RabbitTree</Link>
+              <Link
               to="/help"
               className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50"
             >
