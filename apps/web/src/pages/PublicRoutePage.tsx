@@ -1,4 +1,5 @@
 import { publicUrl } from '../lib/publicUrl';
+import { RouteItinerary } from '../components/RouteItinerary';
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -253,6 +254,12 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
               </div>
             )}
           </div>
+
+          <RouteItinerary
+            stops={route.waypoints}
+            departure={`${route.departureDate} (${route.departureTimeZone || 'time zone not specified'})`}
+            notes={route.notes}
+          />
 
           {/* Filter Bar */}
           <form

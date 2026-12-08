@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { HANDOFF_LABELS, stopEtaOutsideRoute, formatRouteEta, isRouteTimeZone } from '@rabbittree/shared';
+import { HANDOFF_LABELS, handoffPayment, stopEtaOutsideRoute, formatRouteEta, isRouteTimeZone } from '@rabbittree/shared';
 import type {
   DeliveryRoute,
   PickupHandoff,
@@ -1542,7 +1542,7 @@ export function createDeliveriesRouter(db: DB): Router {
       }
     }
 
-    let priceCents = Number(b.priceCents || 0);
+    let priceCents = b.priceCents === undefined ? 0 : typeof b.priceCents === 'number' ? b.priceCents : NaN;
     let rabbitName = '';
     if (b.rabbitId) {
       const rab = db.prepare('SELECT name, price_cents FROM rabbits WHERE id = ? AND user_id = ?').get(b.rabbitId, uid) as any;
@@ -1568,7 +1568,13 @@ export function createDeliveriesRouter(db: DB): Router {
       }
     }
     const contactRole = pickupType === 'incoming_pickup' ? 'Seller' : 'Buyer';
-    const depositCents = Number(b.depositCents || 0);
+    const depositCents = b.depositCents === undefined ? 0 : typeof b.depositCents === 'number' ? b.depositCents : NaN;
+    const payment = handoffPayment(priceCents, depositCents, b.allowCredit === true);
+    const paymentError = payment.priceError || payment.depositError || payment.creditError;
+    if (paymentError) {
+      res.status(400).json({ error: paymentError });
+      return;
+    }
     const paidInFull = b.paidInFull ? 1 : priceCents > 0 && depositCents >= priceCents ? 1 : 0;
 
     db.transaction(() => {
@@ -1668,9 +1674,18 @@ export function createDeliveriesRouter(db: DB): Router {
     const nextContact = b.contactName ?? existing.contact_name;
     const nextLocation = b.location ?? existing.location;
     const nextTime = b.timeWindow ?? existing.time_window;
-    const nextPrice = b.priceCents === undefined ? Number(existing.price_cents) : Number(b.priceCents);
-    const nextDeposit = b.depositCents === undefined ? Number(existing.deposit_cents) : Number(b.depositCents);
+    const nextPrice = b.priceCents === undefined ? Number(existing.price_cents) : typeof b.priceCents === 'number' ? b.priceCents : NaN;
+    const nextDeposit = b.depositCents === undefined ? Number(existing.deposit_cents) : typeof b.depositCents === 'number' ? b.depositCents : NaN;
     const paymentChanged = b.priceCents !== undefined || b.depositCents !== undefined;
+    if (paymentChanged) {
+      const unchangedCredit = nextPrice === Number(existing.price_cents) && nextDeposit === Number(existing.deposit_cents);
+      const payment = handoffPayment(nextPrice, nextDeposit, b.allowCredit === true || unchangedCredit);
+      const paymentError = payment.priceError || payment.depositError || payment.creditError;
+      if (paymentError) {
+        res.status(400).json({ error: paymentError });
+        return;
+      }
+    }
     let nextPaidInFull = existing.paid_in_full;
     if (paymentChanged && existing.status !== 'completed') nextPaidInFull = nextPrice > 0 && nextDeposit >= nextPrice ? 1 : 0;
     if (b.paidInFull !== undefined) nextPaidInFull = b.paidInFull ? 1 : 0;

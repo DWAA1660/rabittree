@@ -300,6 +300,7 @@ export async function apiFetch<T = any>(
   }
 
   const method = (options.method || 'GET').toUpperCase();
+  const cacheableRead = method === 'GET' && options.cache !== 'no-store';
   const url = apiUrl(`/api/v1${path}`);
 
   const queueKey = !isFormData && !options.signal && (!options.body || typeof options.body === 'string') &&
@@ -332,7 +333,7 @@ export async function apiFetch<T = any>(
     }
 
     // Cache GET responses for seamless barn offline viewing
-    if (method === 'GET') {
+    if (cacheableRead) {
       try {
         localStorage.setItem(`${CACHE_PREFIX}${path}`, JSON.stringify(data));
       } catch {
@@ -358,7 +359,7 @@ export async function apiFetch<T = any>(
     if (err instanceof ApiError) throw err;
 
     // Network/offline fallback for GET requests
-    if (method === 'GET') {
+    if (cacheableRead) {
       const cached = localStorage.getItem(`${CACHE_PREFIX}${path}`);
       if (cached) return JSON.parse(cached) as T;
     }

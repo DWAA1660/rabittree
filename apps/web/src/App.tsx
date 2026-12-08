@@ -28,6 +28,8 @@ const PublicRabbitryPage = lazy(() => import('./pages/PublicRabbitryPage').then(
 const PublicRoutePage = lazy(() => import('./pages/PublicRoutePage').then((module) => ({ default: module.PublicRoutePage })));
 const TransferClaimPage = lazy(() => import('./pages/TransferClaimPage').then((module) => ({ default: module.TransferClaimPage })));
 
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((module) => ({ default: module.NotFoundPage })));
+
 function WorkspaceRoute() {
   const { user, loading } = useAuth();
   const { pathname, search } = useLocation();
@@ -91,7 +93,7 @@ export function App() {
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
         </Suspense>
       </BrowserRouter>

@@ -43,6 +43,7 @@ import {
   type RabbitrySettings,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { communityDraftKey, decodeCommunityDraft, decodeMessageDraft, EMPTY_POST, useComposerDraft, type CommunityDraft } from '../lib/communityDrafts';
 import { useAuth } from '../context/AuthContext';
 import { triggerNotificationsRefresh } from '../components/NotificationsMenu';
 import { SellTransferModal } from '../components/SellTransferModal';
@@ -118,7 +119,14 @@ function Avatar({
   );
 }
 
-export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | 'shows' | 'directory' | 'messages' }) {
+type CommunityTab = 'feed' | 'shows' | 'directory' | 'messages';
+
+export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: CommunityTab }) {
+  const { user } = useAuth();
+  return <CommunityWorkspace key={user?.id ?? 'guest'} defaultTab={defaultTab} />;
+}
+
+function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   const { user, settings, setSettings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (searchParams.get('tab') as 'feed' | 'shows' | 'directory' | 'messages') || defaultTab;
@@ -144,14 +152,25 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
   const coverInputRef = useRef<HTMLInputElement | null>(null);
 
   // Composer state
-  const [postType, setPostType] = useState<CommunityPostType>('update');
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [linkedRabbitId, setLinkedRabbitId] = useState('');
-  const [breedTag, setBreedTag] = useState('');
+  const postComposer = useComposerDraft(user ? communityDraftKey(user.id) : undefined, EMPTY_POST, decodeCommunityDraft);
+  const { postType, title, body, linkedRabbitId, breedTag, photoName } = postComposer.value;
+  const updatePost = (patch: Partial<CommunityDraft>) => postComposer.write({ ...postComposer.value, ...patch });
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
+  const postingRef = useRef(false);
+  const [postError, setPostError] = useState('');
+  const hasPostDraft = Object.keys(EMPTY_POST).some((key) =>
+    EMPTY_POST[key as keyof CommunityDraft] !== postComposer.value[key as keyof CommunityDraft]);
+  useEffect(() => {
+    if (!photoFile) {
+      setPhotoPreview(null);
+      return;
+    }
+    const preview = URL.createObjectURL(photoFile);
+    setPhotoPreview(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [photoFile]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Comments input per post
@@ -176,7 +195,13 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
   );
   const [threads, setThreads] = useState<MessageThread[]>([]);
   const [inquiries, setInquiries] = useState<PublicInquiry[]>([]);
-  const [activePartnerId, setActivePartnerId] = useState<string>(searchParams.get('message') || '');
+  const activePartnerId = searchParams.get('message') || '';
+  const activePartnerRef = useRef(activePartnerId);
+  activePartnerRef.current = activePartnerId;
+  const listingId = searchParams.get('rabbit') || '';
+  const messageKey = user && activePartnerId ? communityDraftKey(user.id, activePartnerId, listingId || undefined) : undefined;
+  const messageScopeRef = useRef(messageKey);
+  messageScopeRef.current = messageKey;
   const [activePartner, setActivePartner] = useState<{
     userId: string;
     rabbitryName: string;
@@ -186,8 +211,14 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
     avatarUrl?: string | null;
   } | null>(null);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
-  const [msgDraft, setMsgDraft] = useState(searchParams.get('draft') || '');
-  const [attachedListing, setAttachedListing] = useState<MessageListingAttachment | null>(null);
+  const messageComposer = useComposerDraft(messageKey, '', decodeMessageDraft);
+  const msgDraft = messageComposer.value;
+  const [listingPreview, setAttachedListing] = useState<MessageListingAttachment | null>(null);
+  const attachedListing = listingId && listingPreview?.id === listingId ? listingPreview : null;
+  const [sending, setSending] = useState<string | undefined>();
+  const sendingRef = useRef<string | undefined>(undefined);
+  const [messageError, setMessageError] = useState<{ scope: string; message: string }>();
+  const [listingError, setListingError] = useState('');
   const [chatTransferTarget, setChatTransferTarget] = useState<{
     rabbit: Rabbit;
     buyerName: string;
@@ -199,8 +230,8 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
     const tabParam = searchParams.get('tab') as 'feed' | 'shows' | 'directory' | 'messages' | null;
     if (tabParam && ['feed', 'shows', 'directory', 'messages'].includes(tabParam)) {
       setSection(tabParam);
-    } else if (defaultTab === 'messages') {
-      setSection('messages');
+    } else {
+      setSection(defaultTab);
     }
     const boxParam = searchParams.get('box');
     if (boxParam === 'inquiries') {
@@ -208,21 +239,26 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
     } else if (boxParam === 'dms' || searchParams.get('message')) {
       setMessagesBox('dms');
     }
-    const msgPartner = searchParams.get('message');
-    if (msgPartner) {
-      setActivePartnerId(msgPartner);
-    }
     const draftParam = searchParams.get('draft');
-    if (draftParam) {
-      setMsgDraft(draftParam);
+    if (draftParam && messageKey) {
+      // Prefilled route inquiries must not replace an existing message for this listing.
+      if (!msgDraft) messageComposer.write(draftParam);
+      const cleaned = new URLSearchParams(searchParams);
+      cleaned.delete('draft');
+      setSearchParams(cleaned, { replace: true });
     }
-    const rabbitParam = searchParams.get('rabbit');
-    if (rabbitParam) {
-      apiFetch<MessageListingAttachment>(`/community/listing-preview/${encodeURIComponent(rabbitParam)}`)
-        .then(setAttachedListing)
-        .catch(() => {});
-    }
-  }, [searchParams]);
+  }, [searchParams, messageKey, defaultTab]);
+
+  useEffect(() => {
+    setListingError('');
+    setAttachedListing(null);
+    if (!listingId) return;
+    let current = true;
+    apiFetch<MessageListingAttachment>(`/community/listing-preview/${encodeURIComponent(listingId)}`)
+      .then((preview) => { if (current) setAttachedListing(preview); })
+      .catch(() => { if (current) setListingError('Could not load the attached listing. Reopen the listing or remove the attachment to send.'); });
+    return () => { current = false; };
+  }, [listingId, activePartnerId]);
 
   async function loadFeed() {
     const qs = new URLSearchParams();
@@ -257,9 +293,10 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
   async function loadThreadMessages(otherUserId: string) {
     if (!otherUserId) return;
     const res = await apiFetch<{ partner: any; messages: DirectMessage[] }>(`/community/messages/${otherUserId}`);
+    if (activePartnerRef.current !== otherUserId) return;
     setActivePartner(res.partner);
     setMessages(res.messages);
-    loadThreadsAndInquiries();
+    void loadThreadsAndInquiries().catch(() => {});
     triggerNotificationsRefresh();
   }
 
@@ -267,10 +304,11 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
     if (section !== 'messages') return;
     const timer = window.setInterval(() => {
       if (!navigator.onLine) return;
-      loadThreadsAndInquiries();
+      void loadThreadsAndInquiries().catch(() => {});
       if (activePartnerId) {
         apiFetch<{ partner: any; messages: DirectMessage[] }>(`/community/messages/${activePartnerId}`)
           .then((res) => {
+            if (activePartnerRef.current !== activePartnerId) return;
             setActivePartner(res.partner);
             setMessages(res.messages);
           })
@@ -282,7 +320,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
 
   useEffect(() => {
     apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
-    loadThreadsAndInquiries();
+    void loadThreadsAndInquiries().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -292,14 +330,14 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
   useEffect(() => {
     if (section === 'directory') loadDirectory();
     if (section === 'messages') {
-      loadThreadsAndInquiries();
-      if (activePartnerId) loadThreadMessages(activePartnerId);
+      void loadThreadsAndInquiries().catch(() => {});
+      if (activePartnerId) void loadThreadMessages(activePartnerId).catch(() => {});
     }
   }, [section, activePartnerId]);
 
   useEffect(() => {
     if (selectedBreed !== 'all') {
-      setBreedTag(selectedBreed);
+      updatePost({ breedTag: selectedBreed });
     }
   }, [selectedBreed]);
 
@@ -359,7 +397,13 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
 
   async function handlePublishPost(e: React.FormEvent) {
     e.preventDefault();
-    if (!body.trim()) return;
+    if (!user || !body.trim() || postingRef.current || (photoName && !photoFile)) return;
+    setPostError('');
+    if (!navigator.onLine) {
+      setPostError('You’re offline. Reconnect and choose Publish Post again. Your draft has not been posted.');
+      return;
+    }
+    postingRef.current = true;
     setPosting(true);
     try {
       const fd = new FormData();
@@ -370,14 +414,16 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
       if (breedTag) fd.append('breedTag', breedTag);
       if (photoFile) fd.append('photo', photoFile);
 
-      await apiFetch('/community/posts', { method: 'POST', body: fd });
-      setTitle('');
-      setBody('');
-      setLinkedRabbitId('');
+      const published = await apiFetch<CommunityPost>('/community/posts', { method: 'POST', body: fd });
+      if (!published?.id) throw new Error('The server did not confirm publication.');
+      postComposer.clear();
       setPhotoFile(null);
-      setPhotoPreview(null);
-      loadFeed();
+      if (photoInputRef.current) photoInputRef.current.value = '';
+      void loadFeed().catch(() => {});
+    } catch {
+      setPostError('Publication wasn’t confirmed. Check your feed before trying again. Your draft is still here.');
     } finally {
+      postingRef.current = false;
       setPosting(false);
     }
   }
@@ -451,27 +497,55 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
 
   function openMessageWith(targetUserId: string) {
     setMessagesBox('dms');
-    setActivePartnerId(targetUserId);
     setSection('messages');
     setSearchParams({ tab: 'messages', message: targetUserId });
   }
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!activePartnerId || !msgDraft.trim()) return;
-    const sent = await apiFetch<DirectMessage>('/community/messages', {
-      method: 'POST',
-      body: JSON.stringify({
-        recipientUserId: activePartnerId,
-        rabbitId: attachedListing?.id || null,
-        body: msgDraft.trim(),
-      }),
-    });
-    setMessages((prev) => [...prev, sent]);
-    setMsgDraft('');
-    setAttachedListing(null);
-    loadThreadsAndInquiries();
-    triggerNotificationsRefresh();
+    if (!messageKey || !msgDraft.trim() || sendingRef.current || (listingId && !attachedListing)) return;
+    const scope = messageKey;
+    setMessageError(undefined);
+    if (!navigator.onLine) {
+      setMessageError({ scope, message: 'You’re offline. Reconnect and choose Send again.' });
+      return;
+    }
+    sendingRef.current = scope;
+    setSending(scope);
+    try {
+      const sent = await apiFetch<DirectMessage>('/community/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          recipientUserId: activePartnerId,
+          rabbitId: attachedListing?.id || null,
+          body: msgDraft.trim(),
+        }),
+      });
+      if (!sent?.id) throw new Error('The server did not confirm sending.');
+      messageComposer.clear();
+      if (messageScopeRef.current === scope) {
+        setMessages((prev) => prev.some((message) => message.id === sent.id) ? prev : [...prev, sent]);
+        if (listingId) {
+          const cleaned = new URLSearchParams(searchParams);
+          cleaned.delete('rabbit');
+          setSearchParams(cleaned, { replace: true });
+        }
+      }
+      void loadThreadsAndInquiries().catch(() => {});
+      triggerNotificationsRefresh();
+    } catch {
+      setMessageError({ scope, message: 'Sending wasn’t confirmed. Check the conversation before trying again. Your draft is still here.' });
+    } finally {
+      sendingRef.current = undefined;
+      setSending(undefined);
+    }
+  }
+
+  function removeListing() {
+    // A listing draft stays saved with that listing when returning to the conversation.
+    const cleaned = new URLSearchParams(searchParams);
+    cleaned.delete('rabbit');
+    setSearchParams(cleaned, { replace: true });
   }
 
   async function handleMarkListingSoldFromChat(listing: MessageListingAttachment) {
@@ -776,7 +850,8 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
             )}
 
             {/* Post Composer */}
-            <form onSubmit={handlePublishPost} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3.5">
+            <form onSubmit={handlePublishPost} className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
+              <fieldset disabled={posting} className="min-w-0 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <Avatar url={settings?.avatarUrl} name={settings?.name || 'RT'} size="sm" />
@@ -789,7 +864,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                     <button
                       type="button"
                       key={pt}
-                      onClick={() => setPostType(pt)}
+                      onClick={() => updatePost({ postType: pt })}
                       className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition ${
                         postType === pt
                           ? 'bg-[#1B4332] text-white'
@@ -804,7 +879,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
 
               <input
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => updatePost({ title: e.target.value })}
                 placeholder="Headline (optional — e.g. 6 New Zealand kits born, Show transport to Ohio...)"
                 className="w-full px-3 py-2 rounded-xl border border-stone-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
               />
@@ -813,17 +888,28 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                 rows={3}
                 required
                 value={body}
-                onChange={(e) => setBody(e.target.value)}
+                onChange={(e) => updatePost({ body: e.target.value })}
                 placeholder="Share a barn update, litter news, show win, or ask fellow breeders a question..."
                 className="w-full px-3 py-2 rounded-xl border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
               />
 
+              {photoName && !photoFile && (
+                <p role="status" className="text-sm text-amber-900">
+                  Reselect the photo ({photoName}) to publish this draft, or
+                  {' '}<button type="button" className="underline" onClick={() => updatePost({ photoName: '' })}>remove it from the draft</button>.
+                </p>
+              )}
               {photoPreview && (
                 <div className="relative inline-block">
                   <img src={photoPreview} alt="Upload preview" className="h-32 rounded-xl border border-stone-200 object-cover" />
                   <button
                     type="button"
-                    onClick={() => { setPhotoFile(null); setPhotoPreview(null); }}
+                    aria-label="Remove photo"
+                    onClick={() => {
+                      setPhotoFile(null);
+                      updatePost({ photoName: '' });
+                      if (photoInputRef.current) photoInputRef.current.value = '';
+                    }}
                     className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -847,16 +933,21 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) {
-                        setPhotoFile(f);
-                        setPhotoPreview(URL.createObjectURL(f));
+                      if (!f) return;
+                      if (f.size > 8 * 1024 * 1024) {
+                        setPostError('Choose a photo smaller than 8 MB. Your draft is unchanged.');
+                        e.target.value = '';
+                        return;
                       }
+                      setPostError('');
+                      setPhotoFile(f);
+                      updatePost({ photoName: f.name });
                     }}
                   />
 
                   <select
                     value={breedTag}
-                    onChange={(e) => setBreedTag(e.target.value)}
+                    onChange={(e) => updatePost({ breedTag: e.target.value })}
                     className="max-w-full min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs bg-white font-medium"
                   >
                     <option value="">All Breeds (General)</option>
@@ -871,9 +962,8 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                     value={linkedRabbitId}
                     onChange={(e) => {
                       const id = e.target.value;
-                      setLinkedRabbitId(id);
                       const rab = myRabbits.find((r) => r.id === id);
-                      if (rab?.breed && !breedTag) setBreedTag(rab.breed);
+                      updatePost({ linkedRabbitId: id, breedTag: breedTag || rab?.breed || '' });
                     }}
                     className="max-w-full min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs bg-white font-medium"
                   >
@@ -888,12 +978,28 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
 
                 <button
                   type="submit"
-                  disabled={posting || !body.trim()}
+                  disabled={posting || !body.trim() || (!!photoName && !photoFile)}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  <Send className="w-3.5 h-3.5" /> {posting ? 'Publishing...' : 'Publish Post'}
+                  <Send className="w-3.5 h-3.5" /> {posting ? (photoFile ? 'Uploading and publishing…' : 'Publishing…') : postError ? 'Retry Publish' : 'Publish Post'}
                 </button>
               </div>
+              {postError && <p role="alert" className="text-sm text-rose-700">{postError}</p>}
+              {hasPostDraft && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+                  <p role="status">{postComposer.persisted
+                    ? (photoFile ? 'Draft text saved on this device. A reopened draft may need the photo again.' : 'Draft saved on this device. Not posted.')
+                    : 'This device could not save your draft. Keep this page open.'}</p>
+                  <button type="button" className="underline" onClick={() => {
+                    if (!window.confirm('Discard this unsent post draft?')) return;
+                    postComposer.clear(true);
+                    setPhotoFile(null);
+                    setPostError('');
+                    if (photoInputRef.current) photoInputRef.current.value = '';
+                  }}>Discard draft</button>
+                </div>
+              )}
+              </fieldset>
             </form>
 
             {/* Feed Filter Bar */}
@@ -1390,8 +1496,6 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                     <button
                       key={t.otherUserId}
                       onClick={() => {
-                        setAttachedListing(null);
-                        setActivePartnerId(t.otherUserId);
                         setSearchParams({ tab: 'messages', message: t.otherUserId });
                       }}
                       className={`w-full text-left p-3.5 hover:bg-stone-50 cursor-pointer transition flex items-start gap-3 ${
@@ -1437,14 +1541,13 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
               <div className={`md:col-span-8 min-w-0 flex-col ${activePartnerId ? 'flex' : 'hidden md:flex'}`}>
                 {activePartnerId && (
                   <button type="button" className="md:hidden self-start workspace-button m-3" onClick={() => {
-                    setActivePartnerId('');
                     setActivePartner(null);
                     setSearchParams({ tab: 'messages' });
                   }}>
                     <ArrowLeft size={16} /> Conversations
                   </button>
                 )}
-                {activePartner ? (
+                {activePartner?.userId === activePartnerId ? (
                   <>
                     <div className="p-4 border-b border-stone-200 flex items-center gap-3 bg-stone-50">
                       <Link to={`/r/${activePartner.slug}`}>
@@ -1638,6 +1741,12 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                     </div>
 
                     <form onSubmit={handleSendMessage} className="p-3 border-t border-stone-200 space-y-2">
+                      {listingId && !attachedListing && (
+                        <p role="status" className="text-xs text-stone-600">
+                          {listingError || 'Loading attached listing…'}
+                          {' '}<button type="button" className="underline" onClick={removeListing}>Remove attachment</button>
+                        </p>
+                      )}
                       {attachedListing && (
                         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] text-xs">
                           <span className="font-semibold text-[#1B4332] truncate">
@@ -1648,7 +1757,8 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                           </span>
                           <button
                             type="button"
-                            onClick={() => setAttachedListing(null)}
+                            onClick={removeListing}
+                            disabled={sending === messageKey}
                             className="p-0.5 rounded hover:bg-white/60 text-stone-600 cursor-pointer shrink-0"
                             title="Detach listing"
                           >
@@ -1659,17 +1769,24 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
                       <div className="flex gap-2">
                         <input
                           value={msgDraft}
-                          onChange={(e) => setMsgDraft(e.target.value)}
+                          onChange={(e) => messageComposer.write(e.target.value || undefined)}
+                          disabled={!!sending && sending === messageKey}
+                          aria-label="Message draft"
                           placeholder={`Message ${activePartner.rabbitryName}...`}
                           className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
                         />
                         <button
                           type="submit"
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+                          disabled={!!sending || !msgDraft.trim() || (!!listingId && !attachedListing)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                         >
-                          <Send className="w-3.5 h-3.5" /> Send
+                          <Send className="w-3.5 h-3.5" /> {sending === messageKey ? 'Sending…' : 'Send'}
                         </button>
                       </div>
+                      {messageError?.scope === messageKey && messageError && <p role="alert" className="text-xs text-rose-700">{messageError.message}</p>}
+                      {msgDraft && <p role="status" className="text-xs text-stone-600">{messageComposer.persisted
+                        ? 'Draft saved on this device. Not sent.'
+                        : 'This device could not save your message draft. Keep this page open.'}</p>}
                     </form>
                   </>
                 ) : (
@@ -1880,7 +1997,7 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: 'feed' | '
           defaultSalePriceCents={chatTransferTarget.priceCents ?? undefined}
           onClose={() => setChatTransferTarget(null)}
           onCreated={() => {
-            if (activePartnerId) loadThreadMessages(activePartnerId);
+            if (activePartnerId) void loadThreadMessages(activePartnerId).catch(() => {});
             apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
           }}
         />

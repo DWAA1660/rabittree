@@ -34,6 +34,8 @@ import {
   formatCurrency,
   HANDOFF_LABELS,
   formatRouteEta,
+  handoffPayment,
+  parseHandoffCents,
   stopEtaOutsideRoute,
   type Contact,
   type DeliveryRoute,
@@ -51,6 +53,7 @@ import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { FlightDateRangePicker, FlightDateTimePicker } from '../components/FlightDateRangePicker';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RouteLoopMap } from '../components/RouteLoopMap';
+import { deliveryItinerary, RouteItinerary } from '../components/RouteItinerary';
 
 const PICKUP_TYPE_META = {
   barn_pickup: { description: 'The buyer collects the animal from your barn.', location: 'Barn pickup address', icon: Home, color: 'sage' },
@@ -98,7 +101,7 @@ function TransportDialog({ title, description, children, onClose }: {
   }, []);
 
   return (
-    <dialog ref={dialog} className="transport-dialog" aria-labelledby={headingId} onCancel={onClose}
+    <dialog ref={dialog} className="transport-dialog" aria-labelledby={headingId} onCancel={(event) => { event.preventDefault(); onClose(); }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="transport-dialog-inner">
         <div className="transport-dialog-heading">
@@ -193,6 +196,7 @@ export function DeliveriesPage() {
   const { user, settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
+  const plannerId = searchParams.get('planner');
   const tab = requestedTab === 'handoffs' ? 'pickups'
     : requestedTab === 'routes' || requestedTab === 'pickups' || requestedTab === 'dash' ? requestedTab : 'trains';
   const [dashReservations, setDashReservations] = useState<TransporterDashboardReservation[]>([]);
@@ -232,13 +236,25 @@ export function DeliveriesPage() {
   const [pickupLocationVerified, setPickupLocationVerified] = useState(false);
   const [pickupForm, setPickupForm] = useState(newPickupForm);
   const [pickupError, setPickupError] = useState('');
+  const [allowHandoffCredit, setAllowHandoffCredit] = useState(false);
+  const pickupPrice = parseHandoffCents(pickupForm.priceDollars);
+  const pickupDeposit = parseHandoffCents(pickupForm.depositDollars);
+  const payment = handoffPayment(pickupPrice, pickupDeposit, allowHandoffCredit);
+  const paymentError = payment.priceError || payment.depositError || payment.creditError;
+  const paymentId = React.useId();
   const [savingPickup, setSavingPickup] = useState(false);
   const [updatingPickup, setUpdatingPickup] = useState<string | null>(null);
   const isIncoming = pickupForm.pickupType === 'incoming_pickup';
   const contactRole = isIncoming ? 'Seller or driver' : pickupForm.pickupType === 'route_delivery' ? 'Buyer or driver' : 'Buyer';
 
   // Route Modal (with Town & Address Verification + Date/Time ETAs)
-  const [showNewRoute, setShowNewRoute] = useState(false);
+  const [loadedPlanner, setLoadedPlanner] = useState<string | null>(null);
+  const [confirmRouteClose, setConfirmRouteClose] = useState(false);
+  const [restoredRouteDraft, setRestoredRouteDraft] = useState(false);
+  const [draftStorageFailed, setDraftStorageFailed] = useState(false);
+  const routeDraftBaseline = useRef('');
+  const showNewRoute = Boolean(user && plannerId && loadedPlanner === plannerId);
+  const routeDraftKey = user && plannerId ? `rabbittree:route-draft:v1:${user.id}:${plannerId}` : null;
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [routeError, setRouteError] = useState('');
   const [savingRoute, setSavingRoute] = useState(false);
@@ -279,6 +295,20 @@ export function DeliveriesPage() {
       },
     ] as RouteStopDraft[],
   });
+
+  const routeFormJson = JSON.stringify(routeForm);
+  const routeIsDirty = showNewRoute && routeFormJson !== routeDraftBaseline.current;
+
+  useEffect(() => {
+    if (!showNewRoute || !routeDraftKey) return;
+    try {
+      if (routeIsDirty) localStorage.setItem(routeDraftKey, routeFormJson);
+      else localStorage.removeItem(routeDraftKey);
+      setDraftStorageFailed(false);
+    } catch {
+      setDraftStorageFailed(true);
+    }
+  }, [showNewRoute, routeDraftKey, routeIsDirty, routeFormJson]);
 
   // Spot Reservation Modal (for Community Rabbit Trains)
   const [reservingRoute, setReservingRoute] = useState<DeliveryRoute | null>(null);
@@ -388,6 +418,7 @@ export function DeliveriesPage() {
     pickup?: { location: string; date: string; time: string };
   } = {}) {
     const rabbit = rabbits.find((item) => item.id === rabbitId);
+    setAllowHandoffCredit(false);
     const initialForm = newPickupForm();
     const linkedRoute = myRoutes.find((item) => item.id === routeId && item.bookedSpots < item.totalSpots);
     setEditingPickupId(null);
@@ -462,6 +493,7 @@ export function DeliveriesPage() {
   }
 
   function openEditPickup(p: PickupHandoff) {
+    setAllowHandoffCredit(p.depositCents > p.priceCents);
     setEditingPickupId(p.id);
     setPickupError('');
     setPickupLocationVerified(false);
@@ -483,10 +515,51 @@ export function DeliveriesPage() {
   }
 
   function openNewRouteModal() {
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      next.set('planner', 'new');
+      return next;
+    });
+  }
+
+  function openEditRoute(route: DeliveryRoute) {
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      next.set('planner', route.id);
+      return next;
+    });
+  }
+
+  function restoreRouteForm(fallback: typeof routeForm) {
+    routeDraftBaseline.current = JSON.stringify(fallback);
+    setRestoredRouteDraft(false);
+    setConfirmRouteClose(false);
+    try {
+      const saved = routeDraftKey && localStorage.getItem(routeDraftKey);
+      if (saved) {
+        const draft = JSON.parse(saved);
+        if (draft && typeof draft.title === 'string' && typeof draft.departureDate === 'string'
+            && typeof draft.origin === 'string' && typeof draft.destination === 'string'
+            && Array.isArray(draft.stops) && draft.stops.every((stop: unknown) =>
+              stop && typeof stop === 'object' && 'city' in stop && typeof stop.city === 'string'
+              && 'meetingSpot' in stop && typeof stop.meetingSpot === 'string'
+              && 'eta' in stop && typeof stop.eta === 'string')) {
+          setRouteForm({ ...fallback, ...draft });
+          setRestoredRouteDraft(true);
+          return;
+        }
+      }
+    } catch {
+      // Stored data can be unavailable or malformed. Opening a clean form still works.
+    }
+    setRouteForm(fallback);
+  }
+
+  function loadNewRouteForm() {
     const defaultDate = new Date().toLocaleDateString('sv-SE');
     setEditingRouteId(null);
     setRouteError('');
-    setRouteForm({
+    restoreRouteForm({
       title: '',
       routeType: 'show_run',
       departureDate: defaultDate,
@@ -525,13 +598,12 @@ export function DeliveriesPage() {
     });
     setRouteMapFile(null);
     setRouteMapPreview(null);
-    setShowNewRoute(true);
   }
 
-  function openEditRoute(rt: DeliveryRoute) {
+  function loadExistingRouteForm(rt: DeliveryRoute) {
     setEditingRouteId(rt.id);
     setRouteError('');
-    setRouteForm({
+    restoreRouteForm({
       title: rt.title,
       routeType: rt.routeType,
       departureDate: rt.departureDate,
@@ -580,11 +652,60 @@ export function DeliveriesPage() {
     });
     setRouteMapFile(null);
     setRouteMapPreview(rt.mapImageUrl ? apiUrl(rt.mapImageUrl) : null);
-    setShowNewRoute(true);
+  }
+
+  useEffect(() => {
+    if (!user || !plannerId) {
+      setLoadedPlanner(null);
+      setConfirmRouteClose(false);
+      setRouteMapFile(null);
+      setRouteMapPreview(null);
+      return;
+    }
+    if (loadedPlanner === plannerId) return;
+    if (plannerId === 'new') {
+      loadNewRouteForm();
+      setLoadedPlanner(plannerId);
+    } else {
+      const route = myRoutes.find((entry) => entry.id === plannerId);
+      if (route) {
+        loadExistingRouteForm(route);
+        setLoadedPlanner(plannerId);
+      }
+    }
+    // Initialize once per planner URL, not when the user types in the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, plannerId, loadedPlanner, myRoutes]);
+
+  function closeRoutePlanner(discard: boolean) {
+    if (discard && routeDraftKey) {
+      try {
+        localStorage.removeItem(routeDraftKey);
+      } catch {
+        setRouteError('Could not discard the local draft. Keep editing or try again.');
+        return;
+      }
+    }
+    setConfirmRouteClose(false);
+    setLoadedPlanner(null);
+    setRouteMapFile(null);
+    setRouteMapPreview(null);
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      next.delete('planner');
+      return next;
+    }, { replace: true });
+  }
+
+  function requestRouteClose() {
+    if (savingRoute) return;
+    if (routeIsDirty || routeMapFile) setConfirmRouteClose(true);
+    else closeRoutePlanner(false);
   }
 
   async function handleCreatePickup(e: React.FormEvent) {
     e.preventDefault();
+    if (paymentError) return;
     const payload = {
       pickupType: pickupForm.pickupType,
       routeId: pickupForm.routeId || null,
@@ -595,8 +716,9 @@ export function DeliveriesPage() {
       scheduledDate: pickupForm.scheduledDate,
       timeWindow: pickupForm.timeWindow,
       location: pickupForm.location,
-      priceCents: pickupForm.priceDollars ? Math.round(Number(pickupForm.priceDollars) * 100) : 0,
-      depositCents: pickupForm.depositDollars ? Math.round(Number(pickupForm.depositDollars) * 100) : 0,
+      priceCents: pickupPrice,
+      depositCents: pickupDeposit,
+      allowCredit: allowHandoffCredit,
       notes: pickupForm.notes,
     };
     setPickupError('');
@@ -713,11 +835,14 @@ export function DeliveriesPage() {
           body: fd,
         });
       }
+      if (routeDraftKey) {
+        try { localStorage.removeItem(routeDraftKey); } catch { /* route already saved */ }
+      }
       setEditingRouteId(null);
       setRouteMapFile(null);
       setRouteMapPreview(null);
-      setShowNewRoute(false);
-      setSearchParams({ tab: 'trains' });
+      setLoadedPlanner(null);
+      setSearchParams({ tab: 'trains' }, { replace: true });
       await loadAll();
     } catch (err) {
       setRouteError(err instanceof Error ? err.message : 'Could not save this route.');
@@ -1094,11 +1219,13 @@ export function DeliveriesPage() {
                         {formatCurrency(p.depositCents, settings?.currency)}
                       </div>
                       <div className="text-sm font-extrabold mt-0.5">
-                        {p.paidInFull || p.balanceDueCents === 0 ? (
+                        {p.depositCents > p.priceCents ? (
+                          <span className="text-emerald-700">Credit: {formatCurrency(p.depositCents - p.priceCents, settings?.currency)}</span>
+                        ) : p.paidInFull || p.priceCents > 0 && p.balanceDueCents === 0 ? (
                           <span className="text-emerald-700">{p.priceCents ? 'Paid in full' : 'No payment entered'}</span>
                         ) : (
                           <span className="text-amber-700">
-                            {incoming ? 'You owe' : 'Buyer owes'} {formatCurrency(p.balanceDueCents, settings?.currency)}
+                            {p.priceCents === 0 ? 'No price set' : `${incoming ? 'You owe' : 'Buyer owes'} ${formatCurrency(p.balanceDueCents, settings?.currency)}`}
                           </span>
                         )}
                       </div>
@@ -1333,37 +1460,7 @@ export function DeliveriesPage() {
                     </div>
                   </div>
 
-                  {/* Verified Stops Timeline */}
-                  {rt.stops.length > 0 && (
-                    <div className="grid sm:grid-cols-3 gap-2.5">
-                      {rt.stops.map((st, idx) => (
-                        <div key={idx} className="p-3 rounded-xl bg-[#F6F5F0] border border-[#E5E2D8] text-xs space-y-1">
-                          <div className="flex items-center justify-between gap-1 font-bold text-[#1C241E]">
-                            <span className="truncate">Stop {idx + 1}: {st.city}</span>
-                            {st.addressVerified && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            )}
-                          </div>
-                          {st.eta && (
-                            <div className="text-[11px] font-semibold text-[#1B4332] inline-flex items-center gap-1">
-                              <Clock className="w-3 h-3" /> {formatRouteEta(st.eta, st.timeZone)}
-                            </div>
-                          )}
-                          {st.meetingSpot && <div className="text-stone-600 leading-snug">{st.meetingSpot}</div>}
-                          {st.lat && st.lon && (
-                            <a
-                              href={`https://www.openstreetmap.org/?mlat=${st.lat}&mlon=${st.lon}#map=15/${st.lat}/${st.lon}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="no-print inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 hover:underline pt-0.5"
-                            >
-                              Open in Maps <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <RouteItinerary stops={deliveryItinerary(rt)} departure={departureLabel(rt)} notes={rt.notes} />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600 pt-1 border-t border-stone-100">
                     <div>
@@ -1903,6 +2000,10 @@ export function DeliveriesPage() {
                       )}
                     </div>
 
+                    <details className="border-t border-stone-100">
+                      <summary className="cursor-pointer px-4 py-2 text-xs font-semibold">Show stops and handoff details</summary>
+                      <RouteItinerary stops={deliveryItinerary(rt)} departure={departureLabel(rt)} notes={rt.notes} />
+                    </details>
                     {/* Minimal Clean Footer: Route Name + Key Info + Click to View Stops */}
                     <button
                       type="button"
@@ -2021,40 +2122,7 @@ export function DeliveriesPage() {
                 {rt.origin} → {rt.destination}
               </div>
 
-              {rt.stops.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                    Scheduled Stops ({rt.stops.length})
-                  </div>
-                  <div className="grid sm:grid-cols-2 gap-2">
-                    {rt.stops.map((s, i) => (
-                      <div key={i} className="p-2.5 rounded-xl bg-[#F6F5F0] border border-[#E5E2D8] text-xs flex items-start gap-2">
-                        <span className="w-5 h-5 rounded-full bg-[#0B66FF] text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
-                          {String.fromCharCode(66 + (i % 25))}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-[#1C241E]">{s.city}</span>
-                            {s.leg && (
-                              <span
-                                className={`text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded-full ${
-                                  s.leg === 'return'
-                                    ? 'bg-amber-100 text-amber-900'
-                                    : 'bg-blue-100 text-blue-800'
-                                }`}
-                              >
-                                {s.leg === 'return' ? '← Return' : '→ Outbound'}
-                              </span>
-                            )}
-                          </div>
-                          {s.eta && <div className="text-[11px] text-[#1B4332] font-semibold">{formatRouteEta(s.eta, s.timeZone)}</div>}
-                          {s.meetingSpot && <div className="text-[11px] text-stone-600">{s.meetingSpot}</div>}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <RouteItinerary stops={deliveryItinerary(rt)} departure={departureLabel(rt)} notes={rt.notes} />
 
               {rt.notes && (
                 <div className="text-xs text-stone-600 bg-stone-50 rounded-xl p-3 border border-stone-200">
@@ -2168,6 +2236,7 @@ export function DeliveriesPage() {
                 />
               </div>
             )}
+            <RouteItinerary stops={deliveryItinerary(reservingRoute)} departure={departureLabel(reservingRoute)} notes={reservingRoute.notes} />
             <div className="transport-fields transport-stop-fields">
               <label>
                 <span>Driver pickup {pickupLocked && '(optional tweak)'}</span>
@@ -2792,14 +2861,42 @@ export function DeliveriesPage() {
 
             <div className="transport-fields">
               <label><span>{isIncoming ? 'Purchase price' : 'Sale price'} <small>Optional</small></span>
-                <input type="number" step="0.01" min="0" inputMode="decimal" value={pickupForm.priceDollars}
-                  onChange={(event) => setPickupForm({ ...pickupForm, priceDollars: event.target.value })} />
+                <input inputMode="decimal" value={pickupForm.priceDollars}
+                  aria-invalid={Boolean(payment.priceError)} aria-describedby={`${paymentId}-price`}
+                  onChange={(event) => {
+                    setAllowHandoffCredit(false);
+                    setPickupForm({ ...pickupForm, priceDollars: event.target.value });
+                  }} />
+                <small id={`${paymentId}-price`} className={payment.priceError ? 'text-red-700' : undefined}>
+                  {payment.priceError || 'Leave blank if no price was agreed.'}
+                </small>
               </label>
               <label><span>{isIncoming ? 'Deposit you paid' : 'Deposit received'} <small>Optional</small></span>
-                <input type="number" step="0.01" min="0" inputMode="decimal" value={pickupForm.depositDollars}
-                  onChange={(event) => setPickupForm({ ...pickupForm, depositDollars: event.target.value })} />
+                <input inputMode="decimal" value={pickupForm.depositDollars}
+                  aria-invalid={Boolean(payment.depositError || payment.creditError)} aria-describedby={`${paymentId}-deposit`}
+                  onChange={(event) => {
+                    setAllowHandoffCredit(false);
+                    setPickupForm({ ...pickupForm, depositDollars: event.target.value });
+                  }} />
+                <small id={`${paymentId}-deposit`} className={payment.depositError || payment.creditError ? 'text-red-700' : undefined}>
+                  {payment.depositError || payment.creditError || 'Leave blank if no deposit was paid.'}
+                </small>
               </label>
             </div>
+            {payment.creditCents > 0 && (
+              <label className="flex flex-wrap items-center gap-2">
+                <input type="checkbox" checked={allowHandoffCredit} onChange={(event) => setAllowHandoffCredit(event.target.checked)} />
+                Record the excess {formatCurrency(payment.creditCents, settings?.currency)} as credit
+              </label>
+            )}
+            <p role="status" className="font-semibold">
+              {payment.priceError || payment.depositError ? 'Balance unavailable until the amounts are valid.'
+                : payment.creditCents > 0
+                  ? `Balance due: ${formatCurrency(0, settings?.currency)}. ${allowHandoffCredit ? 'Credit' : 'Unconfirmed overpayment'}: ${formatCurrency(payment.creditCents, settings?.currency)}.`
+                  : pickupPrice === 0 ? 'No price set. No deposit.'
+                  : payment.balanceCents === 0 ? 'Paid in full. Balance due: ' + formatCurrency(0, settings?.currency)
+                  : `Balance due: ${formatCurrency(payment.balanceCents, settings?.currency)}.${pickupDeposit === 0 ? ' No deposit.' : ''}`}
+            </p>
             <label><span>Handoff notes <small>Optional</small></span>
               <textarea rows={2} placeholder="Carrier, directions, or payment instructions" value={pickupForm.notes}
                 onChange={(event) => setPickupForm({ ...pickupForm, notes: event.target.value })} />
@@ -2807,7 +2904,7 @@ export function DeliveriesPage() {
             {pickupError && <p role="alert" className="transport-error">{pickupError}</p>}
             <div className="transport-form-actions">
               <button type="button" className="workspace-button" onClick={() => setShowNewPickup(false)}>Cancel</button>
-              <button type="submit" disabled={savingPickup} className="workspace-button workspace-button-primary">
+              <button type="submit" disabled={savingPickup || Boolean(paymentError)} className="workspace-button workspace-button-primary">
                 {savingPickup ? 'Saving…' : editingPickupId ? 'Save changes' : 'Save handoff'}
               </button>
             </div>
@@ -2819,7 +2916,23 @@ export function DeliveriesPage() {
       {showNewRoute && (
         <TransportDialog title={editingRouteId ? 'Edit route' : 'Plan route'}
           description="Set the route, stops, and carrier space available to riders."
-          onClose={() => setShowNewRoute(false)}>
+          onClose={() => confirmRouteClose ? setConfirmRouteClose(false) : requestRouteClose()}>
+
+            {confirmRouteClose && (
+              <section aria-label="Unsaved route draft" className="transport-form rounded-xl bg-amber-50">
+                <p role="status">This route has unsaved changes. {draftStorageFailed ? 'Local draft storage is currently unavailable.' : 'You can keep the draft on this device and reopen it later.'}</p>
+                {routeMapFile && <p>Unsent map images are not saved in drafts. You will need to choose the image again.</p>}
+                <div className="transport-form-actions">
+                  <button type="button" autoFocus onClick={() => setConfirmRouteClose(false)} className="workspace-button">Keep editing</button>
+                  {!draftStorageFailed && <button type="button" onClick={() => closeRoutePlanner(false)} className="workspace-button">Keep draft and close</button>}
+                  <button type="button" onClick={() => closeRoutePlanner(true)} className="workspace-button">Discard draft</button>
+                </div>
+                {routeError && <p role="alert" className="transport-error">{routeError}</p>}
+              </section>
+            )}
+            <div hidden={confirmRouteClose}>
+            {restoredRouteDraft && <p role="status" className="px-4 py-2 text-sm">Local draft restored. No route was saved or published.</p>}
+            {draftStorageFailed && <p className="px-4 py-2 text-sm">Local draft storage is unavailable. Keep this form open until you can save.</p>}
 
             <form onSubmit={handleCreateRoute} className="transport-form">
               <div className="grid sm:grid-cols-3 gap-3">
@@ -3298,12 +3411,13 @@ export function DeliveriesPage() {
 
               {routeError && <p role="alert" className="transport-error">{routeError}</p>}
               <div className="transport-form-actions">
-                <button type="button" onClick={() => setShowNewRoute(false)} className="workspace-button">Cancel</button>
+                <button type="button" onClick={requestRouteClose} className="workspace-button">Cancel</button>
                 <button type="submit" disabled={savingRoute} className="workspace-button workspace-button-primary">
                   {savingRoute ? 'Saving…' : editingRouteId ? 'Save changes' : 'Create route'}
                 </button>
               </div>
             </form>
+            </div>
         </TransportDialog>
       )}
 

@@ -1,13 +1,19 @@
 import { publicUrl } from '../lib/publicUrl';
-import React, { useEffect, useState } from 'react';
-import { ArrowRightLeft, Check, Copy, ExternalLink, Search, X } from 'lucide-react';
-import type { BreederDirectoryItem, PedigreeTransfer, Rabbit } from '@rabbittree/shared';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRightLeft, Check, ExternalLink, Search, X } from 'lucide-react';
+import { formatCurrency, type BreederDirectoryItem, type PedigreeNode, type PedigreeTransfer, type Rabbit, type RabbitPhoto } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
+import { countTransferAncestors, transferSaleActions, type PreviewCount } from '../lib/transferReview';
+import { TransferLinkActions } from './TransferLinkActions';
+
+function previewCount(value: PreviewCount, singular: string, plural: string): string {
+  if (value.state === 'ready') return `${value.count} ${value.count === 1 ? singular : plural}`;
+  return value.state === 'loading' ? 'Checking…' : 'Count unavailable.';
+}
 
 interface SellTransferModalProps {
   rabbit: Rabbit;
   pedigreeOnly?: boolean;
-  photosCount?: number;
   defaultBuyerName?: string;
   defaultBuyerEmail?: string;
   defaultSalePriceCents?: number | null;
@@ -18,7 +24,6 @@ interface SellTransferModalProps {
 export function SellTransferModal({
   rabbit,
   pedigreeOnly = false,
-  photosCount,
   defaultBuyerName = '',
   defaultBuyerEmail = '',
   defaultSalePriceCents,
@@ -39,25 +44,52 @@ export function SellTransferModal({
   const [markSold, setMarkSold] = useState(true);
   const [recordSaleTransaction, setRecordSaleTransaction] = useState(true);
   const [includePhotoLog, setIncludePhotoLog] = useState(true);
-  const [resolvedPhotosCount, setResolvedPhotosCount] = useState<number | null>(
-    photosCount !== undefined ? photosCount : null
-  );
+  const [photoPreview, setPhotoPreview] = useState<PreviewCount>({ state: 'loading' });
+  const [ancestorPreview, setAncestorPreview] = useState<PreviewCount>({ state: 'loading' });
+  const [reviewing, setReviewing] = useState(false);
+  const reviewSection = useRef<HTMLElement>(null);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState<PedigreeTransfer | null>(null);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    apiFetch<BreederDirectoryItem[]>('/community/directory')
-      .then((list) => setDirectory(list.filter((b) => !b.isMe)))
+    const controller = new AbortController();
+    const { signal } = controller;
+    apiFetch<BreederDirectoryItem[]>('/community/directory', { signal })
+      .then((list) => { if (!signal.aborted) setDirectory(list.filter((b) => !b.isMe)); })
       .catch(() => {});
-    if (photosCount === undefined) {
-      apiFetch<any[]>(`/rabbits/${rabbit.id}/photos`)
-        .then((list) => setResolvedPhotosCount(list.length))
-        .catch(() => setResolvedPhotosCount(0));
-    }
-  }, [rabbit.id, photosCount]);
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const options = { signal, cache: 'no-store' } as const;
+    setAncestorPreview({ state: 'loading' });
+    setPhotoPreview({ state: 'loading' });
+    apiFetch<{ tree: PedigreeNode | null }>(`/rabbits/${rabbit.id}/pedigree?generations=8`, options)
+      .then(({ tree }) => {
+        if (signal.aborted) return;
+        setAncestorPreview(tree
+          ? { state: 'ready', count: countTransferAncestors(tree) }
+          : { state: 'unavailable' });
+      })
+      .catch(() => { if (!signal.aborted) setAncestorPreview({ state: 'unavailable' }); });
+    apiFetch<RabbitPhoto[]>(`/rabbits/${rabbit.id}/photos`, options)
+      .then((list) => {
+        if (signal.aborted) return;
+        setPhotoPreview(Array.isArray(list)
+          ? { state: 'ready', count: list.length }
+          : { state: 'unavailable' });
+      })
+      .catch(() => { if (!signal.aborted) setPhotoPreview({ state: 'unavailable' }); });
+    return () => controller.abort();
+  }, [rabbit.id]);
+
+  useEffect(() => {
+    if (reviewing) reviewSection.current?.focus();
+  }, [reviewing]);
 
   const filteredBreeders = directory.filter((b) => {
     const q = breederSearch.trim().toLowerCase();
@@ -69,15 +101,20 @@ export function SellTransferModal({
     );
   });
 
+  const saleActions = transferSaleActions(pedigreeOnly, markSold, recordSaleTransaction, salePriceDollars);
+  const selectedBreeder = directory.find((b) => b.userId === selectedBreederId);
+  const readyToReview = mode !== 'breeder' || Boolean(selectedBreeder);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSubmitting(true);
+    if (submitting || !readyToReview) return;
     setError('');
+    if (!reviewing) {
+      setReviewing(true);
+      return;
+    }
+    setSubmitting(true);
     try {
-      const priceNum = salePriceDollars.trim() ? Number(salePriceDollars) : null;
-      const salePriceCents = priceNum !== null && Number.isFinite(priceNum) ? Math.round(priceNum * 100) : null;
-
-      const selectedBreeder = directory.find((b) => b.userId === selectedBreederId);
       const transfer = await apiFetch<PedigreeTransfer>('/transfers', {
         method: 'POST',
         body: JSON.stringify({
@@ -85,9 +122,7 @@ export function SellTransferModal({
           recipientUserId: mode === 'breeder' && selectedBreederId ? selectedBreederId : null,
           buyerName: mode === 'breeder' && selectedBreeder ? selectedBreeder.rabbitryName : buyerName.trim(),
           buyerEmail: mode === 'link' ? buyerEmail.trim() : '',
-          salePriceCents,
-          markSold: !pedigreeOnly && markSold,
-          recordSaleTransaction: !pedigreeOnly && recordSaleTransaction && Boolean(salePriceCents && salePriceCents > 0),
+          ...saleActions,
           includePhotoLog,
           notes: notes.trim(),
         }),
@@ -102,13 +137,6 @@ export function SellTransferModal({
   }
 
   const claimUrl = created ? publicUrl(`/transfer/${created.transferToken}`) : '';
-
-  function copyClaimUrl() {
-    if (!claimUrl) return;
-    navigator.clipboard.writeText(claimUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -125,7 +153,7 @@ export function SellTransferModal({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+          <button type="button" aria-label="Close transfer" onClick={onClose} disabled={submitting} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer disabled:opacity-50">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -142,21 +170,7 @@ export function SellTransferModal({
                   ? `Sent directly to ${created.recipientRabbitryName}'s RabbitTree account! You can also share this claim link with them:`
                   : 'Share this private claim link with the buyer. When they open it, they can import this rabbit and its full multi-generation pedigree directly into their barn:'}
               </p>
-              <div className="flex gap-2 pt-1">
-                <input
-                  readOnly
-                  value={claimUrl}
-                  className="flex-1 px-3 py-2 rounded-xl border border-[#B7E4C7] bg-white text-xs font-mono text-stone-700"
-                />
-                <button
-                  type="button"
-                  onClick={copyClaimUrl}
-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer shrink-0"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Copied' : 'Copy'}
-                </button>
-              </div>
+              <TransferLinkActions url={claimUrl} />
             </div>
 
             <div className="flex items-center justify-between pt-1">
@@ -179,16 +193,35 @@ export function SellTransferModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 text-xs text-stone-600">
-              Snapshots this rabbit, up to <strong>8 generations of pedigree ancestors</strong>, and its <strong>Photo Log</strong> for the buyer while keeping your historical breeding &amp; litter records intact.
-            </div>
+            <section aria-label="What the buyer receives" className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-700">
+              <h4 className="font-bold text-[#1C241E]">What the buyer receives</h4>
+              <dl className="space-y-1">
+                <div><dt className="inline font-semibold">Animal record: </dt><dd className="inline">A snapshot of this animal and its notes{rabbit.photoUrl ? ', including its profile photo' : ''}. Your breeding and litter history stays in your barn.</dd></div>
+                <div><dt className="inline font-semibold">Pedigree (up to 8 generations): </dt><dd className="inline">{previewCount(ancestorPreview, 'unique ancestor', 'unique ancestors')}</dd></div>
+                <div><dt className="inline font-semibold">Photo Log: </dt><dd className="inline">{includePhotoLog ? previewCount(photoPreview, 'entry', 'entries') : 'Not included.'}</dd></div>
+              </dl>
+              <p>The final counts are confirmed when the transfer is created.</p>
+            </section>
 
             {error && (
-              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+              <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
                 {error}
               </div>
             )}
 
+            {reviewing ? (
+              <section ref={reviewSection} tabIndex={-1} aria-label="Final transfer confirmation" className="space-y-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] p-3 text-xs text-stone-700">
+                <h4 className="font-bold text-[#1B4332]">Confirm transfer</h4>
+                <p>{mode === 'breeder' && selectedBreeder
+                  ? `Send directly to ${selectedBreeder.rabbitryName}.`
+                  : 'Create a private claim link. Share it only with the intended buyer.'}</p>
+                {mode === 'link' && buyerEmail.trim() && <p>If {buyerEmail.trim()} matches a RabbitTree account, the transfer will be addressed to that account. No email is sent.</p>}
+                {saleActions.markSold && <p>This marks the animal as sold and removes it from the For-Sale Marketplace now, before the buyer claims it.</p>}
+                {saleActions.recordSaleTransaction && <p>This records {formatCurrency(saleActions.salePriceCents)} in the Finances ledger now.</p>}
+                {!saleActions.markSold && !saleActions.recordSaleTransaction && <p>Animal status and your Finances ledger will not change.</p>}
+              </section>
+            ) : (
+              <>
             {/* Delivery Method Toggle */}
             <div className="grid grid-cols-2 bg-stone-100 p-1 rounded-xl text-xs font-bold">
               <button
@@ -306,8 +339,7 @@ export function SellTransferModal({
                   onChange={(e) => setIncludePhotoLog(e.target.checked)}
                   className="accent-[#1B4332]"
                 />
-                Include Rabbit Photo Log{' '}
-                {resolvedPhotosCount !== null ? `(${resolvedPhotosCount} photo${resolvedPhotosCount === 1 ? '' : 's'})` : ''} with the transfer
+                Include the Rabbit Photo Log with the transfer
               </label>
               {!pedigreeOnly && (
                 <>
@@ -333,21 +365,24 @@ export function SellTransferModal({
               )}
             </div>
 
+              </>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold cursor-pointer"
+                onClick={() => reviewing ? setReviewing(false) : onClose()}
+                disabled={submitting}
+                className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
-                Cancel
+                {reviewing ? 'Back to edit' : 'Cancel'}
               </button>
               <button
                 type="submit"
-                disabled={submitting || (mode === 'breeder' && !selectedBreederId)}
+                disabled={submitting || !readyToReview}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 <ArrowRightLeft className="w-3.5 h-3.5" />
-                {submitting ? 'Creating Transfer...' : 'Create Pedigree Transfer'}
+                {submitting ? 'Creating Transfer…' : reviewing ? 'Confirm & Create Transfer' : 'Review Transfer'}
               </button>
             </div>
           </form>

@@ -5,9 +5,7 @@ import {
   ArrowRight,
   ArrowRightLeft,
   Camera,
-  Check,
   CheckCircle2,
-  Copy,
   GitFork,
   LogIn,
   MapPin,
@@ -24,6 +22,7 @@ import {
 import { apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
+import { TransferLinkActions } from '../components/TransferLinkActions';
 
 interface SnapshotPhoto {
   photoUrl: string;
@@ -59,7 +58,6 @@ export function TransferClaimPage() {
   const [importedAncestorsCount, setImportedAncestorsCount] = useState(0);
   const [importedPhotosCount, setImportedPhotosCount] = useState(0);
   const [lightboxPhoto, setLightboxPhoto] = useState<SnapshotPhoto | null>(null);
-  const [copied, setCopied] = useState(false);
 
   async function load() {
     if (!token) return;
@@ -116,13 +114,6 @@ export function TransferClaimPage() {
     if (!data || !confirm('Cancel and revoke this pedigree transfer link?')) return;
     await apiFetch(`/transfers/${data.transfer.id}/cancel`, { method: 'POST' });
     load();
-  }
-
-  function copyLink() {
-    if (!token) return;
-    navigator.clipboard.writeText(publicUrl(`/transfer/${token}`));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   }
 
   if (error) {
@@ -310,21 +301,14 @@ export function TransferClaimPage() {
                   <p className="text-xs text-stone-600">
                     Send this link to the buyer so they can import the rabbit and full pedigree into their RabbitTree account.
                   </p>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={copyLink}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
-                    >
-                      {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copied ? 'Link Copied!' : 'Copy Transfer Link'}
-                    </button>
-                    <button
-                      onClick={handleCancel}
-                      className="px-3 py-2 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold cursor-pointer"
-                    >
-                      Revoke
-                    </button>
-                  </div>
+                  <TransferLinkActions key={transfer.transferToken} url={publicUrl(`/transfer/${transfer.transferToken}`)} />
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    className="min-h-11 rounded-xl border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    Revoke
+                  </button>
                 </div>
               ) : !user ? (
                 <div className="rounded-2xl bg-[#EDF6F0] border border-[#B7E4C7] p-5 space-y-3">
