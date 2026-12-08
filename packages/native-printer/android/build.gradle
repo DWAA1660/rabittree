@@ -10,4 +10,7 @@ android {
 
 dependencies {
     implementation project(':capacitor-android')
+    // Plugin#getActivity exposes AppCompatActivity, which Capacitor's
+    // implementation dependency does not export to this compile classpath.
+    implementation "androidx.appcompat:appcompat:${rootProject.ext.androidxAppCompatVersion}"
 }
