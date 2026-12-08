@@ -282,7 +282,7 @@ async function replayOfflineQueue(): Promise<OfflineSyncResult> {
 
 export async function apiFetch<T = any>(
   path: string,
-  options: RequestInit = {}
+  { offlineCache = true, ...options }: RequestInit & { offlineCache?: boolean } = {}
 ): Promise<T> {
   const currentToken = getToken();
   // Another tab may have signed in with a different account. Never send a stale
@@ -334,7 +334,7 @@ export async function apiFetch<T = any>(
     }
 
     // Cache GET responses for seamless barn offline viewing
-    if (cacheableRead) {
+    if (cacheableRead && offlineCache) {
       try {
         localStorage.setItem(`${CACHE_PREFIX}${path}`, JSON.stringify(data));
       } catch {
@@ -360,7 +360,7 @@ export async function apiFetch<T = any>(
     if (err instanceof ApiError) throw err;
 
     // Network/offline fallback for GET requests
-    if (cacheableRead) {
+    if (cacheableRead && offlineCache) {
       const cached = localStorage.getItem(`${CACHE_PREFIX}${path}`);
       if (cached) return JSON.parse(cached) as T;
     }

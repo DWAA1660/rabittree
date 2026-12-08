@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRightLeft,
@@ -9,6 +10,8 @@ import {
   Truck,
 } from 'lucide-react';
 import { formatCurrency, type NotificationItem, type NotificationsPayload } from '@rabbittree/shared';
+import { createNotificationRefresh } from '../lib/notificationRefresh';
+import { useAuth } from '../context/AuthContext';
 import { apiFetch, apiUrl } from '../lib/api';
 
 const REFRESH_EVENT = 'rabbittree:notifications-refresh';
@@ -31,7 +34,12 @@ interface NotificationsMenuProps {
   onCountsChange?: (counts: { total: number; messages: number }) => void;
 }
 
-export function NotificationsMenu({ onCountChange, onCountsChange }: NotificationsMenuProps) {
+export function NotificationsMenu(props: NotificationsMenuProps) {
+  const { user } = useAuth();
+  return user ? <AccountNotificationsMenu key={user.id} {...props} /> : null;
+}
+
+function AccountNotificationsMenu({ onCountChange, onCountsChange }: NotificationsMenuProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<NotificationsPayload>({
@@ -44,37 +52,81 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
   });
   const [markingAll, setMarkingAll] = useState(false);
   const [markAllError, setMarkAllError] = useState('');
+  const pendingMarkAll = useRef<{ readThrough: string; acknowledged: boolean } | null>(null);
+  const mutation = useRef<AbortController | null>(null);
+  const active = useRef(true);
+  const selectedTimer = useRef<number | undefined>(undefined);
   const containerRef = useRef<HTMLDivElement | null>(null);
-
-  async function fetchNotifications() {
-    if (!navigator.onLine) return false;
-    try {
-      const res = await apiFetch<NotificationsPayload>('/notifications');
-      setData(res);
-      onCountChange?.(res.unreadCount);
-      onCountsChange?.({
-        total: res.unreadCount,
-        messages: (res.dmUnreadCount || 0) + (res.inquiryUnreadCount || 0),
-      });
-    } catch {
-      return false;
-    }
-    return true;
+  const onCounts = useRef({ onCountChange, onCountsChange });
+  onCounts.current = { onCountChange, onCountsChange };
+  const feedRef = useRef<ReturnType<typeof createNotificationRefresh<NotificationsPayload>> | null>(null);
+  if (!feedRef.current) {
+    feedRef.current = createNotificationRefresh(
+      (signal) => apiFetch<NotificationsPayload>('/notifications', { signal, cache: 'no-store', offlineCache: false }),
+      (res) => {
+        if (!res || !Array.isArray(res.items) || !Number.isFinite(res.unreadCount)) throw new Error('Invalid notification snapshot');
+        setData(res);
+        onCounts.current.onCountChange?.(res.unreadCount);
+        onCounts.current.onCountsChange?.({ total: res.unreadCount, messages: (res.dmUnreadCount || 0) + (res.inquiryUnreadCount || 0) });
+      },
+    );
+  }
+  const feed = feedRef.current;
+  function fetchNotifications() {
+    if (!navigator.onLine || !active.current || document.visibilityState === 'hidden' || pendingMarkAll.current) return;
+    void feed.refresh();
   }
 
   useEffect(() => {
-    fetchNotifications();
-    const timer = window.setInterval(fetchNotifications, 10000);
-    const onFocus = () => fetchNotifications();
-    const onCustom = () => fetchNotifications();
-    window.addEventListener('focus', onFocus);
-    window.addEventListener(REFRESH_EVENT, onCustom);
-    return () => {
+    active.current = true;
+    let timer: number | undefined;
+    let nativeHandle: PluginListenerHandle | undefined;
+    function updatePolling() {
       window.clearInterval(timer);
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener(REFRESH_EVENT, onCustom);
+      if (!active.current || document.visibilityState === 'hidden' || !navigator.onLine) {
+        feed.cancel();
+        return;
+      }
+      if (pendingMarkAll.current) void handleMarkAllRead();
+      else fetchNotifications();
+      timer = window.setInterval(fetchNotifications, 10000);
+    }
+    function onForeground() {
+      if (!active.current || document.visibilityState === 'hidden') return;
+      if (pendingMarkAll.current) void handleMarkAllRead();
+      else fetchNotifications();
+    }
+    updatePolling();
+    document.addEventListener('visibilitychange', updatePolling);
+    window.addEventListener('focus', onForeground);
+    window.addEventListener('pageshow', onForeground);
+    window.addEventListener('online', updatePolling);
+    window.addEventListener('offline', updatePolling);
+    window.addEventListener(REFRESH_EVENT, fetchNotifications);
+    if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('App')) {
+      // Reuse the native App plugin's lifecycle events without competing for its registration.
+      nativeHandle = Capacitor.addListener?.('App', 'appStateChange', (state) => {
+        if (typeof state?.isActive !== 'boolean') return;
+        active.current = state.isActive;
+        updatePolling();
+      });
+    }
+    return () => {
+      active.current = false;
+      window.clearInterval(timer);
+      window.clearTimeout(selectedTimer.current);
+      feed.cancel();
+      mutation.current?.abort();
+      mutation.current = null;
+      document.removeEventListener('visibilitychange', updatePolling);
+      window.removeEventListener('focus', onForeground);
+      window.removeEventListener('pageshow', onForeground);
+      window.removeEventListener('online', updatePolling);
+      window.removeEventListener('offline', updatePolling);
+      window.removeEventListener(REFRESH_EVENT, fetchNotifications);
+      if (nativeHandle) void nativeHandle.remove().catch(() => {});
     };
-  }, []);
+  }, [feed]);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -95,21 +147,44 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     };
   }, [open]);
 
-  async function handleMarkAllRead() {
-    setMarkAllError('');
-    if (!navigator.onLine) {
-      setMarkAllError('You’re offline. Reconnect and try again.');
+  async function handleMarkAllRead(snapshot?: string) {
+    if (mutation.current) return;
+    const pending = pendingMarkAll.current ?? (snapshot ? { readThrough: snapshot, acknowledged: false } : null);
+    if (!pending) {
+      setMarkAllError('Refresh your notifications, then try marking them read again.');
       return;
     }
+    pendingMarkAll.current = pending;
+    feed.cancel();
+    if (!navigator.onLine) {
+      setMarkAllError('You’re offline. RabbitTree will retry these same notifications when you reconnect.');
+      return;
+    }
+    const controller = new AbortController();
+    mutation.current = controller;
+    setMarkAllError('');
     setMarkingAll(true);
     try {
-      const result = await apiFetch<{ ok?: boolean }>('/notifications/read-all', { method: 'POST' });
-      if (result?.ok !== true || !await fetchNotifications()) throw new Error();
-      triggerNotificationsRefresh();
+      if (!pending.acknowledged) {
+        const result = await apiFetch<{ ok?: boolean }>('/notifications/read-all', {
+          method: 'POST', signal: controller.signal, body: JSON.stringify({ readThrough: pending.readThrough }),
+        });
+        if (controller.signal.aborted) return;
+        if (result?.ok !== true) throw new Error();
+        pending.acknowledged = true;
+      }
+      if (!active.current || document.visibilityState === 'hidden') return;
+      if (!await feed.refresh({ replace: true })) throw new Error();
+      if (!controller.signal.aborted) pendingMarkAll.current = null;
     } catch {
-      setMarkAllError('Could not confirm the unread counts. Try marking them read again.');
+      if (!controller.signal.aborted) setMarkAllError(pending.acknowledged
+        ? 'Marked read, but the badge couldn’t refresh. Try refreshing again.'
+        : 'RabbitTree could not confirm these notifications were marked read. Try again.');
     } finally {
-      setMarkingAll(false);
+      if (mutation.current === controller) {
+        mutation.current = null;
+        setMarkingAll(false);
+      }
     }
   }
 
@@ -117,7 +192,8 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     setOpen(false);
     navigate(item.actionUrl);
     // Refresh unread count shortly after opening the target conversation
-    window.setTimeout(fetchNotifications, 600);
+    window.clearTimeout(selectedTimer.current);
+    selectedTimer.current = window.setTimeout(fetchNotifications, 600);
   }
 
   function renderIcon(item: NotificationItem) {
@@ -192,10 +268,10 @@ export function NotificationsMenu({ onCountChange, onCountsChange }: Notificatio
               <button
                 type="button"
                 disabled={markingAll}
-                onClick={handleMarkAllRead}
+                onClick={() => void handleMarkAllRead(data.readThrough)}
                 className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1B4332] hover:underline cursor-pointer disabled:opacity-50"
               >
-                <CheckCheck className="w-3.5 h-3.5" /> Mark all read
+                <CheckCheck className="w-3.5 h-3.5" /> {markingAll ? 'Updating…' : markAllError ? 'Retry' : 'Mark all read'}
               </button>
             )}
           </div>

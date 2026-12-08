@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { addDays, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupCavyVariety, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
+import { addDays, checkLitterDates, LITTER_DATE_FIELDS, LITTER_DATE_LABELS, localDateKey, type LitterDates, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupCavyVariety, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
 import { mapKit, mapKitWeight, mapLitter, mapRabbit } from '../mappers.js';
@@ -43,6 +43,11 @@ export function createLittersRouter(db: DB): Router {
     }
 
     const d = parsed.data;
+    const { invalid } = checkLitterDates(d);
+    if (invalid.bredDate) {
+      res.status(400).json({ error: invalid.bredDate });
+      return;
+    }
     const now = new Date().toISOString();
     const id = newId('lit');
 
@@ -339,6 +344,33 @@ export function createLittersRouter(db: DB): Router {
     }
 
     const d = parsed.data;
+    const original: LitterDates = {
+      bredDate: existing.bred_date, palpationDate: existing.palpation_date, expectedDueDate: existing.expected_due_date,
+      kindleDate: existing.kindle_date, weanDate: existing.wean_date,
+    };
+    const next = { ...original };
+    const changed = LITTER_DATE_FIELDS.filter((field) => d[field] !== undefined && (d[field] || null) !== (original[field] || null));
+    for (const field of changed) next[field] = d[field];
+    let overrideNotes: string | null = null;
+    if (changed.length > 0) {
+      const { invalid, contradictions } = checkLitterDates(next);
+      const firstInvalid = Object.values(invalid)[0];
+      const firstContradiction = Object.values(contradictions)[0];
+      if (firstInvalid || (firstContradiction && !d.dateCorrectionReason)) {
+        res.status(400).json({
+          error: firstInvalid || `${firstContradiction} Use Edit Litter to document a historical correction if needed.`,
+          fields: { ...contradictions, ...invalid },
+        });
+        return;
+      }
+      if (firstContradiction) {
+        overrideNotes = [
+          `Reason: ${d.dateCorrectionReason}`,
+          ...changed.map((field) => `${LITTER_DATE_LABELS[field]}: ${original[field] || 'not recorded'} → ${next[field] || 'not recorded'}`),
+          ...Object.values(contradictions),
+        ].join('\n');
+      }
+    }
     const now = new Date().toISOString();
 
     const nextStatus =
@@ -353,57 +385,73 @@ export function createLittersRouter(db: DB): Router {
               ? 'palpated'
               : existing.status);
 
-    db.prepare(`
-      UPDATE litters SET
-        code = ?, sire_id = ?, dam_id = ?, breed = ?, bred_date = ?, fall_offs = ?,
-        palpation_date = ?, palpation_result = ?, expected_due_date = ?, kindle_date = ?,
-        wean_date = ?, cage = ?, born_alive = ?, born_dead = ?, fostered_in = ?,
-        fostered_out = ?, status = ?, notes = ?, updated_at = ?
-      WHERE id = ? AND user_id = ?
-    `).run(
-      d.code ?? existing.code,
-      d.sireId !== undefined ? d.sireId : existing.sire_id,
-      d.damId !== undefined ? d.damId : existing.dam_id,
-      d.breed ?? existing.breed,
-      d.bredDate ?? existing.bred_date,
-      d.fallOffs ?? existing.fall_offs,
-      d.palpationDate !== undefined ? d.palpationDate : existing.palpation_date,
-      d.palpationResult ?? existing.palpation_result,
-      d.expectedDueDate !== undefined ? d.expectedDueDate : existing.expected_due_date,
-      d.kindleDate !== undefined ? d.kindleDate : existing.kindle_date,
-      d.weanDate !== undefined ? d.weanDate : existing.wean_date,
-      d.cage ?? existing.cage,
-      d.bornAlive ?? existing.born_alive,
-      d.bornDead ?? existing.born_dead,
-      d.fosteredIn ?? existing.fostered_in,
-      d.fosteredOut ?? existing.fostered_out,
-      nextStatus,
-      d.notes ?? existing.notes,
-      now,
-      existing.id,
-      uid
-    );
+    // The offline acknowledgement layer may already be in a transaction.
+    db.exec('SAVEPOINT litter_schedule_update');
+    try {
+      db.prepare(`
+        UPDATE litters SET
+          code = ?, sire_id = ?, dam_id = ?, breed = ?, bred_date = ?, fall_offs = ?,
+          palpation_date = ?, palpation_result = ?, expected_due_date = ?, kindle_date = ?,
+          wean_date = ?, cage = ?, born_alive = ?, born_dead = ?, fostered_in = ?,
+          fostered_out = ?, status = ?, notes = ?, updated_at = ?
+        WHERE id = ? AND user_id = ?
+      `).run(
+        d.code ?? existing.code,
+        d.sireId !== undefined ? d.sireId : existing.sire_id,
+        d.damId !== undefined ? d.damId : existing.dam_id,
+        d.breed ?? existing.breed,
+        d.bredDate ?? existing.bred_date,
+        d.fallOffs ?? existing.fall_offs,
+        d.palpationDate !== undefined ? d.palpationDate : existing.palpation_date,
+        d.palpationResult ?? existing.palpation_result,
+        d.expectedDueDate !== undefined ? d.expectedDueDate : existing.expected_due_date,
+        d.kindleDate !== undefined ? d.kindleDate : existing.kindle_date,
+        d.weanDate !== undefined ? d.weanDate : existing.wean_date,
+        d.cage ?? existing.cage,
+        d.bornAlive ?? existing.born_alive,
+        d.bornDead ?? existing.born_dead,
+        d.fosteredIn ?? existing.fostered_in,
+        d.fosteredOut ?? existing.fostered_out,
+        nextStatus,
+        d.notes ?? existing.notes,
+        now,
+        existing.id,
+        uid
+      );
 
-    // When archiving or marking a litter missed, cleanly clear any leftover pending breed-chain tasks
-    if (nextStatus === 'archived' || nextStatus === 'missed') {
-      db.prepare("UPDATE tasks SET status = 'skipped', completed_at = ? WHERE litter_id = ? AND user_id = ? AND status = 'pending'")
-        .run(now, existing.id, uid);
-    }
+      // When archiving or marking a litter missed, cleanly clear any leftover pending breed-chain tasks
+      if (nextStatus === 'archived' || nextStatus === 'missed') {
+        db.prepare("UPDATE tasks SET status = 'skipped', completed_at = ? WHERE litter_id = ? AND user_id = ? AND status = 'pending'")
+          .run(now, existing.id, uid);
+      }
 
-    // Auto-generate kit/pup rows if requested and none exist yet (or top up to bornAlive)
-    const targetAlive = d.bornAlive ?? existing.born_alive;
-    const offspringWord = existing.species === 'cavy' ? 'Pup' : 'Kit';
-    if (d.autoGenerateKits && targetAlive > 0) {
-      const currentKitsCount = (db.prepare('SELECT COUNT(*) as c FROM kits WHERE litter_id = ?').get(existing.id) as { c: number }).c;
-      if (currentKitsCount < targetAlive) {
-        const insertKit = db.prepare(`
-          INSERT INTO kits (id, litter_id, user_id, name, tattoo, sex, variety, genotype, status, notes, created_at, updated_at)
-          VALUES (?, ?, ?, ?, '', 'unknown', '', '', 'growing', '', ?, ?)
-        `);
-        for (let i = currentKitsCount + 1; i <= targetAlive; i++) {
-          insertKit.run(newId('kit'), existing.id, uid, `${offspringWord} #${i}`, now, now);
+      // Auto-generate kit/pup rows if requested and none exist yet (or top up to bornAlive)
+      const targetAlive = d.bornAlive ?? existing.born_alive;
+      const offspringWord = existing.species === 'cavy' ? 'Pup' : 'Kit';
+      if (d.autoGenerateKits && targetAlive > 0) {
+        const currentKitsCount = (db.prepare('SELECT COUNT(*) as c FROM kits WHERE litter_id = ?').get(existing.id) as { c: number }).c;
+        if (currentKitsCount < targetAlive) {
+          const insertKit = db.prepare(`
+            INSERT INTO kits (id, litter_id, user_id, name, tattoo, sex, variety, genotype, status, notes, created_at, updated_at)
+            VALUES (?, ?, ?, ?, '', 'unknown', '', '', 'growing', '', ?, ?)
+          `);
+          for (let i = currentKitsCount + 1; i <= targetAlive; i++) {
+            insertKit.run(newId('kit'), existing.id, uid, `${offspringWord} #${i}`, now, now);
+          }
         }
       }
+
+      if (overrideNotes) {
+        const workspace = db.prepare('SELECT time_zone FROM rabbitry_settings WHERE user_id = ?').get(uid) as { time_zone?: string } | undefined;
+        db.prepare(`
+          INSERT INTO litter_logs (id, litter_id, user_id, event_type, event_date, title, notes, created_at)
+          VALUES (?, ?, ?, 'note', ?, 'Historical date correction', ?, ?)
+        `).run(newId('llg'), existing.id, uid, localDateKey(new Date(now), workspace?.time_zone || undefined), overrideNotes, now);
+      }
+      db.exec('RELEASE litter_schedule_update');
+    } catch (error) {
+      db.exec('ROLLBACK TO litter_schedule_update; RELEASE litter_schedule_update');
+      throw error;
     }
 
     const updated = db.prepare('SELECT * FROM litters WHERE id = ?').get(existing.id);
@@ -580,29 +628,32 @@ export function createLittersRouter(db: DB): Router {
     const finalVariety = matchedVariety ? matchedVariety.name : rawVariety;
     const finalGenotype = String(req.body?.genotype ?? kit.genotype ?? '').trim() || matchedVariety?.genotype || '';
 
-    db.prepare(`
-      INSERT INTO rabbits (
-        id, user_id, prefix, name, species, tattoo, sex, breed, variety, genotype,
-        dob, acquired_date, weight_grams, cage, status, origin,
-        sire_id, dam_id, litter_id, price_cents, notes, share_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'born_here', ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      rabbitId, uid, settings?.prefix || '', name, species, kit.tattoo || '',
-      kit.sex || 'unknown', litter?.breed || '', finalVariety, finalGenotype,
-      litter?.kindle_date || null, litter?.kindle_date || null, kit.current_weight_grams,
-      cage, status, litter?.sire_id || null, litter?.dam_id || null, litter?.id || null,
-      kit.sale_price_cents, kit.notes || '', newToken(), now, now
-    );
+    db.transaction(() => {
+      db.prepare(`
+        INSERT INTO rabbits (
+          id, user_id, prefix, name, species, tattoo, sex, breed, variety, genotype,
+          dob, acquired_date, weight_grams, cage, status, origin,
+          sire_id, dam_id, litter_id, price_cents, notes, share_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'born_here', ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        rabbitId, uid, settings?.prefix || '', name, species, kit.tattoo || '',
+        kit.sex || 'unknown', litter?.breed || '', finalVariety, finalGenotype,
+        litter?.kindle_date || null, litter?.kindle_date || null, kit.current_weight_grams,
+        cage, status, litter?.sire_id || null, litter?.dam_id || null, litter?.id || null,
+        kit.sale_price_cents, kit.notes || '', newToken(), now, now
+      );
 
-    // Copy kit weight logs into rabbit weight logs
-    const kitWeights = db.prepare('SELECT * FROM kit_weight_logs WHERE kit_id = ?').all(kit.id) as any[];
-    const insertWeight = db.prepare('INSERT INTO weight_logs (id, rabbit_id, weight_grams, recorded_at, notes) VALUES (?, ?, ?, ?, ?)');
-    for (const kw of kitWeights) {
-      insertWeight.run(newId('wgt'), rabbitId, kw.weight_grams, kw.recorded_at, kw.notes || `Kit weight (day ${kw.age_days ?? '?'})`);
-    }
+      // Copy kit weight logs into rabbit weight logs
+      const kitWeights = db.prepare('SELECT * FROM kit_weight_logs WHERE kit_id = ?').all(kit.id) as any[];
+      const insertWeight = db.prepare('INSERT INTO weight_logs (id, rabbit_id, weight_grams, recorded_at, notes) VALUES (?, ?, ?, ?, ?)');
+      for (const kw of kitWeights) {
+        insertWeight.run(newId('wgt'), rabbitId, kw.weight_grams, kw.recorded_at, kw.notes || `Kit weight (day ${kw.age_days ?? '?'})`);
+      }
 
-    db.prepare("UPDATE kits SET status = 'kept', promoted_rabbit_id = ?, updated_at = ? WHERE id = ?")
-      .run(rabbitId, now, kit.id);
+      db.prepare("UPDATE kits SET status = 'kept', promoted_rabbit_id = ?, updated_at = ? WHERE id = ?")
+        .run(rabbitId, now, kit.id);
+
+    })();
 
     const rabbitRow = db.prepare('SELECT * FROM rabbits WHERE id = ?').get(rabbitId);
     res.status(201).json({ rabbit: mapRabbit(rabbitRow), alreadyPromoted: false });

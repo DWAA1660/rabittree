@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { BarnCage, InventoryItem } from '@rabbittree/shared';
+import { DEFAULT_SANITATION_INTERVAL_DAYS, isSanitationDate, isSanitationInterval, type BarnCage, type InventoryItem } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { newId, requireAuth, type AuthRequest } from '../auth.js';
 
@@ -12,6 +12,7 @@ function mapCage(row: any): BarnCage {
     cageType: row.cage_type,
     dimensions: row.dimensions || '',
     lastSanitizedAt: row.last_sanitized_at || null,
+    sanitationIntervalDays: row.sanitation_interval_days ?? DEFAULT_SANITATION_INTERVAL_DAYS,
     status: row.status,
     notes: row.notes || '',
     createdAt: row.created_at,
@@ -64,6 +65,29 @@ export function createBarnRouter(db: DB): Router {
     res.json(cages);
   });
 
+  router.post('/barn/cages/sanitize', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const { ids, date } = req.body || {};
+    if (!Array.isArray(ids) || !ids.length || ids.length > 200 ||
+        ids.some((id: unknown) => typeof id !== 'string' || !id || id.length > 100) ||
+        new Set(ids).size !== ids.length || !isSanitationDate(date)) {
+      res.status(400).json({ error: 'Select 1–200 distinct cages and provide a valid cleaning date.' });
+      return;
+    }
+    const lookup = db.prepare('SELECT id FROM barn_cages WHERE id = ? AND user_id = ?');
+    const mark = db.prepare(`UPDATE barn_cages SET last_sanitized_at = ?
+      WHERE id = ? AND user_id = ? AND (last_sanitized_at IS NULL OR substr(last_sanitized_at, 1, 10) <= ?)`);
+    const updated = db.transaction(() => {
+      if (!ids.every((id) => lookup.get(id, uid))) return null;
+      return ids.reduce((count, id) => count + Number(mark.run(date, id, uid, date).changes), 0);
+    })();
+    if (updated === null) {
+      res.status(404).json({ error: 'A selected cage is no longer available. No dates changed.' });
+      return;
+    }
+    res.json({ updated, date });
+  });
+
   router.post('/barn/cages', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const b = req.body || {};
@@ -71,11 +95,16 @@ export function createBarnRouter(db: DB): Router {
       res.status(400).json({ error: 'Cage code is required' });
       return;
     }
+    if ((b.sanitationIntervalDays !== undefined && !isSanitationInterval(b.sanitationIntervalDays)) ||
+        (b.lastSanitizedAt != null && !isSanitationDate(b.lastSanitizedAt))) {
+      res.status(400).json({ error: 'Use a cleaning interval of 1–365 days and a valid last-cleaned date.' });
+      return;
+    }
     const id = newId('cge');
     const now = new Date().toISOString();
     db.prepare(`
-      INSERT INTO barn_cages (id, user_id, code, section, cage_type, dimensions, last_sanitized_at, status, notes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO barn_cages (id, user_id, code, section, cage_type, dimensions, last_sanitized_at, sanitation_interval_days, status, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       uid,
@@ -84,6 +113,7 @@ export function createBarnRouter(db: DB): Router {
       b.cageType || 'breeder_doe',
       String(b.dimensions || '30" x 36"'),
       b.lastSanitizedAt || null,
+      b.sanitationIntervalDays ?? DEFAULT_SANITATION_INTERVAL_DAYS,
       b.status || 'active',
       String(b.notes || ''),
       now
@@ -99,9 +129,14 @@ export function createBarnRouter(db: DB): Router {
       return;
     }
     const b = req.body || {};
+    if ((b.sanitationIntervalDays !== undefined && !isSanitationInterval(b.sanitationIntervalDays)) ||
+        (b.lastSanitizedAt != null && !isSanitationDate(b.lastSanitizedAt))) {
+      res.status(400).json({ error: 'Use a cleaning interval of 1–365 days and a valid last-cleaned date.' });
+      return;
+    }
     db.prepare(`
       UPDATE barn_cages SET
-        code = ?, section = ?, cage_type = ?, dimensions = ?, last_sanitized_at = ?, status = ?, notes = ?
+        code = ?, section = ?, cage_type = ?, dimensions = ?, last_sanitized_at = ?, sanitation_interval_days = ?, status = ?, notes = ?
       WHERE id = ? AND user_id = ?
     `).run(
       b.code ?? existing.code,
@@ -109,6 +144,7 @@ export function createBarnRouter(db: DB): Router {
       b.cageType ?? existing.cage_type,
       b.dimensions ?? existing.dimensions,
       b.lastSanitizedAt !== undefined ? b.lastSanitizedAt : existing.last_sanitized_at,
+      b.sanitationIntervalDays ?? existing.sanitation_interval_days,
       b.status ?? existing.status,
       b.notes ?? existing.notes,
       existing.id,

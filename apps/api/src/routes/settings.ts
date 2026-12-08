@@ -423,6 +423,21 @@ export function createSettingsRouter(db: DB): Router {
     res.json(mapSettings(row));
   });
 
+  router.put('/settings/start-view', (req: AuthRequest, res) => {
+    const preference = req.body?.workspaceStartView;
+    if (preference !== 'barn' && preference !== 'shopping' && preference !== 'transport') {
+      res.status(400).json({ error: 'Choose Rabbitry overview, Shopping workspace, or Transporter dashboard.' });
+      return;
+    }
+    const result = db.prepare('UPDATE rabbitry_settings SET workspace_start_view = ?, updated_at = ? WHERE user_id = ?')
+      .run(preference, new Date().toISOString(), req.userId);
+    if (!result.changes) {
+      res.status(404).json({ error: 'Settings not found' });
+      return;
+    }
+    res.json(mapSettings(db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId)));
+  });
+
   router.put('/settings', (req: AuthRequest, res) => {
     const current = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId) as any;
     if (!current) {

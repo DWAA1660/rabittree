@@ -1,5 +1,5 @@
-import { localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useState } from 'react';
+import { checkLitterDates, LITTER_DATE_FIELDS, LITTER_DATE_LABELS, localDateKey } from '@rabbittree/shared';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowUpRight, ClipboardList, Pencil, Plus, Printer, Scale, Trash2, X } from 'lucide-react';
 import {
@@ -13,7 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { formatWeight, gramsToLbsOz, lbsOzToGramsExact, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
-import { apiFetch } from '../lib/api';
+import { apiFetch, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 
@@ -65,6 +65,33 @@ export function LitterDetailPage() {
   const [showEditLitter, setShowEditLitter] = useState(false);
   const [litterForm, setLitterForm] = useState<any>(null);
   const [editingKit, setEditingKit] = useState<Kit | null>(null);
+  const [dateError, setDateError] = useState('');
+  const [allowDateCorrection, setAllowDateCorrection] = useState(false);
+  const [dateCorrectionReason, setDateCorrectionReason] = useState('');
+  const [savingLitter, setSavingLitter] = useState(false);
+  const [kitFilter, setKitFilter] = useState('all');
+  const [promotion, setPromotion] = useState<{ kit: Kit; rabbitId?: string } | null>(null);
+  const [promotionError, setPromotionError] = useState('');
+  const [promoting, setPromoting] = useState(false);
+  const promotionDialog = useRef<HTMLDialogElement>(null);
+  const promotionTitle = React.useId();
+  const kitTable = useRef<HTMLDivElement>(null);
+  const kitFilterRef = useRef<HTMLSelectElement>(null);
+  const promotionScroll = useRef({ x: 0, y: 0, tableX: 0 });
+  const promotionOpen = promotion !== null;
+
+  useEffect(() => {
+    const dialog = promotionDialog.current;
+    if (promotionOpen && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [promotionOpen]);
+
+  const dateCheck = checkLitterDates(litterForm || {});
+  const changedDates = Boolean(litterForm && data && LITTER_DATE_FIELDS.some(
+    (field) => (litterForm[field] || null) !== (data.litter[field] || null)));
+  const chronologyNeedsCorrection = changedDates && Object.keys(dateCheck.contradictions).length > 0;
+  const invalidDate = changedDates && Object.keys(dateCheck.invalid).length > 0;
+  const dateCorrectionReady = allowDateCorrection && dateCorrectionReason.trim().length >= 8;
 
   // Batch Weigh state (lbs & oz per kit, no rounding)
   const [showBatchWeigh, setShowBatchWeigh] = useState(false);
@@ -93,40 +120,40 @@ export function LitterDetailPage() {
     load();
   }, [id]);
 
-  async function recordPalpation(result: 'positive' | 'negative') {
+  async function saveDateAction(patch: object) {
     if (!id) return;
-    await apiFetch(`/litters/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        palpationResult: result,
-        palpationDate: localDateKey(undefined, settings?.timeZone ?? undefined),
-      }),
-    });
-    load();
+    setDateError('');
+    try {
+      const updated = await apiFetch<Litter | OfflineQueuedResult>(`/litters/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+      if (isOfflineQueued(updated)) {
+        setDateError('Date change queued for sync. The litter still shows its last confirmed dates.');
+        return;
+      }
+      await load();
+    } catch (error) {
+      setDateError(error instanceof Error ? error.message : 'Could not save the litter dates.');
+    }
   }
 
-  async function recordKindling(e: React.FormEvent) {
+  function recordPalpation(result: 'positive' | 'negative') {
+    void saveDateAction({
+      palpationResult: result,
+      palpationDate: localDateKey(undefined, settings?.timeZone ?? undefined),
+    });
+  }
+
+  function recordKindling(e: React.FormEvent) {
     e.preventDefault();
-    if (!id) return;
-    await apiFetch(`/litters/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        kindleDate,
-        bornAlive: Number(bornAlive),
-        bornDead: Number(bornDead),
-        autoGenerateKits: true,
-      }),
+    void saveDateAction({
+      kindleDate,
+      bornAlive: Number(bornAlive),
+      bornDead: Number(bornDead),
+      autoGenerateKits: true,
     });
-    load();
   }
 
-  async function markWeaned() {
-    if (!id) return;
-    await apiFetch(`/litters/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ weanDate: localDateKey(undefined, settings?.timeZone ?? undefined), status: 'weaned' }),
-    });
-    load();
+  function markWeaned() {
+    void saveDateAction({ weanDate: localDateKey(undefined, settings?.timeZone ?? undefined), status: 'weaned' });
   }
 
   async function updateKit(kitId: string, patch: Partial<Kit>) {
@@ -153,17 +180,48 @@ export function LitterDetailPage() {
     load();
   }
 
-  async function promoteKit(kit: Kit) {
-    const res = await apiFetch<{ rabbit: { id: string } }>(`/kits/${kit.id}/promote`, {
-      method: 'POST',
-      body: JSON.stringify({
-        name: kit.name,
-        status: 'junior',
-        variety: kit.variety,
-        genotype: kit.genotype,
-      }),
+  function openPromotion(kit: Kit) {
+    promotionScroll.current = { x: window.scrollX, y: window.scrollY, tableX: kitTable.current?.scrollLeft || 0 };
+    setPromotionError('');
+    setPromotion({ kit });
+  }
+
+  function closePromotion() {
+    if (promoting || !promotion) return;
+    const { kit, rabbitId } = promotion;
+    setPromotion(null);
+    requestAnimationFrame(() => {
+      const focus = document.getElementById(`kit-${kit.id}-${rabbitId ? 'rabbit' : 'promote'}`) || kitFilterRef.current;
+      focus?.focus({ preventScroll: true });
+      const { x, y, tableX } = promotionScroll.current;
+      window.scrollTo(x, y);
+      if (kitTable.current) kitTable.current.scrollLeft = tableX;
     });
-    navigate(`/rabbits/${res.rabbit.id}`);
+  }
+
+  async function promoteKit() {
+    if (!promotion || promoting) return;
+    const { kit } = promotion;
+    setPromoting(true);
+    setPromotionError('');
+    try {
+      const res = await apiFetch<{ rabbit: { id: string } }>(`/kits/${kit.id}/promote`, {
+        method: 'POST',
+        body: JSON.stringify({ name: kit.name, status: 'junior', variety: kit.variety, genotype: kit.genotype }),
+      });
+      setData((old) => old ? {
+        ...old,
+        kits: old.kits.map((item) => item.id === kit.id
+          ? { ...item, status: 'kept', promotedRabbitId: res.rabbit.id }
+          : item),
+      } : old);
+      setPromotion({ kit, rabbitId: res.rabbit.id });
+      requestAnimationFrame(() => promotionDialog.current?.querySelector('button')?.focus({ preventScroll: true }));
+    } catch (error) {
+      setPromotionError(error instanceof Error ? error.message : 'Could not promote this kit.');
+    } finally {
+      setPromoting(false);
+    }
   }
 
   async function addSingleKit() {
@@ -184,10 +242,14 @@ export function LitterDetailPage() {
   function openEditLitter() {
     if (!data) return;
     const l = data.litter;
+    setDateError('');
+    setAllowDateCorrection(false);
+    setDateCorrectionReason('');
     setLitterForm({
       code: l.code,
       breed: l.breed,
       bredDate: l.bredDate,
+      palpationDate: l.palpationDate || '',
       fallOffs: l.fallOffs,
       palpationResult: l.palpationResult,
       expectedDueDate: l.expectedDueDate || '',
@@ -206,23 +268,38 @@ export function LitterDetailPage() {
 
   async function saveEditLitter(e: React.FormEvent) {
     e.preventDefault();
-    if (!id || !litterForm) return;
-    await apiFetch(`/litters/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        ...litterForm,
-        fallOffs: Number(litterForm.fallOffs),
-        bornAlive: Number(litterForm.bornAlive),
-        bornDead: Number(litterForm.bornDead),
-        fosteredIn: Number(litterForm.fosteredIn),
-        fosteredOut: Number(litterForm.fosteredOut),
-        expectedDueDate: litterForm.expectedDueDate || null,
-        kindleDate: litterForm.kindleDate || null,
-        weanDate: litterForm.weanDate || null,
-      }),
-    });
-    setShowEditLitter(false);
-    load();
+    if (!id || !litterForm || savingLitter || invalidDate || (chronologyNeedsCorrection && !dateCorrectionReady)) return;
+    setDateError('');
+    setSavingLitter(true);
+    try {
+      const updated = await apiFetch<Litter | OfflineQueuedResult>(`/litters/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...litterForm,
+          fallOffs: Number(litterForm.fallOffs),
+          bornAlive: Number(litterForm.bornAlive),
+          bornDead: Number(litterForm.bornDead),
+          fosteredIn: Number(litterForm.fosteredIn),
+          fosteredOut: Number(litterForm.fosteredOut),
+          palpationDate: litterForm.palpationDate || null,
+          expectedDueDate: litterForm.expectedDueDate || null,
+          kindleDate: litterForm.kindleDate || null,
+          weanDate: litterForm.weanDate || null,
+          dateCorrectionReason: chronologyNeedsCorrection ? dateCorrectionReason.trim() : undefined,
+        }),
+      });
+      if (isOfflineQueued(updated)) {
+        setDateError('Changes queued for sync. The litter still shows its last confirmed dates.');
+        return;
+      }
+      setData((old) => old ? { ...old, litter: updated } : old);
+      setShowEditLitter(false);
+      void load().catch(() => {});
+    } catch (error) {
+      setDateError(error instanceof Error ? error.message : 'Could not save. Your changes are still in this form.');
+    } finally {
+      setSavingLitter(false);
+    }
   }
 
   async function saveEditKit(e: React.FormEvent) {
@@ -300,6 +377,7 @@ export function LitterDetailPage() {
   }
 
   const { litter, kits, logs = [], stats } = data;
+  const visibleKits = kits.filter((kit) => kitFilter === 'all' || (kitFilter === 'promoted') === Boolean(kit.promotedRabbitId));
   const isCavy = litter.species === 'cavy';
 
   // Build multi-kit growth curve dataset indexed by ageDays
@@ -339,6 +417,7 @@ export function LitterDetailPage() {
         </div>
       </div>
 
+      {dateError && !showEditLitter && <p role="alert" className="text-sm text-red-800">{dateError}</p>}
       {/* Litter Summary Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -538,7 +617,14 @@ export function LitterDetailPage() {
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold text-base text-[#1C241E]">Individual Kits ({kits.length})</h2>
-          <div className="no-print flex items-center gap-2">
+          <div className="no-print flex flex-wrap items-center gap-2">
+            {kits.length > 0 && (
+              <select aria-label="Filter kits" ref={kitFilterRef} value={kitFilter} onChange={(event) => setKitFilter(event.target.value)} className="text-xs border rounded-lg px-2 py-1.5">
+                <option value="all">All kits</option>
+                <option value="unpromoted">Not promoted</option>
+                <option value="promoted">Promoted</option>
+              </select>
+            )}
             {kits.length > 0 && (
               <button
                 onClick={openBatchWeighModal}
@@ -560,8 +646,10 @@ export function LitterDetailPage() {
           <p className="text-sm text-stone-500 py-4 text-center">
             Record kindling above or add kits manually to track individual weights, statuses, harvest dress-out, and promotions.
           </p>
+        ) : visibleKits.length === 0 ? (
+          <p className="text-sm text-stone-500 py-4 text-center">No kits match this filter.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={kitTable} className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-xs uppercase text-stone-500 border-b border-stone-200">
                 <tr>
@@ -575,7 +663,7 @@ export function LitterDetailPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
-                {kits.map((k) => {
+                {visibleKits.map((k) => {
                   const dressOut =
                     k.liveWeightGrams && k.dressedWeightGrams
                       ? `${Math.round((k.dressedWeightGrams / k.liveWeightGrams) * 1000) / 10}%`
@@ -673,14 +761,16 @@ export function LitterDetailPage() {
                         </button>
                         {k.promotedRabbitId ? (
                           <Link
+                            id={`kit-${k.id}-rabbit`}
                             to={`/rabbits/${k.promotedRabbitId}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-semibold"
                           >
-                            Breeder <ArrowUpRight className="w-3 h-3" />
+                            View rabbit <ArrowUpRight className="w-3 h-3" />
                           </Link>
                         ) : (
                           <button
-                            onClick={() => promoteKit(k)}
+                            id={`kit-${k.id}-promote`}
+                            onClick={() => openPromotion(k)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-xs font-semibold cursor-pointer"
                           >
                             Promote
@@ -695,6 +785,32 @@ export function LitterDetailPage() {
           </div>
         )}
       </div>
+
+      {promotion && (
+        <dialog ref={promotionDialog} aria-labelledby={promotionTitle}
+          className="w-11/12 max-w-md m-auto rounded-2xl bg-white p-5 backdrop:bg-black/50"
+          onCancel={(event) => { event.preventDefault(); closePromotion(); }}>
+          <h2 id={promotionTitle} className="font-bold text-lg">{promotion.rabbitId ? 'Kit promoted' : `Promote ${promotion.kit.name}?`}</h2>
+          {promotion.rabbitId ? (
+            <>
+              <p className="py-3 text-sm">The rabbit is in your herd as a junior. You can stay on this litter to promote more kits.</p>
+              <div className="flex flex-wrap gap-3 justify-end">
+                <button type="button" onClick={closePromotion} className="px-3 py-2 rounded-lg border">Stay here</button>
+                <Link to={`/rabbits/${promotion.rabbitId}`} className="px-3 py-2 rounded-lg bg-[#1B4332] text-white">View rabbit</Link>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="py-3 text-sm">The herd record starts as a junior. The kit’s name, tattoo, sex, variety, genotype, notes, price, and weight history carry over. The litter supplies the breed, parents, kindling date, and cage.</p>
+              {promotionError && <p role="alert" className="text-sm text-red-800">{promotionError}</p>}
+              <div className="flex flex-wrap gap-3 justify-end">
+                <button type="button" disabled={promoting} onClick={closePromotion} className="px-3 py-2 rounded-lg border">Cancel</button>
+                <button type="button" disabled={promoting} onClick={promoteKit} className="px-3 py-2 rounded-lg bg-[#1B4332] text-white">{promoting ? 'Promoting…' : 'Promote to herd'}</button>
+              </div>
+            </>
+          )}
+        </dialog>
+      )}
 
       {/* Litter Observation & Milestone Journal */}
       <div className="grid lg:grid-cols-3 gap-5">
@@ -932,19 +1048,32 @@ export function LitterDetailPage() {
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Bred Date</label>
-                  <input type="date" value={litterForm.bredDate} onChange={(e) => setLitterForm({ ...litterForm, bredDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Kindle Date</label>
-                  <input type="date" value={litterForm.kindleDate} onChange={(e) => setLitterForm({ ...litterForm, kindleDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Wean Date</label>
-                  <input type="date" value={litterForm.weanDate} onChange={(e) => setLitterForm({ ...litterForm, weanDate: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
-                </div>
+                {LITTER_DATE_FIELDS.map((field) => {
+                  const message = dateCheck.invalid[field] || dateCheck.contradictions[field];
+                  return (
+                    <div key={field}>
+                      <label htmlFor={`litter-${field}`} className="block text-[11px] font-semibold text-stone-600 mb-1">{LITTER_DATE_LABELS[field]}</label>
+                      <input id={`litter-${field}`} type="date" required={field === 'bredDate'} value={litterForm[field]}
+                        aria-invalid={Boolean(message)} aria-describedby={message ? `litter-${field}-error` : undefined}
+                        onChange={(event) => setLitterForm({ ...litterForm, [field]: event.target.value })}
+                        className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-xs" />
+                      {message && <p id={`litter-${field}-error`} className="text-xs text-red-800 mt-1">{message}</p>}
+                    </div>
+                  );
+                })}
               </div>
+              {chronologyNeedsCorrection && !invalidDate && (
+                <div className="rounded-lg bg-amber-50 p-3 text-sm">
+                  <label className="flex gap-2 items-center"><input type="checkbox" checked={allowDateCorrection}
+                    onChange={(event) => setAllowDateCorrection(event.target.checked)} /> Document a historical correction</label>
+                  {allowDateCorrection && (
+                    <label className="block mt-2">Reason for keeping these dates
+                      <textarea rows={2} minLength={8} maxLength={500} required value={dateCorrectionReason} onChange={(event) => setDateCorrectionReason(event.target.value)} className="mt-1 w-full px-2 py-1 rounded border" />
+                      <span className="text-xs">This reason and the date changes will be saved in the litter journal.</span>
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Alive</label>
@@ -964,9 +1093,10 @@ export function LitterDetailPage() {
                 </div>
               </div>
               <textarea rows={2} value={litterForm.notes} onChange={(e) => setLitterForm({ ...litterForm, notes: e.target.value })} placeholder="Litter notes..." className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              {dateError && <p role="alert" className="text-sm text-red-800">{dateError}</p>}
               <div className="flex justify-end gap-2 pt-1">
                 <button type="button" onClick={() => setShowEditLitter(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Litter</button>
+                <button type="submit" disabled={savingLitter || invalidDate || (chronologyNeedsCorrection && !dateCorrectionReady)} className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer disabled:opacity-60">{savingLitter ? 'Saving…' : 'Save Litter'}</button>
               </div>
             </form>
           </div>

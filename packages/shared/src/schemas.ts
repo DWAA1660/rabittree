@@ -91,6 +91,7 @@ export const litterUpdateSchema = z.object({
   status: z.enum(['bred', 'palpated', 'kindled', 'weaned', 'archived', 'missed']).optional(),
   notes: z.string().max(4000).optional(),
   autoGenerateKits: z.boolean().optional(),
+  dateCorrectionReason: z.string().trim().min(8).max(500).optional(),
 });
 
 export const kitUpdateSchema = z.object({

@@ -700,6 +700,7 @@ export function runMigrations(db: DB, dbPath?: string): void {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
     }
   };
+  ensureColumn('barn_cages', 'sanitation_interval_days', 'INTEGER NOT NULL DEFAULT 14');
   ensureColumn('rabbitry_settings', 'avatar_url', 'TEXT');
   ensureColumn('rabbitry_settings', 'cover_url', 'TEXT');
   ensureColumn('rabbitry_settings', 'location_lat', 'REAL');
@@ -726,6 +727,7 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('transactions', 'health_record_id', 'TEXT REFERENCES health_records(id) ON DELETE SET NULL');
   ensureColumn('transactions', 'health_expense_history', "TEXT NOT NULL DEFAULT '[]'");
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_health_record ON transactions(health_record_id) WHERE health_record_id IS NOT NULL;');
+  ensureColumn('rabbitry_settings', 'workspace_start_view', "TEXT NOT NULL DEFAULT 'barn' CHECK (workspace_start_view IN ('barn', 'shopping', 'transport'))");
   ensureColumn('tasks', 'health_record_id', 'TEXT REFERENCES health_records(id) ON DELETE SET NULL');
   db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_health_record ON tasks(health_record_id, status) WHERE health_record_id IS NOT NULL;');
   ensureColumn('upcoming_shows', 'show_types_json', "TEXT NOT NULL DEFAULT '[]'");
