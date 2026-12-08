@@ -53,6 +53,7 @@ import {
   type WeightLog,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { useTattooConfirmation } from '../components/TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeCertificate } from '../components/PedigreeCertificate';
 import { SellTransferModal } from '../components/SellTransferModal';
@@ -76,6 +77,8 @@ export function RabbitDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { settings } = useAuth();
+  const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
+  const [tattooSaveError, setTattooSaveError] = useState('');
   const [data, setData] = useState<RabbitDetailPayload | null>(null);
   const [pedigree, setPedigree] = useState<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string } | null>(null);
   const [generations, setGenerations] = useState(4);
@@ -207,9 +210,11 @@ export function RabbitDetailPage() {
     const oz = Number(editForm.weightOz || 0);
     const weightGrams = lbs > 0 || oz > 0 ? lbsOzToGrams(lbs, oz) : null;
 
-    await apiFetch(`/rabbits/${data.rabbit.id}`, {
+    setTattooSaveError('');
+    const saved = await saveWithTattooConfirmation((allowDuplicateTattoo) => apiFetch(`/rabbits/${data.rabbit.id}`, {
       method: 'PUT',
       body: JSON.stringify({
+        allowDuplicateTattoo,
         species: editForm.species || 'rabbit',
         prefix: editForm.prefix,
         name: editForm.name,
@@ -235,7 +240,11 @@ export function RabbitDetailPage() {
         isPedigreePublic: editForm.isPedigreePublic,
         notes: editForm.notes,
       }),
+    })).catch((error: unknown) => {
+      setTattooSaveError(error instanceof Error ? error.message : 'Could not save the animal. Please try again.');
+      return null;
     });
+    if (!saved) return;
     setShowEditRabbit(false);
     load();
   }
@@ -423,6 +432,7 @@ export function RabbitDetailPage() {
 
   return (
     <div className="space-y-6">
+      {tattooConfirmationDialog}
       <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <Link to="/rabbits" className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-[#1B4332]">
           <ArrowLeft className="w-4 h-4" /> Back to Herd
@@ -1293,6 +1303,7 @@ export function RabbitDetailPage() {
               </button>
             </div>
             <form onSubmit={handleSaveEditRabbit} className="p-6 space-y-4">
+              {tattooSaveError && <p role="alert" className="text-sm text-red-700">{tattooSaveError}</p>}
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'rabbit', label: '🐇 Rabbit', defaultBreed: 'Holland Lop' },

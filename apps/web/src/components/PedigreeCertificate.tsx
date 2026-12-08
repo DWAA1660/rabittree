@@ -1,5 +1,5 @@
 import { usePrintPage } from '../lib/printPage';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Copy,
   FileDown,
@@ -71,6 +71,67 @@ interface PlacedEmblem {
   size: number;
   x: number;
   y: number;
+}
+
+const emblemFields = [
+  { key: 'x', label: 'X offset (px)', min: -500, max: 500 },
+  { key: 'y', label: 'Y offset (px)', min: -360, max: 360 },
+  { key: 'size', label: 'Size (px)', min: 40, max: 800 },
+] as const;
+
+type EmblemGeometry = Pick<PlacedEmblem, 'x' | 'y' | 'size'>;
+
+function emblemPositionFields(position: EmblemGeometry) {
+  return { x: String(position.x), y: String(position.y), size: String(position.size) };
+}
+
+function EmblemPositionForm({ placement, onApply }: {
+  placement: EmblemGeometry;
+  onApply: (position: EmblemGeometry) => void;
+}) {
+  const helpId = useId();
+  const { x, y, size } = placement;
+  const [fields, setFields] = useState(() => emblemPositionFields({ x, y, size }));
+
+  // Pointer moves and Center update the same model as keyboard edits.
+  useEffect(() => setFields(emblemPositionFields({ x, y, size })), [x, y, size]);
+
+  return (
+    <form
+      aria-label="Selected emblem position and size"
+      aria-describedby={helpId}
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const next = { x: Number(fields.x), y: Number(fields.y), size: Number(fields.size) };
+        if (emblemFields.every(({ key, min, max }) => (
+          fields[key] !== '' && Number.isInteger(next[key]) && next[key] >= min && next[key] <= max
+        ))) onApply(next);
+      }}
+    >
+      <p id={helpId} className="text-xs text-stone-600">Offsets are relative to the center. Positive X moves right; positive Y moves down.</p>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto] sm:items-end">
+        {emblemFields.map(({ key, label, min, max }) => (
+          <label key={key} className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-stone-700">
+            {label}
+            <input
+              type="number"
+              min={min}
+              max={max}
+              step={1}
+              required
+              value={fields[key]}
+              onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
+              className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2 text-base text-stone-900 sm:text-sm"
+            />
+          </label>
+        ))}
+        <button type="submit" className="min-h-10 rounded-lg border border-[#1B4332] bg-white px-3 text-xs font-bold text-[#1B4332] hover:bg-[#EDF6F0]">
+          Apply position and size
+        </button>
+      </div>
+    </form>
+  );
 }
 
 interface PedigreeCertificateProps {
@@ -973,7 +1034,7 @@ export function PedigreeCertificate({
                   duplicatePlacedEmblem(inst.instanceId);
                 }}
                 title="Duplicate this emblem"
-                className={`no-print ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity absolute -top-2.5 -left-2.5 w-5 h-5 rounded-full bg-white text-[#1B4332] border border-[#1B4332] shadow flex items-center justify-center cursor-pointer hover:bg-[#EDF6F0]`}
+                className={`no-print ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'} transition-opacity absolute -top-2.5 -left-2.5 w-5 h-5 rounded-full bg-white text-[#1B4332] border border-[#1B4332] shadow flex items-center justify-center cursor-pointer hover:bg-[#EDF6F0]`}
               >
                 <Plus className="w-3 h-3" />
               </button>
@@ -985,7 +1046,7 @@ export function PedigreeCertificate({
                   removePlacedEmblem(inst.instanceId);
                 }}
                 title="Remove this emblem"
-                className={`no-print ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-white text-red-600 border border-red-300 shadow flex items-center justify-center cursor-pointer hover:bg-red-50`}
+                className={`no-print ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'} transition-opacity absolute -top-2.5 -right-2.5 w-5 h-5 rounded-full bg-white text-red-600 border border-red-300 shadow flex items-center justify-center cursor-pointer hover:bg-red-50`}
               >
                 <X className="w-3 h-3" />
               </button>
@@ -996,6 +1057,7 @@ export function PedigreeCertificate({
                 onPointerUp={endEmblemDrag}
                 onPointerCancel={endEmblemDrag}
                 title="Drag corner to resize emblem"
+                tabIndex={-1}
                 className={`no-print ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition-opacity absolute -bottom-2 -right-2 w-5 h-5 rounded-full bg-[#1B4332] text-white border-2 border-white shadow flex items-center justify-center cursor-nwse-resize text-[10px] font-bold`}
               >
                 ↘
@@ -1151,17 +1213,21 @@ export function PedigreeCertificate({
             <div className="flex flex-wrap items-center gap-2">
               {selectedEmblem && (
                 <div className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-50 border border-stone-200 text-[11px] text-stone-700">
-                  <span className="font-semibold text-stone-500">Selected Size</span>
-                  <input
-                    type="range"
-                    min={40}
-                    max={800}
-                    step={5}
-                    value={selectedEmblem.size}
-                    onChange={(e) => updatePlacedEmblem(selectedEmblem.instanceId, { size: Number(e.target.value) })}
-                    className="w-24 accent-[#1B4332] cursor-pointer"
-                  />
-                  <span className="font-mono text-[10.5px] font-bold w-9 text-right">{selectedEmblem.size}px</span>
+                  {(readOnly || layoutStyle !== 'classic_sheet') && (
+                    <label className="inline-flex items-center gap-1.5">
+                      <span className="font-semibold text-stone-500">Selected size</span>
+                      <input
+                        type="range"
+                        min={40}
+                        max={800}
+                        step={5}
+                        value={selectedEmblem.size}
+                        onChange={(event) => updatePlacedEmblem(selectedEmblem.instanceId, { size: Number(event.target.value) })}
+                        className="w-24 accent-[#1B4332] cursor-pointer"
+                      />
+                      <span className="font-mono text-[10.5px] font-bold">{selectedEmblem.size}px</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() => duplicatePlacedEmblem(selectedEmblem.instanceId)}
@@ -1206,6 +1272,30 @@ export function PedigreeCertificate({
               </button>
             </div>
           </div>
+
+          {!readOnly && layoutStyle === 'classic_sheet' && selectedEmblem && (
+            <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
+              <label className="flex flex-col gap-1 text-xs font-semibold text-stone-700">
+                Select placed emblem
+                <select
+                  value={selectedEmblem.instanceId}
+                  onChange={(event) => setSelectedInstanceId(event.target.value)}
+                  className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2 text-base text-stone-900 sm:w-64 sm:text-sm"
+                >
+                  {placedEmblems.map((emblem, index) => {
+                    const customName = emblem.customEmblemId && customEmblems.find((item) => item.id === emblem.customEmblemId)?.name;
+                    const name = customName || PEDIGREE_EMBLEMS.find((preset) => preset.id === emblem.emblemId)?.name || 'Emblem';
+                    return <option key={emblem.instanceId} value={emblem.instanceId}>{index + 1}. {name}</option>;
+                  })}
+                </select>
+              </label>
+              <EmblemPositionForm
+                key={selectedEmblem.instanceId}
+                placement={selectedEmblem}
+                onApply={(position) => updatePlacedEmblem(selectedEmblem.instanceId, position)}
+              />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-1.5">
             {PEDIGREE_EMBLEMS.filter((em) => em.id !== 'none').map((em) => {
@@ -1278,6 +1368,7 @@ export function PedigreeCertificate({
           </div>
           <p className="text-[10.5px] text-stone-500 flex items-center gap-1">
             <Move className="w-3 h-3 text-[#1B4332]" /> Click any emblem or custom design to add it (click multiple times for duplicates). Drag to move, use ↘ to resize, + to duplicate, or × to remove.
+            {!readOnly && layoutStyle === 'classic_sheet' && selectedEmblem && ' Select a placed emblem above to set its position and size without dragging.'}
           </p>
         </div>
 

@@ -17,6 +17,7 @@ import {
   type Species,
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
+import { useTattooConfirmation } from '../components/TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
 import { BunnyCoatIllustration } from '../components/BunnyCoatIllustration';
@@ -32,6 +33,7 @@ interface TestMateResult {
 
 export function PedigreesPage() {
   const { settings } = useAuth();
+  const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
   const navigate = useNavigate();
   const [speciesTab, setSpeciesTab] = useState<Species>(
     settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit'
@@ -90,10 +92,19 @@ export function PedigreesPage() {
     try {
       const parsed = JSON.parse(importJson);
       const payload = parsed.pedigree ? parsed : { pedigree: parsed };
-      const created = await apiFetch<Rabbit>('/pedigrees/import', {
+      const created = await saveWithTattooConfirmation((allowDuplicateTattoo) => apiFetch<Rabbit | { offlineQueued: true }>('/pedigrees/import', {
         method: 'POST',
-        body: JSON.stringify(payload),
-      });
+        body: JSON.stringify({
+          ...payload,
+          species: payload.species ?? payload.pedigree?.species ?? speciesTab,
+          allowDuplicateTattoo,
+        }),
+      }));
+      if (!created) return;
+      if ('offlineQueued' in created) {
+        setImportStatus('Import queued. It has not been checked or saved by the server yet.');
+        return;
+      }
       setImportStatus(`Imported ${created.name} and ancestor tree!`);
       setImportJson('');
       setTimeout(() => navigate(`/rabbits/${created.id}`), 700);
@@ -157,6 +168,7 @@ export function PedigreesPage() {
 
   return (
     <div className="space-y-6">
+      {tattooConfirmationDialog}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[#1C241E]">Pedigrees & Genetics</h1>

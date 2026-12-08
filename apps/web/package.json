@@ -19,6 +19,7 @@
     "@capacitor/share": "^7.0.4",
     "@rabbittree/native-printer": "*",
     "@rabbittree/shared": "*",
+    "jsqr": "1.4.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.487.0",
     "pdfjs-dist": "^6.5.438",

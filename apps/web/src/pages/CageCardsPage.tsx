@@ -1,10 +1,11 @@
 import { usePrintPage } from '../lib/printPage';
 import { publicUrl } from '../lib/publicUrl';
 import { CameraSession } from '../lib/cameraSession';
+import { cameraMessage, cameraProblem, decodeCageQrPhoto } from '../lib/cageQr';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { Camera, Printer, QrCode, Search, X } from 'lucide-react';
+import { Camera, ImagePlus, Printer, QrCode, Search, X } from 'lucide-react';
 import { formatWeight, type Rabbit } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -31,6 +32,10 @@ export function CageCardsPage() {
   // Camera QR Scanner state
   const [cameraState, setCameraState] = useState<'closed' | 'opening' | 'scanning'>('closed');
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const photoInput = useRef<HTMLInputElement | null>(null);
+  const photoRevision = useRef(0);
+  const detectorRef = useRef<QrDetector | null>(null);
+  const [readingPhoto, setReadingPhoto] = useState(false);
   const camera = useRef(new CameraSession()).current;
   const cancelScan = useRef<(() => void) | null>(null);
 
@@ -72,6 +77,7 @@ export function CageCardsPage() {
       window.removeEventListener('pagehide', stopCamera);
       cancelScan.current?.();
       camera.stop();
+      photoRevision.current++;
     };
   }, [camera, stopCamera]);
 
@@ -100,11 +106,22 @@ export function CageCardsPage() {
 
   async function startCamera() {
     setLookupError('');
-    const BarcodeDetector = getQrDetector();
-    if (!BarcodeDetector) {
-      setLookupError('Live QR scanning is not supported here. Enter the ear tattoo or paste a QR link.');
+    const DeviceDetector = getQrDetector();
+    if (!DeviceDetector) {
+      setLookupError(cameraMessage['unsupported-scanner']);
       return;
     }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setLookupError(cameraMessage.unavailable);
+      return;
+    }
+    try {
+      detectorRef.current = new DeviceDetector({ formats: ['qr_code'] });
+    } catch {
+      setLookupError(cameraMessage['unsupported-scanner']);
+      return;
+    }
+
     setCameraState('opening');
     try {
       const stream = await camera.start(() => navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }));
@@ -114,9 +131,31 @@ export function CageCardsPage() {
         return;
       }
       setCameraState('scanning');
-    } catch {
+    } catch (error) {
       stopCamera();
-      setLookupError('Camera permission unavailable — enter ear tattoo or code manually below.');
+      setLookupError(cameraMessage[cameraProblem(error)]);
+    }
+  }
+
+  async function scanPhoto(file: File) {
+    stopCamera();
+    setLookupError('');
+    setReadingPhoto(true);
+    const revision = ++photoRevision.current;
+    const isCurrent = () => revision === photoRevision.current;
+    try {
+      const code = await decodeCageQrPhoto(file);
+      if (!isCurrent()) return;
+      if (!code?.trim()) {
+        setLookupError('No QR code found in this photo. Try a clearer, closer photo or type the ear tattoo.');
+        return;
+      }
+      setLookupCode(code);
+      await lookupAndOpen(code, isCurrent);
+    } catch (error) {
+      if (isCurrent()) setLookupError(error instanceof Error ? error.message : 'Could not scan this photo. Try a JPG or PNG.');
+    } finally {
+      if (isCurrent()) setReadingPhoto(false);
     }
   }
 
@@ -126,13 +165,12 @@ export function CageCardsPage() {
     const videoElement = videoRef.current;
     if (!stream || !videoElement) return;
     const video = videoElement;
-    const BarcodeDetector = getQrDetector();
-    if (!BarcodeDetector) {
+    const detector = detectorRef.current;
+    if (!detector) {
       stopCamera();
       return;
     }
-
-    const Detector = BarcodeDetector;
+    const activeDetector = detector;
     let stopped = false;
     let timer: number | undefined;
     function cancel() {
@@ -158,13 +196,12 @@ export function CageCardsPage() {
     }
     async function playAndScan() {
       try {
-        const detector = new Detector({ formats: ['qr_code'] });
         await video.play();
-        if (!stopped) timer = window.setTimeout(() => void scan(detector), 500);
+        if (!stopped) timer = window.setTimeout(() => void scan(activeDetector), 500);
       } catch {
         if (stopped) return;
         stopCamera();
-        setLookupError('Could not start live QR scanning. Enter the ear tattoo or paste a QR link.');
+        setLookupError('Could not show the live camera. Try again or choose a QR photo.');
       }
     }
     void playAndScan();
@@ -206,13 +243,18 @@ export function CageCardsPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (lookupCode.trim()) lookupAndOpen(lookupCode);
+              if (!lookupCode.trim()) return;
+              photoRevision.current++;
+              setReadingPhoto(false);
+              stopCamera();
+              void lookupAndOpen(lookupCode);
             }}
             className="w-full sm:flex-1 flex gap-2 sm:min-w-[200px]"
           >
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
+                aria-label="Ear tattoo or QR link"
                 value={lookupCode}
                 onChange={(e) => setLookupCode(e.target.value)}
                 placeholder="Type ear tattoo (e.g. MB01) or paste QR link..."
@@ -224,15 +266,40 @@ export function CageCardsPage() {
             </button>
           </form>
           <button
+            type="button"
             onClick={cameraState === 'closed' ? startCamera : stopCamera}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] border border-[#B7E4C7] text-xs font-bold cursor-pointer"
+            disabled={readingPhoto}
+            aria-describedby="cage-camera-explanation"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EDF6F0] text-[#1B4332] border border-[#B7E4C7] text-xs font-bold cursor-pointer disabled:opacity-50"
           >
             {cameraState !== 'closed' ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
             {cameraState === 'opening' ? 'Cancel Camera' : cameraState === 'scanning' ? 'Stop Camera' : 'Scan QR with Camera'}
           </button>
+          <input
+            ref={photoInput}
+            hidden
+            type="file"
+            accept="image/*"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void scanPhoto(file);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => photoInput.current?.click()}
+            disabled={readingPhoto}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-stone-300 px-3.5 py-2 text-xs font-bold text-stone-700 disabled:opacity-50"
+          >
+            <ImagePlus className="w-4 h-4" /> {readingPhoto ? 'Reading QR photo…' : 'Choose QR photo'}
+          </button>
         </div>
-
-        {lookupError && <div className="text-xs text-red-600 font-medium">{lookupError}</div>}
+        <p id="cage-camera-explanation" className="text-xs text-stone-600">
+          Live scanning asks for camera access to read the cage card. You can also choose a QR photo without granting camera access, or type the ear tattoo. Photos are decoded on your device.
+        </p>
+        {readingPhoto && <p role="status" className="sr-only">Reading QR photo.</p>}
+        {lookupError && <div role="alert" className="text-xs text-red-600 font-medium">{lookupError}</div>}
 
         {cameraState === 'scanning' && (
           <div className="relative rounded-xl overflow-hidden bg-black max-w-sm">

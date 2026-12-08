@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   ChevronLeft,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { Rabbit, RabbitPhoto, RabbitPhotoTag } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { RabbitPhotoComparison } from './RabbitPhotoComparison';
 
 const PHOTO_TAG_META: Record<RabbitPhotoTag, { label: string; color: string }> = {
   conformation: { label: 'Conformation / Type', color: 'bg-emerald-100 text-emerald-800' },
@@ -66,23 +67,14 @@ export function RabbitPhotoLog({ rabbit, photos, onChanged }: RabbitPhotoLogProp
   // Lightbox
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
-  // Side-by-side comparison mode
   const [compareMode, setCompareMode] = useState(false);
-  const [compareLeftId, setCompareLeftId] = useState<string>('');
-  const [compareRightId, setCompareRightId] = useState<string>('');
+  const comparePanelId = useId();
+  const compareButton = useRef<HTMLButtonElement>(null);
 
   const filteredPhotos = useMemo(() => {
     if (tagFilter === 'all') return photos;
     return photos.filter((p) => p.tag === tagFilter);
   }, [photos, tagFilter]);
-
-  function openCompare() {
-    if (photos.length < 2) return;
-    // Default left = oldest photo, right = newest photo
-    setCompareLeftId(photos[photos.length - 1].id);
-    setCompareRightId(photos[0].id);
-    setCompareMode(true);
-  }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
@@ -151,8 +143,6 @@ export function RabbitPhotoLog({ rabbit, photos, onChanged }: RabbitPhotoLogProp
     onChanged();
   }
 
-  const leftPhoto = photos.find((p) => p.id === compareLeftId) || photos[photos.length - 1];
-  const rightPhoto = photos.find((p) => p.id === compareRightId) || photos[0];
   const activeLightbox = lightboxIndex !== null ? filteredPhotos[lightboxIndex] : null;
 
   return (
@@ -169,8 +159,11 @@ export function RabbitPhotoLog({ rabbit, photos, onChanged }: RabbitPhotoLogProp
           {photos.length >= 2 && (
             <button
               type="button"
-              onClick={() => (compareMode ? setCompareMode(false) : openCompare())}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+              ref={compareButton}
+              aria-expanded={compareMode}
+              aria-controls={compareMode ? comparePanelId : undefined}
+              onClick={() => setCompareMode((open) => !open)}
+              className={`inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
                 compareMode
                   ? 'bg-[#EDF6F0] border-[#B7E4C7] text-[#1B4332]'
                   : 'bg-white border-stone-300 text-stone-700 hover:bg-stone-50'
@@ -188,6 +181,18 @@ export function RabbitPhotoLog({ rabbit, photos, onChanged }: RabbitPhotoLogProp
           </button>
         </div>
       </div>
+
+      {compareMode && photos.length >= 2 && (
+        <RabbitPhotoComparison
+          id={comparePanelId}
+          rabbitName={rabbit.name}
+          photos={photos}
+          photoSource={(photo) => apiUrl(photo.photoUrl)}
+          photoAge={(photo) => photo.ageLabel || computeAgeLabel(rabbit.dob, photo.takenDate)}
+          photoTag={(photo) => PHOTO_TAG_META[photo.tag]?.label || photo.tag}
+          onClose={() => { setCompareMode(false); compareButton.current?.focus(); }}
+        />
+      )}
 
       {/* Add Photo Form */}
       {showAddForm && (
@@ -289,56 +294,6 @@ export function RabbitPhotoLog({ rabbit, photos, onChanged }: RabbitPhotoLogProp
             </div>
           </div>
         </form>
-      )}
-
-      {/* Side-by-Side Comparison View */}
-      {compareMode && photos.length >= 2 && leftPhoto && rightPhoto && (
-        <div className="bg-white rounded-2xl border-2 border-[#B7E4C7] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-sm text-[#1B4332] flex items-center gap-1.5">
-              <Columns2 className="w-4 h-4" /> Side-by-Side Look Comparison
-            </h3>
-            <button onClick={() => setCompareMode(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="grid sm:grid-cols-2 gap-4">
-            {[
-              { label: 'Earlier / Left', selectedId: compareLeftId, setId: setCompareLeftId, photo: leftPhoto },
-              { label: 'Later / Right', selectedId: compareRightId, setId: setCompareRightId, photo: rightPhoto },
-            ].map((slot) => (
-              <div key={slot.label} className="space-y-2">
-                <select
-                  value={slot.selectedId}
-                  onChange={(e) => slot.setId(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold bg-white"
-                >
-                  {photos.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.takenDate} {p.ageLabel ? `(${p.ageLabel})` : ''} — {PHOTO_TAG_META[p.tag]?.label || p.tag}
-                    </option>
-                  ))}
-                </select>
-                <div className="rounded-2xl overflow-hidden border border-stone-200 bg-stone-100 aspect-[4/3]">
-                  <img
-                    src={apiUrl(slot.photo.photoUrl)}
-                    alt={slot.photo.caption || slot.photo.takenDate}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="text-xs text-stone-600 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-[#1C241E]">
-                    {slot.photo.takenDate} {slot.photo.ageLabel ? `• ${slot.photo.ageLabel}` : ''}
-                  </span>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${PHOTO_TAG_META[slot.photo.tag]?.color || 'bg-stone-100 text-stone-700'}`}>
-                    {PHOTO_TAG_META[slot.photo.tag]?.label || slot.photo.tag}
-                  </span>
-                </div>
-                {slot.photo.caption && <p className="text-xs text-stone-600">{slot.photo.caption}</p>}
-              </div>
-            ))}
-          </div>
-        </div>
       )}
 
       {/* Tag Filter Pills */}

@@ -38,8 +38,11 @@ import {
   type Sex,
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
+import { useTattooConfirmation } from './TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from './PedigreeTree';
+import { discardPedigreeDraft, loadPedigreeDraft, pedigreeDraftForStorage, savePedigreeDraft, type LocalPedigreeDraft } from '../lib/pedigreeDraftStore';
+import { collectPedigreeReview, pendingPedigreeReview, reviewFieldLabels, reviewKey, type PedigreeReviewItem, type PedigreeReviewEvidence, type ReviewField } from '../lib/pedigreeReview';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -254,6 +257,15 @@ function formatBoxText(header: string, cells: OcrPedigreeCell[]): string {
   ))].filter(Boolean).join('\n\n');
 }
 
+function uncertainOcrWords(result: RecognizeResult): string[] {
+  const words = result.data.blocks?.flatMap((block) => (block.paragraphs || []).flatMap((paragraph) =>
+    (paragraph.lines || []).flatMap((line) => line.words || []))) || [];
+  return [...new Set(words.filter((word) => Number.isFinite(word.confidence) && word.confidence >= 0 && word.confidence < 65)
+    .map((word) => word.text.trim()).filter(Boolean))];
+}
+
+type OcrReviewCell = OcrPedigreeCell & { uncertainWords?: string[] };
+
 async function readPedigreeBoxes(
   worker: Worker,
   page: HTMLCanvasElement,
@@ -261,10 +273,10 @@ async function readPedigreeBoxes(
   mode: PrepMode,
   onBox: (read: number, total: number) => void,
   signal: AbortSignal
-): Promise<{ rawText: string; cells: OcrPedigreeCell[] }> {
+): Promise<{ rawText: string; cells: OcrReviewCell[] }> {
   const headerHeight = Math.min(...boxes.map((box) => box.y0)) - page.height * 0.012;
   const total = boxes.length + Number(headerHeight > page.height * 0.05);
-  const cells: OcrPedigreeCell[] = [];
+  const cells: OcrReviewCell[] = [];
   await abortable(worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK }), signal);
   for (const box of boxes) {
     // Keep the thin gray borders and branch connectors out of the text image.
@@ -279,7 +291,7 @@ async function readPedigreeBoxes(
     // Preserve anti-aliased small print. Whole-page contrast settings can erase thin strokes.
     if (mode === 'bw') enhanceContrast(crop, mode, 1);
     onBox(cells.length, total);
-    const result = await abortable(worker.recognize(crop), signal);
+    const result = await abortable(worker.recognize(crop, {}, { blocks: true }), signal);
     let text = result.data.text.trim();
     const weight = readPedigreeCellWeight(text);
     if (mode === 'contrast' && weight?.hasNumber && weight.grams === null) {
@@ -289,7 +301,7 @@ async function readPedigreeBoxes(
       const clearerWeight = readPedigreeCellWeight(retry.data.text);
       if (clearerWeight?.grams != null) text = text.replace(weight.line, clearerWeight.line);
     }
-    cells.push({ position: box.position, text });
+    cells.push({ position: box.position, text, uncertainWords: uncertainOcrWords(result) });
   }
 
   let header = '';
@@ -432,6 +444,13 @@ async function extractPdfPedigree(pdf: pdfjsLib.PDFDocumentProxy, pageNumber: nu
 }
 
 export function OcrPhotoImport() {
+  const { user } = useAuth();
+  // A shared device can switch accounts without carrying a previous draft or an in-flight scan over.
+  return user ? <OcrImportWorkspace key={user.id} workspace={user.id} /> : null;
+}
+
+function OcrImportWorkspace({ workspace }: { workspace: string }) {
+  const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { settings } = useAuth();
@@ -452,6 +471,14 @@ export function OcrPhotoImport() {
   const [pdfThumb, setPdfThumb] = useState<{ page: number; url: string } | null>(null);
   const [thumbFailed, setThumbFailed] = useState(false);
   const activeScan = useRef<AbortController | null>(null);
+  const recoveredPreview = useRef<AbortController | null>(null);
+  const storageGeneration = useRef(0);
+  const [draftStorageReady, setDraftStorageReady] = useState(false);
+  const [draftSaveStatus, setDraftSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [fileNotSaved, setFileNotSaved] = useState(false);
 
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -460,7 +487,7 @@ export function OcrPhotoImport() {
   const [rawText, setRawText] = useState('');
   const [showRawText, setShowRawText] = useState(false);
   const [draft, setDraft] = useState<OcrRabbitDraft | null>(null);
-  const [meta, setMeta] = useState<{ mode: string; engine: string; warnings: string[] } | null>(null);
+  const [meta, setMeta] = useState<LocalPedigreeDraft['meta']>(null);
 
   // Interactive visual preview & selected rabbit editor state
   const [editorView, setEditorView] = useState<'tree' | 'list'>('tree');
@@ -475,10 +502,78 @@ export function OcrPhotoImport() {
     apiFetch<Rabbit[]>('/rabbits').then(setExistingRabbits).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    let alive = true;
+    void loadPedigreeDraft(workspace).then((saved) => {
+      if (!alive || !saved) return;
+      setDraft(saved.draft);
+      setRawText(saved.rawText);
+      setShowRawText(saved.showRawText || Boolean(saved.rawText && !saved.draft));
+      setMeta(saved.meta);
+      setSourceName(saved.sourceName);
+      setSourceBlob(saved.sourceBlob);
+      if (saved.pdf) {
+        setPdfSource({ file: saved.pdf.file, pages: saved.pdf.pages });
+        setPdfPage(saved.pdf.page);
+      }
+      setTargetRabbitId(saved.targetRabbitId);
+      setPrepMode(saved.prepMode);
+      setRotation(saved.rotation);
+      setSelectedPosition(saved.selectedPosition);
+      setEditorView(saved.editorView);
+      setPreviewGens(saved.previewGens);
+      setFileNotSaved(saved.sourceOmitted);
+      setRestoredDraft(true);
+      if (saved.sourceBlob && saved.draft) {
+        const controller = new AbortController();
+        recoveredPreview.current = controller;
+        void abortable(loadPedigreeImage(saved.sourceBlob, saved.rotation), controller.signal).then((canvas) => {
+          if (alive && !controller.signal.aborted) setPreviewUrl(canvas.toDataURL('image/jpeg', 0.9));
+        }).catch(() => {});
+      }
+    }).catch(() => {
+      if (alive) setDraftSaveStatus('failed');
+    }).finally(() => {
+      if (alive) setDraftStorageReady(true);
+    });
+    return () => {
+      alive = false;
+      recoveredPreview.current?.abort();
+    };
+  }, [workspace]);
+
+  const hasLocalDraft = Boolean(draft || rawText || sourceBlob || pdfSource);
+  useEffect(() => {
+    if (!draftStorageReady || !hasLocalDraft || importing || discarding) return;
+    const generation = ++storageGeneration.current;
+    const saving = pedigreeDraftForStorage({
+      version: 1, draft, rawText, showRawText, meta, sourceName, sourceBlob,
+      pdf: pdfSource ? { ...pdfSource, page: pdfPage } : null,
+      sourceOmitted: fileNotSaved,
+      targetRabbitId, prepMode, rotation, selectedPosition, editorView, previewGens, updatedAt: Date.now(),
+    });
+    if (!saving.draft && !saving.rawText && !saving.sourceBlob && !saving.pdf) {
+      setDraftSaveStatus('failed');
+      return;
+    }
+    setDraftSaveStatus('saving');
+    void savePedigreeDraft(workspace, saving).then(() => {
+      if (storageGeneration.current === generation) {
+        setDraftSaveStatus('saved');
+        if (saving.sourceOmitted) setFileNotSaved(true);
+      }
+    }).catch(() => {
+      if (storageGeneration.current === generation) setDraftSaveStatus('failed');
+    });
+    return () => { if (storageGeneration.current === generation) storageGeneration.current++; };
+  }, [workspace, draftStorageReady, hasLocalDraft, importing, discarding, draft, rawText, showRawText, meta, sourceName, sourceBlob, pdfSource, pdfPage,
+    fileNotSaved, targetRabbitId, prepMode, rotation, selectedPosition, editorView, previewGens]);
+
+
   // Support Ctrl+V / Cmd+V screenshot paste anywhere on the OCR screen
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
-      if (scanning || importing) return;
+      if (!draftStorageReady || scanning || importing || discarding) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const item of items) {
@@ -494,7 +589,7 @@ export function OcrPhotoImport() {
     }
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [prepMode, scanning, importing]);
+  }, [prepMode, scanning, importing, draftStorageReady, discarding]);
 
   useEffect(() => () => activeScan.current?.abort(), []);
   useEffect(() => {
@@ -524,7 +619,7 @@ export function OcrPhotoImport() {
   }
 
   async function runScan(initial: string, task: (signal: AbortSignal) => Promise<void>) {
-    if (activeScan.current || importing) return;
+    if (activeScan.current || importing || discarding) return;
     const controller = new AbortController();
     activeScan.current = controller;
     setError('');
@@ -554,7 +649,8 @@ export function OcrPhotoImport() {
     setStatusText('Scan canceled. Your source is still here.');
   }
 
-  async function parseScan(input: Record<string, unknown>, signal: AbortSignal, engine?: string) {
+  async function parseScan(input: Record<string, unknown> & { rawText: string; cells?: OcrReviewCell[] },
+    signal: AbortSignal, engine?: string, uncertainWords?: string[]) {
     signal.throwIfAborted();
     setProgress(90);
     setStatusText('Building the pedigree preview…');
@@ -562,10 +658,15 @@ export function OcrPhotoImport() {
       method: 'POST', body: JSON.stringify(input), signal,
     });
     signal.throwIfAborted();
-    setRawText(input.rawText as string);
+    setRawText(input.rawText);
     setDraft(parsed.pedigree);
     setSelectedPosition('root');
-    setMeta({ mode: parsed.detectedMode, engine: engine || parsed.engine, warnings: parsed.warnings || [] });
+    const evidence: PedigreeReviewEvidence | undefined = parsed.detectedMode === 'structured_file' || parsed.engine === 'vision-ai'
+      ? undefined : { text: input.rawText, cells: parsed.detectedMode === 'boxed_pedigree' ? input.cells : undefined, uncertainWords };
+    setMeta({
+      mode: parsed.detectedMode, engine: engine || parsed.engine, warnings: parsed.warnings || [],
+      review: collectPedigreeReview(parsed.pedigree, evidence), reviewed: {},
+    });
     setProgress(100);
     setStatusText('Ready to preview, edit & import');
   }
@@ -597,8 +698,9 @@ export function OcrPhotoImport() {
     try {
       worker = await abortable(workerPromise, signal);
       signal.throwIfAborted();
-      let scan: { rawText: string; cells?: OcrPedigreeCell[]; lines?: OcrLineInput[];
+      let scan: { rawText: string; cells?: OcrReviewCell[]; lines?: OcrLineInput[];
         imageSize?: { width: number; height: number }; imageDataUrl?: string };
+      let uncertainWords: string[] | undefined;
       if (boxes.length) {
         scan = await readPedigreeBoxes(worker, page, boxes, mode, (index, count) => {
           read = index;
@@ -615,6 +717,7 @@ export function OcrPhotoImport() {
         setStatusText('Reading the full page…');
         const result = await abortable(worker.recognize(fullPage, {}, { blocks: true }), signal);
         signal.throwIfAborted();
+        uncertainWords = uncertainOcrWords(result);
         scan = {
           rawText: result.data.text,
           lines: extractSplitOcrLines(result, fullPage.width),
@@ -622,7 +725,7 @@ export function OcrPhotoImport() {
           imageDataUrl: fullPage.toDataURL('image/jpeg', 0.9),
         };
       }
-      await parseScan(scan, signal);
+      await parseScan(scan, signal, undefined, uncertainWords);
     } finally {
       signal.removeEventListener('abort', close);
       close();
@@ -649,7 +752,10 @@ export function OcrPhotoImport() {
   }
 
   function handleAnyFile(file: Blob, fileName = '') {
-    if (activeScan.current || importing) return;
+    if (!draftStorageReady || activeScan.current || importing || discarding) return;
+    recoveredPreview.current?.abort();
+    setRestoredDraft(false);
+    setFileNotSaved(false);
     const name = fileName || (file instanceof File ? file.name : '');
     const lower = name.toLowerCase();
     const mime = (file.type || '').toLowerCase();
@@ -672,6 +778,9 @@ export function OcrPhotoImport() {
     if (isTextLike) {
       void runScan(`Reading ${name || 'pedigree file'}…`, async (signal) => {
         const text = await abortable(file.text(), signal);
+        signal.throwIfAborted();
+        setRawText(text);
+        setShowRawText(true);
         await parseScan({ rawText: text }, signal, 'file-parser');
       });
       return;
@@ -697,6 +806,7 @@ export function OcrPhotoImport() {
 
   function selectPdfPage(page: number) {
     if (!pdfSource || activeScan.current || importing || page < 1 || page > pdfSource.pages || page === pdfPage) return;
+    recoveredPreview.current?.abort();
     setPdfPage(page);
     clearResult();
     setPreviewUrl(null);
@@ -707,15 +817,16 @@ export function OcrPhotoImport() {
   }
 
   function scanSelectedPage() {
-    if (!pdfSource?.pages || activeScan.current || importing) return;
-    clearResult();
+    if (!pdfSource?.pages || activeScan.current || importing || discarding) return;
+    recoveredPreview.current?.abort();
     setRotation(0);
     void runScan(`Preparing PDF page ${pdfPage}…`, (signal) => withPdf(pdfSource.file, signal, (pdf) => scanPdf(pdf, pdfPage, signal)));
   }
 
   function scanCurrentImage(nextMode: PrepMode, nextRotation: number) {
     if (!sourceBlob || activeScan.current || importing) return;
-    clearResult();
+    recoveredPreview.current?.abort();
+    // Keep the current edits available if a rescan is canceled or interrupted.
     void runScan('Preparing image…', (signal) => runOcrOnImageBlob(sourceBlob, nextMode, nextRotation, signal));
   }
 
@@ -734,6 +845,39 @@ export function OcrPhotoImport() {
   function reparseRawText() {
     if (!rawText.trim()) return;
     void runScan('Reading pasted text…', (signal) => parseScan({ rawText }, signal));
+  }
+
+  function resetLocalDraft() {
+    recoveredPreview.current?.abort();
+    storageGeneration.current++;
+    clearResult();
+    setSourceBlob(null);
+    setSourceName('');
+    setPdfSource(null);
+    setPdfPage(1);
+    setPreviewUrl(null);
+    setShowRawText(false);
+    setRotation(0);
+    setSelectedPosition('root');
+    setTargetRabbitId(searchParams.get('rabbitId') || '');
+    setRestoredDraft(false);
+    setFileNotSaved(false);
+    setDraftSaveStatus('idle');
+    setConfirmDiscard(false);
+  }
+
+  async function discardRecovery() {
+    if (scanning || importing || discarding) return;
+    setDiscarding(true);
+    setError('');
+    try {
+      await discardPedigreeDraft(workspace);
+      resetLocalDraft();
+    } catch {
+      setError('Could not discard the saved draft. Try again or clear RabbitTree site data on this device.');
+    } finally {
+      setDiscarding(false);
+    }
   }
 
   function updateNodeAtPosition(pos: string, patch: Partial<OcrRabbitDraft> | null) {
@@ -780,12 +924,59 @@ export function OcrPhotoImport() {
     setDraft(fillBreed(draft));
   }
 
+  const pendingReview = useMemo(() => draft
+    ? pendingPedigreeReview(draft, meta?.review || [], meta?.reviewed || {})
+    : [], [draft, meta]);
+
+  function focusReview(item: PedigreeReviewItem) {
+    setSelectedPosition(item.position);
+    requestAnimationFrame(() => document.getElementById(`ocr-rabbit-${item.field}`)?.focus());
+  }
+
+  function markFieldReviewed(item: PedigreeReviewItem) {
+    if (item.invalid) return;
+    setMeta((previous) => ({
+      ...(previous || { mode: 'manual', engine: 'editor', warnings: [] }),
+      reviewed: { ...previous?.reviewed, [reviewKey(item)]: item.value },
+    }));
+    setError('');
+  }
+
+  function reviewProps(field: ReviewField) {
+    const item = pendingReview.find((warning) => warning.position === selectedPosition && warning.field === field);
+    return item ? { 'aria-invalid': item.invalid || undefined, 'aria-describedby': `ocr-review-${field}` } : {};
+  }
+
+  function fieldReview(field: ReviewField) {
+    const item = pendingReview.find((warning) => warning.position === selectedPosition && warning.field === field);
+    if (!item) return null;
+    return (
+      <div id={`ocr-review-${field}`} className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">
+        <p>{item.reason}</p>
+        {!item.invalid && (
+          <button type="button" onClick={() => markFieldReviewed(item)}
+            aria-label={`Mark ${reviewFieldLabels[field].toLowerCase()} reviewed`}
+            className="mt-1 min-h-11 px-2 font-semibold underline">Mark reviewed</button>
+        )}
+        {field === 'dob' && item.invalid && (
+          <button type="button" onClick={() => updateNodeAtPosition(selectedPosition, { dob: null })}
+            className="mt-1 min-h-11 px-2 font-semibold underline">Clear invalid date</button>
+        )}
+      </div>
+    );
+  }
+
   async function handleAutoImport(e: React.FormEvent) {
     e.preventDefault();
-    if (activeScan.current || importing) return;
+    if (activeScan.current || importing || discarding) return;
     if (!draft || (!targetRabbitId && !draft.name.trim())) {
       setError('Please enter the subject rabbit name before importing.');
       setSelectedPosition('root');
+      return;
+    }
+    if (pendingReview.length) {
+      setError('Review the highlighted fields before importing.');
+      focusReview(pendingReview[0]);
       return;
     }
     const unnamed = allSlots.find(({ pos }) => {
@@ -801,26 +992,33 @@ export function OcrPhotoImport() {
     setImporting(true);
     setError('');
     try {
-      const created = await apiFetch<{ id: string; name: string; ancestorsImported: number }>('/pedigrees/import', {
+      const created = await saveWithTattooConfirmation((allowDuplicateTattoo) => apiFetch<{ id: string; name: string; ancestorsImported: number } | { offlineQueued: true }>('/pedigrees/import', {
         method: 'POST',
         body: JSON.stringify({
           pedigree: draft,
+          allowDuplicateTattoo,
           targetRabbitId: targetRabbitId || undefined,
         }),
-      });
+      }));
+      if (!created) return;
+      if ('offlineQueued' in created) {
+        setError('Import queued. It has not been checked or saved by the server yet.');
+        return;
+      }
 
-      if (batchMode) {
+      // A failed import retains all recovery data. Only clear it after server success.
+      const cleared = await discardPedigreeDraft(workspace).then(() => true).catch(() => false);
+      resetLocalDraft();
+      if (!cleared) {
+        setError('Imported successfully, but the local draft could not be removed. Do not re-import it; clear RabbitTree site data if it returns.');
+      }
+
+      if (batchMode || !cleared) {
         setImportedBanner({
           id: created.id,
           name: created.name,
           ancestors: created.ancestorsImported || 0,
         });
-        setDraft(null);
-        setPreviewUrl(null);
-        setSourceBlob(null);
-        setPdfSource(null);
-        setRawText('');
-        setMeta(null);
       } else {
         navigate(`/rabbits/${created.id}`);
       }
@@ -861,8 +1059,38 @@ export function OcrPhotoImport() {
     { pos: 'DDD', sex: 'doe' },
   ];
 
+  if (!draftStorageReady) return <p role="status" className="text-sm text-stone-600">Checking for a saved pedigree draft…</p>;
+
   return (
     <div className="space-y-5">
+      {(hasLocalDraft || draftSaveStatus === 'failed') && (
+        <section aria-label="Pedigree draft recovery" className="rounded-xl border border-stone-200 bg-white p-3 space-y-2">
+          <p role="status" className="text-sm text-stone-700">
+            {restoredDraft && 'Draft restored. '}
+            {draftSaveStatus === 'failed' ? 'Could not save this draft on this device. Keep this page open until you finish.'
+              : draftSaveStatus === 'saving' ? 'Saving draft on this device…'
+                : draftSaveStatus === 'saved' ? 'Draft saved on this device for this workspace.'
+                  : 'Your draft is only available in this workspace.'}
+          </p>
+          {fileNotSaved && <p className="text-xs text-stone-600">The original file was too large to save with the draft. Re-select it if you need to scan again.</p>}
+          {hasLocalDraft && !confirmDiscard && (
+            <button type="button" disabled={scanning || importing || discarding} onClick={() => setConfirmDiscard(true)}
+              className="min-h-11 px-3 text-sm font-semibold text-red-700 disabled:opacity-50">Discard saved draft</button>
+          )}
+          {confirmDiscard && (
+            <div className="space-y-2">
+              <p className="text-sm">Remove this draft and its source file from this device? This cannot be undone.</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={scanning || importing || discarding} onClick={() => void discardRecovery()}
+                  className="min-h-11 rounded-lg bg-red-700 px-3 text-sm font-semibold text-white">Discard draft</button>
+                <button type="button" disabled={discarding} onClick={() => setConfirmDiscard(false)}
+                  className="min-h-11 rounded-lg border border-stone-300 px-3 text-sm">Keep editing</button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+      {tattooConfirmationDialog}
       {importedBanner && (
         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-semibold">
@@ -917,7 +1145,7 @@ export function OcrPhotoImport() {
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <button
             type="button"
-            disabled={scanning || importing}
+            disabled={scanning || importing || discarding}
             onClick={() => cameraInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
@@ -925,7 +1153,7 @@ export function OcrPhotoImport() {
           </button>
           <button
             type="button"
-            disabled={scanning || importing}
+            disabled={scanning || importing || discarding}
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 border border-stone-300 text-[#1C241E] text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
@@ -933,7 +1161,7 @@ export function OcrPhotoImport() {
           </button>
           <button
             type="button"
-            disabled={scanning || importing}
+            disabled={scanning || importing || discarding}
             onClick={() => {
               setShowRawText(true);
               if (!draft) setDraft(createEmptyDraft('unknown'));
@@ -966,7 +1194,7 @@ export function OcrPhotoImport() {
             <select
               id="ocr-filter"
               value={prepMode}
-              disabled={scanning || importing}
+              disabled={scanning || importing || discarding}
               onChange={(e) => handlePrepModeChange(e.target.value as PrepMode)}
               className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white text-xs font-medium"
             >
@@ -1016,7 +1244,7 @@ export function OcrPhotoImport() {
               <button type="button" disabled={pdfPage <= 1 || scanning || importing} onClick={() => selectPdfPage(pdfPage - 1)}
                 className="min-h-11 rounded-lg border border-stone-300 px-3 text-sm disabled:opacity-50">Previous page</button>
               <label htmlFor="ocr-pdf-page" className="text-sm font-semibold">PDF page</label>
-              <select id="ocr-pdf-page" value={pdfPage} disabled={scanning || importing}
+              <select id="ocr-pdf-page" value={pdfPage} disabled={scanning || importing || discarding}
                 onChange={(e) => selectPdfPage(Number(e.target.value))}
                 className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-sm">
                 {Array.from({ length: pdfSource.pages }, (_, index) => (
@@ -1033,7 +1261,7 @@ export function OcrPhotoImport() {
                 {thumbFailed ? 'Could not show this page preview. You can still try scanning it.' : 'Loading page preview…'}
               </p>
             )}
-            <button type="button" disabled={scanning || importing} onClick={scanSelectedPage}
+            <button type="button" disabled={scanning || importing || discarding} onClick={scanSelectedPage}
               className="min-h-11 rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Scan selected page</button>
           </section>
         )}
@@ -1118,6 +1346,22 @@ export function OcrPhotoImport() {
                 </div>
               </div>
 
+              {pendingReview.length > 0 && (
+                <section aria-label="Pedigree fields to review" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">
+                  <h4 className="font-semibold">{pendingReview.length} {pendingReview.length === 1 ? 'field needs' : 'fields need'} review</h4>
+                  <ul className="flex flex-wrap gap-2 pt-1">
+                    {pendingReview.map((item) => (
+                      <li key={reviewKey(item)}>
+                        <button type="button" onClick={() => focusReview(item)}
+                          className="min-h-11 rounded-lg border border-amber-300 bg-white px-2.5 text-xs font-semibold text-left">
+                          {POSITION_LABELS[item.position]} · {reviewFieldLabels[item.field]}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
               {Boolean(meta?.warnings.length) && (
                 <ul className="space-y-1 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900" aria-label="Items to review">
                   {meta?.warnings.map((warning) => <li key={warning}>{warning}</li>)}
@@ -1172,6 +1416,9 @@ export function OcrPhotoImport() {
                         <div className="font-bold text-xs text-[#1C241E] truncate mt-0.5">
                           {n ? `${n.prefix ? `${n.prefix} ` : ''}${n.name || '(Unnamed)'}` : 'Empty Slot'}
                         </div>
+                        {pendingReview.some((item) => item.position === slot.pos) && (
+                          <span className="text-[11px] font-semibold text-amber-900">Needs review</span>
+                        )}
                         {n && (
                           <div className="text-[11px] text-stone-500 truncate">
                             {[n.tattoo ? `#${n.tattoo}` : '', n.variety, n.breederName ? `Breeder: ${n.breederName}` : '']
@@ -1201,7 +1448,7 @@ export function OcrPhotoImport() {
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          disabled={scanning || importing}
+                          disabled={scanning || importing || discarding}
                           onClick={() => handleRotateAndRescan(-90)}
                           title="Rotate 90° Left & Re-Scan"
                           className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-700 cursor-pointer disabled:opacity-50"
@@ -1210,7 +1457,7 @@ export function OcrPhotoImport() {
                         </button>
                         <button
                           type="button"
-                          disabled={scanning || importing}
+                          disabled={scanning || importing || discarding}
                           onClick={() => handleRotateAndRescan(90)}
                           title="Rotate 90° Right & Re-Scan"
                           className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-100 text-stone-700 cursor-pointer disabled:opacity-50"
@@ -1255,7 +1502,7 @@ export function OcrPhotoImport() {
                     />
                     <button
                       type="button"
-                      disabled={scanning || importing}
+                      disabled={scanning || importing || discarding}
                       onClick={reparseRawText}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold cursor-pointer"
                     >
@@ -1285,6 +1532,9 @@ export function OcrPhotoImport() {
                         <h3 className="font-bold text-base text-[#1C241E]">
                           Editing: {POSITION_LABELS[selectedPosition] || selectedPosition}
                         </h3>
+                        {pendingReview.some((item) => item.position === selectedPosition) && (
+                          <p className="text-xs font-semibold text-amber-900">This card has fields to review.</p>
+                        )}
                         <p className="text-[11px] text-stone-500">
                           Changes update the live pedigree preview immediately.
                         </p>
@@ -1329,23 +1579,29 @@ export function OcrPhotoImport() {
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-stone-600 mb-1">
+                          <label htmlFor="ocr-rabbit-name" className="block text-xs font-semibold text-stone-600 mb-1">
                             Rabbit Name {selectedPosition === 'root' ? '*' : ''}
                           </label>
                           <input
+                            id="ocr-rabbit-name"
+                            {...reviewProps('name')}
                             required={selectedPosition === 'root' && !targetRabbitId}
                             value={selectedNode.name}
                             onChange={(e) => updateNodeAtPosition(selectedPosition, { name: e.target.value })}
                             className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-semibold"
                           />
+                          {fieldReview('name')}
                         </div>
                         <div>
-                          <label className="block text-xs font-semibold text-stone-600 mb-1">Ear Tattoo / ID</label>
+                          <label htmlFor="ocr-rabbit-tattoo" className="block text-xs font-semibold text-stone-600 mb-1">Ear Tattoo / ID</label>
                           <input
+                            id="ocr-rabbit-tattoo"
+                            {...reviewProps('tattoo')}
                             value={selectedNode.tattoo}
                             onChange={(e) => updateNodeAtPosition(selectedPosition, { tattoo: e.target.value })}
                             className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
                           />
+                          {fieldReview('tattoo')}
                         </div>
                       </div>
 
@@ -1400,13 +1656,16 @@ export function OcrPhotoImport() {
 
                       <div className="grid sm:grid-cols-4 gap-3">
                         <div>
-                          <label className="block text-xs font-semibold text-stone-600 mb-1">DOB</label>
+                          <label htmlFor="ocr-rabbit-dob" className="block text-xs font-semibold text-stone-600 mb-1">DOB</label>
                           <input
+                            id="ocr-rabbit-dob"
+                            {...reviewProps('dob')}
                             type="date"
                             value={selectedNode.dob || ''}
                             onChange={(e) => updateNodeAtPosition(selectedPosition, { dob: e.target.value || null })}
                             className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                           />
+                          {fieldReview('dob')}
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-stone-600 mb-1">Weight (lbs)</label>
@@ -1508,7 +1767,7 @@ export function OcrPhotoImport() {
 
                   <button
                     type="submit"
-                    disabled={scanning || importing}
+                    disabled={scanning || importing || discarding}
                     className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-bold cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
