@@ -16,7 +16,11 @@ simulator app. Both commands require Node 22.13+.
     xcrun simctl list devices booted
     node scripts/native-launch-smoke.mjs ios <simulator-udid> <unpacked-App.app>
 
-The Android test requires the signed-out dashboard entry page to appear in the
+CI runs these checks against its packaged builds. The Linux Android job verifies
+APK compatibility with x86_64 and opens the app on a fresh Android 15 emulator
+with networking disabled. The macOS job installs the zipped iOS simulator app.
+
+The Android test requires the signed-out landing page to appear in the
 native accessibility hierarchy, not just the splash screen. On iOS, the check
 is intentionally narrower: install and start the app through Simulator and
 check the returned process ID. Neither test verifies signing, production TLS,
