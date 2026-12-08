@@ -523,6 +523,7 @@ export interface RouteStop {
   leg?: 'outbound' | 'return';
   lat?: number | null;
   lon?: number | null;
+  timeZone?: string | null; // IANA zone at the stop, not the device timezone
   eta: string; // ISO datetime-local e.g. '2026-12-20T09:30'
 }
 
@@ -572,6 +573,7 @@ export interface DeliveryRoute {
   title: string;
   routeType: 'delivery_run' | 'show_run' | 'rabbit_train';
   departureDate: string;
+  departureTimeZone?: string | null;
   returnDate: string | null;
   origin: string;
   originVerified?: boolean;
@@ -606,6 +608,7 @@ export interface RouteWaypoint {
   city: string;
   meetingSpot: string;
   eta: string;
+  timeZone?: string | null;
   lat: number | null;
   lon: number | null;
   kind: 'origin' | 'stop' | 'destination';
@@ -634,6 +637,7 @@ export interface AvailableRouteSummary {
   title: string;
   routeType: DeliveryRoute['routeType'];
   departureDate: string;
+  departureTimeZone?: string | null;
   returnDate: string | null;
   mapImageUrl?: string | null;
   isRoundTrip?: boolean;
@@ -661,7 +665,7 @@ export interface AvailableRouteSummary {
   buyerPickupSpot?: string | null;
   buyerDistanceMiles?: number | null;
   direction?: 'outbound' | 'return' | 'same_stop' | null;
-  stops: Array<{ city: string; meetingSpot: string; eta: string; lat?: number | null; lon?: number | null }>;
+  stops: Array<{ city: string; meetingSpot: string; eta: string; timeZone?: string | null; lat?: number | null; lon?: number | null }>;
 }
 
 export interface MarketplaceListing extends Rabbit {
@@ -710,6 +714,7 @@ export interface PublicRouteDetail {
     title: string;
     routeType: DeliveryRoute['routeType'];
     departureDate: string;
+    departureTimeZone?: string | null;
     returnDate: string | null;
     isRoundTrip: boolean;
     origin: string;

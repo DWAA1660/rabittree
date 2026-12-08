@@ -1,12 +1,14 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
 import { addDays, DEFAULT_BREED_CHAINS, localDateKey } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId, newToken, requireAuth, slugify, type AuthRequest } from '../auth.js';
 import { mapLitter, mapSettings, mapTask } from '../mappers.js';
+import { BACKUP_UPLOAD_LIMIT, InvalidBackup, exportBackupMedia, prepareBackupMedia } from '../backupMedia.js';
 
 function resolveTimeZone(value: unknown): string | null | undefined {
   if (value === null || value === '') return null;
@@ -35,6 +37,10 @@ const BACKUP_TABLES = {
   rabbits: {
     table: 'rabbits', prefix: 'rab', owner: true,
     fields: 'prefix name tattoo registration_number gc_number sex breed variety genotype dob acquired_date weight_grams cage status origin price_cents is_public_for_sale is_pedigree_public photo_url notes created_at updated_at breeder_name route_meet_miles daily_pellet_oz species',
+  },
+  rabbitPhotos: {
+    table: 'rabbit_photos', prefix: 'rph', owner: true,
+    fields: 'photo_url taken_date age_label tag caption created_at',
   },
   litters: {
     table: 'litters', prefix: 'lit', owner: true,
@@ -78,7 +84,41 @@ type BackupSection = keyof typeof BACKUP_TABLES;
 const BACKUP_SECTIONS = Object.keys(BACKUP_TABLES) as BackupSection[];
 const BACKUP_SETTINGS = 'name prefix arba_number owner_name email phone location location_lat location_lon website bio avatar_url cover_url weight_unit currency species_mode max_route_meet_miles';
 
-class InvalidBackup extends Error {}
+type RestoreMode = 'merge' | 'empty' | 'legacy';
+
+class RestoreConflict extends Error {}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (!isBackupRow(value)) return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
+}
+
+function orderedRows(rows: BackupRow[]): BackupRow[] {
+  return [...rows].sort((a, b) => a.id === b.id ? 0 : (a.id as string) < (b.id as string) ? -1 : 1);
+}
+
+function mediaReferences(settings: BackupRow | undefined, rabbits: BackupRow[], photos: BackupRow[]) {
+  return [settings?.avatar_url, settings?.cover_url, ...rabbits.map((row) => row.photo_url), ...photos.map((row) => row.photo_url)];
+}
+
+function isSeedTemplate(row: BackupRow) {
+  return DEFAULT_BREED_CHAINS.some((template) => template.name === row.name
+    && template.description === row.description && JSON.stringify(template.steps) === row.steps_json);
+}
+
+const linkFields: Partial<Record<BackupSection, string>> = {
+  rabbits: 'sire_id dam_id litter_id', rabbitPhotos: 'rabbit_id', litters: 'sire_id dam_id chain_template_id',
+  weightLogs: 'rabbit_id', kits: 'litter_id promoted_rabbit_id', kitWeightLogs: 'kit_id',
+  tasks: 'rabbit_id litter_id health_record_id', healthRecords: 'rabbit_id', showRecords: 'rabbit_id',
+  transactions: 'rabbit_id litter_id contact_id',
+};
+
+const conflictFields: Record<BackupSection, string[]> = {
+  rabbits: ['tattoo', 'registration_number'], rabbitPhotos: [], litters: ['code'], weightLogs: [], kits: [],
+  kitWeightLogs: [], breedChainTemplates: ['name'], tasks: [], healthRecords: [], showRecords: [],
+  contacts: ['email'], transactions: ['type', 'category', 'date', 'amount_cents', 'description'],
+};
 
 function isBackupRow(value: unknown): value is BackupRow {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -97,7 +137,8 @@ function backupFields(row: BackupRow, allowList: string): Record<string, BackupV
   return output;
 }
 
-function restoreBackup(db: DB, userId: string, backup: BackupRow) {
+function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreMode, previewOnly = false) {
+  const previewRollback = new Error('Backup preview rollback');
   const rows = new Map<BackupSection, BackupRow[]>();
   const newIds = new Map<BackupSection, Map<string, string>>();
   for (const section of BACKUP_SECTIONS) {
@@ -108,6 +149,7 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
       if (!isBackupRow(row) || typeof row.id !== 'string' || !row.id || ids.has(row.id)) {
         throw new InvalidBackup(`Invalid or duplicate record ID in ${section}`);
       }
+      backupFields(row, BACKUP_TABLES[section].fields);
       ids.set(row.id, newId(BACKUP_TABLES[section].prefix));
     }
     rows.set(section, entries);
@@ -122,7 +164,30 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
     if (zone === undefined) throw new InvalidBackup('Invalid workspace time zone');
     settings.time_zone = zone;
   }
+
+  const media = prepareBackupMedia(config.uploadsDir, backup.media, mediaReferences(
+    isBackupRow(backup.settings) ? backup.settings : undefined, rows.get('rabbits')!, rows.get('rabbitPhotos')!,
+  ));
+  const fingerprint = createHash('sha256').update(JSON.stringify(canonicalize({
+    settings,
+    ...Object.fromEntries(BACKUP_SECTIONS.map((section) => [section, orderedRows(rows.get(section)!).map((row) => ({
+      id: row.id,
+      ...backupFields(row, BACKUP_TABLES[section].fields),
+      ...(linkFields[section] ? backupFields(row, linkFields[section]) : {}),
+    }))])),
+  }))).digest('hex');
+  for (const field of ['avatar_url', 'cover_url']) {
+    if (Object.hasOwn(settings, field)) settings[field] = media.resolve(settings[field]);
+  }
   const count = (section: BackupSection) => rows.get(section)!.length;
+  const skippedPhotos = rows.get('rabbitPhotos')!.filter((row) => !media.resolve(row.photo_url)).length;
+  const incomingCounts = Object.fromEntries(BACKUP_SECTIONS.map((section) => [section, count(section)]));
+  const existingCounts: Record<string, number> = {};
+  const conflicts: Record<string, number> = {};
+  let emptyWorkspace = true;
+  let alreadyImported = false;
+  let skippedSeedTemplates = 0;
+  let savedMedia = 0;
 
   function mapped(section: BackupSection, id: unknown, required = false): string | null {
     const value = typeof id === 'string' ? newIds.get(section)?.get(id) : undefined;
@@ -134,6 +199,49 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
   }
 
   const restore = db.transaction(() => {
+    alreadyImported = Boolean(db.prepare('SELECT 1 FROM backup_imports WHERE user_id = ? AND fingerprint = ?').get(userId, fingerprint));
+    if (alreadyImported && !previewOnly) throw new RestoreConflict('This backup was already restored to this workspace. No records were added.');
+    const seedTemplates = new Map<BackupRow, BackupRow>();
+    for (const section of BACKUP_SECTIONS) {
+      const spec = BACKUP_TABLES[section];
+      const fields = conflictFields[section];
+      const details = section === 'breedChainTemplates' ? ['description', 'steps_json'] : [];
+      const columns = ['id', ...new Set([...fields, ...details])].join(', ');
+      const current = spec.owner
+        ? db.prepare(`SELECT ${columns} FROM ${spec.table} WHERE user_id = ?`).all(userId)
+        : section === 'weightLogs'
+          ? db.prepare('SELECT w.id FROM weight_logs w JOIN rabbits r ON r.id = w.rabbit_id WHERE r.user_id = ?').all(userId)
+          : db.prepare('SELECT w.id FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id WHERE k.user_id = ?').all(userId);
+      existingCounts[section] = current.length;
+      if (current.some((record) => section !== 'breedChainTemplates' || !isSeedTemplate(record))) emptyWorkspace = false;
+      if (section === 'breedChainTemplates' && mode !== 'legacy') {
+        const available = current.filter(isSeedTemplate);
+        for (const row of rows.get(section)!) {
+          if (!isSeedTemplate(row)) continue;
+          const index = available.findIndex((record) => record.name === row.name && record.steps_json === row.steps_json);
+          if (index >= 0) {
+            const [seed] = available.splice(index, 1);
+            seedTemplates.set(row, seed);
+            newIds.get(section)!.set(row.id as string, seed.id as string);
+          }
+        }
+        skippedSeedTemplates = seedTemplates.size;
+      }
+      if (previewOnly) {
+        const currentIds = new Set(current.map((row) => row.id));
+        const key = (row: BackupRow) => JSON.stringify(fields.map((field) => row[field] ?? ''));
+        const qualifies = (row: BackupRow) => (section === 'rabbits' ? [] : fields).some((field) => row[field] != null && row[field] !== '');
+        const knownKeys = new Set(current.filter(qualifies).map(key));
+        const knownRabbitKeys = fields.map((field) => new Set(current.map((row) => row[field]).filter(Boolean)));
+        const matched = rows.get(section)!.filter((row) => !seedTemplates.has(row) && (currentIds.has(row.id)
+          || (section === 'rabbits' ? fields.some((field, index) => knownRabbitKeys[index].has(row[field])) : qualifies(row) && knownKeys.has(key(row))))).length;
+        if (matched) conflicts[section] = matched;
+      }
+    }
+    if (alreadyImported && previewOnly) throw previewRollback;
+    if (mode === 'empty' && !emptyWorkspace) throw new RestoreConflict('This workspace already contains records. Choose merge instead.');
+
+    const applyingSettings = mode !== 'merge' || (previewOnly && emptyWorkspace);
     const statements = new Map<string, ReturnType<DB['prepare']>>();
     function insert(section: BackupSection, row: BackupRow, overrides: Record<string, BackupValue> = {}) {
       const spec = BACKUP_TABLES[section];
@@ -155,11 +263,14 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
     }
 
     const restoredDefaults = rows.get('breedChainTemplates')!.filter((row) => row.is_default === 1 || row.is_default === true);
-    if (restoredDefaults.length) {
+    if (restoredDefaults.length && applyingSettings) {
       db.prepare('UPDATE breed_chain_templates SET is_default = 0 WHERE user_id = ?').run(userId);
     }
     for (const row of rows.get('breedChainTemplates')!) {
-      insert('breedChainTemplates', row, { is_default: row === restoredDefaults[0] ? 1 : 0 });
+      const seed = seedTemplates.get(row);
+      const isDefault = applyingSettings && row === restoredDefaults[0];
+      if (!seed) insert('breedChainTemplates', row, { is_default: isDefault ? 1 : 0 });
+      else if (isDefault) db.prepare('UPDATE breed_chain_templates SET is_default = 1 WHERE id = ? AND user_id = ?').run(seed.id, userId);
     }
 
     // Parent IDs require existing rabbits; insert all rabbits before wiring up their pedigree.
@@ -169,6 +280,7 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
         created_at: (row.created_at as string | undefined) || now,
         updated_at: (row.updated_at as string | undefined) || now,
         share_token: newToken(),
+        photo_url: media.resolve(row.photo_url),
       });
     }
     for (const row of rows.get('litters')!) {
@@ -186,6 +298,12 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
     const linkRabbit = db.prepare('UPDATE rabbits SET sire_id = ?, dam_id = ?, litter_id = ? WHERE id = ? AND user_id = ?');
     for (const row of rows.get('rabbits')!) {
       linkRabbit.run(mapped('rabbits', row.sire_id), mapped('rabbits', row.dam_id), mapped('litters', row.litter_id), mapped('rabbits', row.id, true), userId);
+    }
+
+    for (const row of rows.get('rabbitPhotos')!) {
+      const rabbitId = mapped('rabbits', row.rabbit_id, true);
+      const photoUrl = media.resolve(row.photo_url);
+      if (photoUrl) insert('rabbitPhotos', row, { rabbit_id: rabbitId, photo_url: photoUrl });
     }
 
     for (const row of rows.get('weightLogs')!) insert('weightLogs', row, { rabbit_id: mapped('rabbits', row.rabbit_id, true) });
@@ -219,19 +337,35 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow) {
     }
 
     const settingsColumns = Object.keys(settings);
-    if (settingsColumns.length) {
+    if (settingsColumns.length && applyingSettings) {
       // Leave account identity, public slug/visibility, and calendar credential unchanged.
       db.prepare(`UPDATE rabbitry_settings SET ${settingsColumns.map((column) => `${column} = ?`).join(', ')}, updated_at = ? WHERE user_id = ?`)
         .run(...Object.values(settings), now, userId);
     }
+    if (previewOnly) throw previewRollback;
+    db.prepare('INSERT INTO backup_imports (user_id, fingerprint, imported_at) VALUES (?, ?, ?)').run(userId, fingerprint, now);
+    savedMedia = media.save(mediaReferences(applyingSettings && isBackupRow(backup.settings) ? backup.settings : undefined,
+      rows.get('rabbits')!, rows.get('rabbitPhotos')!));
   });
-  restore();
+  try {
+    restore();
+  } catch (error) {
+    media.cleanup();
+    if (error !== previewRollback) throw error;
+  }
 
   return {
+    ...(previewOnly ? {
+      preview: { fingerprint, incomingCounts, existingCounts, conflicts, emptyWorkspace, alreadyImported,
+        mediaCount: media.count, missingMedia: media.missing, skippedPhotos, skippedSeedTemplates },
+    } : {}),
     restoredRabbits: count('rabbits'),
     restoredLitters: count('litters'),
     restoredTransactions: count('transactions'),
-    restoredCounts: Object.fromEntries(BACKUP_SECTIONS.map((section) => [section, count(section)])),
+    restoredCounts: { ...incomingCounts, rabbitPhotos: count('rabbitPhotos') - skippedPhotos,
+      breedChainTemplates: count('breedChainTemplates') - skippedSeedTemplates },
+    restoredMedia: savedMedia,
+    missingMedia: media.missing,
   };
 }
 
@@ -513,14 +647,16 @@ export function createSettingsRouter(db: DB): Router {
     });
   });
 
-  // Full JSON backup export
+  // JSON records export; the portable variant additionally carries local image bytes.
   router.get('/export/json', (req: AuthRequest, res) => {
     const uid = req.userId!;
+    const portable = req.query.media === 'true';
     const backup = {
-      format: 'rabbittree-backup-v1',
+      format: portable ? 'rabbittree-backup-v2' : 'rabbittree-backup-v1',
       exportedAt: new Date().toISOString(),
       settings: db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(uid),
       rabbits: db.prepare('SELECT * FROM rabbits WHERE user_id = ?').all(uid),
+      rabbitPhotos: db.prepare('SELECT p.* FROM rabbit_photos p JOIN rabbits r ON r.id = p.rabbit_id WHERE p.user_id = ? AND r.user_id = ?').all(uid, uid),
       weightLogs: db.prepare('SELECT w.* FROM weight_logs w JOIN rabbits r ON r.id = w.rabbit_id WHERE r.user_id = ?').all(uid),
       litters: db.prepare('SELECT * FROM litters WHERE user_id = ?').all(uid),
       kits: db.prepare('SELECT * FROM kits WHERE user_id = ?').all(uid),
@@ -532,28 +668,69 @@ export function createSettingsRouter(db: DB): Router {
       contacts: db.prepare('SELECT * FROM contacts WHERE user_id = ?').all(uid),
       transactions: db.prepare('SELECT * FROM transactions WHERE user_id = ?').all(uid),
     };
-    res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename="rabbittree-backup-${new Date().toISOString().slice(0, 10)}.json"`);
-    res.send(JSON.stringify(backup, null, 2));
+    try {
+      const media = portable ? exportBackupMedia(config.uploadsDir, mediaReferences(backup.settings, backup.rabbits, backup.rabbitPhotos)) : undefined;
+      const data = JSON.stringify({ ...backup, media }, null, portable ? undefined : 2);
+      if (Buffer.byteLength(data) > BACKUP_UPLOAD_LIMIT) throw new InvalidBackup('The backup is larger than the 50 MB restore limit.');
+      const kind = portable ? 'portable' : 'records';
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="rabbittree-${kind}-${new Date().toISOString().slice(0, 10)}.json"`);
+      res.send(data);
+    } catch (error) {
+      if (!(error instanceof InvalidBackup)) throw error;
+      res.status(413).json({ error: error.message });
+    }
   });
 
-  // Restore / Import JSON Backup (merges safely into current user's account)
-  router.post('/import/json', (req: AuthRequest, res) => {
-    const backup: unknown = req.body;
-    if (!isBackupRow(backup) || backup.format !== 'rabbittree-backup-v1') {
-      res.status(400).json({ error: 'Invalid RabbitTree JSON backup format' });
-      return;
-    }
-    try {
-      res.json({ ok: true, ...restoreBackup(db, req.userId!, backup) });
-    } catch (error) {
-      if (error instanceof InvalidBackup || (error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 0xff) === 19)) {
-        res.status(400).json({ error: error instanceof InvalidBackup ? error.message : 'The backup contains invalid records. Nothing was restored.' });
+  // Multipart uploads bypass the ordinary 5 MB JSON body cap without changing other routes.
+  const uploadBackup = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: BACKUP_UPLOAD_LIMIT, files: 1, fields: 0, parts: 2 },
+  }).single('backup');
+  const readBackup: RequestHandler = (req, res, next) => {
+    if (!req.is('multipart/form-data')) { next(); return; }
+    uploadBackup(req, res, (error) => {
+      if (error) {
+        res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: 'Upload a single JSON backup file up to 50 MB.' });
         return;
       }
-      throw error;
-    }
-  });
+      try {
+        if (!req.file) throw new InvalidBackup('Choose a JSON backup file.');
+        req.body = JSON.parse(req.file.buffer.toString('utf8'));
+      } catch {
+        res.status(400).json({ error: 'Choose a valid JSON backup file.' });
+        return;
+      }
+      next();
+    });
+  };
+  function handleBackup(previewOnly: boolean): RequestHandler {
+    return (req: AuthRequest, res) => {
+      const backup: unknown = req.body;
+      const mode = previewOnly ? 'merge' : req.query.mode ?? 'legacy';
+      if (!isBackupRow(backup) || (backup.format !== 'rabbittree-backup-v1' && backup.format !== 'rabbittree-backup-v2')
+        || (backup.format === 'rabbittree-backup-v2' && backup.media === undefined)
+        || (mode !== 'merge' && mode !== 'empty' && mode !== 'legacy')) {
+        res.status(400).json({ error: 'Invalid RabbitTree JSON backup format or restore mode.' });
+        return;
+      }
+      try {
+        const result = restoreBackup(db, req.userId!, backup, mode, previewOnly);
+        res.json(previewOnly ? result.preview : { ok: true, ...result });
+      } catch (error) {
+        if (error instanceof RestoreConflict) {
+          res.status(409).json({ error: error.message });
+        } else if (error instanceof InvalidBackup || (error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 0xff) === 19)) {
+          res.status(400).json({ error: error instanceof InvalidBackup ? error.message : 'The backup contains invalid records. Nothing was restored.' });
+        } else {
+          throw error;
+        }
+      }
+    };
+  }
+  router.post('/import/json/preview', readBackup, handleBackup(true));
+  router.post('/import/json', readBackup, handleBackup(false));
 
   // CSV exports for Rabbits, Litters, Transactions
   router.get('/export/csv/:entity', (req: AuthRequest, res) => {

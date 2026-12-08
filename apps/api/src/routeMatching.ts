@@ -31,6 +31,7 @@ export interface ActivePublicRoute {
   title: string;
   routeType: 'delivery_run' | 'show_run' | 'rabbit_train';
   departureDate: string;
+  departureTimeZone?: string | null;
   returnDate: string | null;
   isRoundTrip: boolean;
   origin: string;
@@ -124,6 +125,7 @@ export function buildRouteWaypoints(route: {
         ...list[0],
         meetingSpot: st.meetingSpot || list[0].meetingSpot,
         eta: st.eta || list[0].eta,
+        timeZone: st.timeZone ?? null,
         lat: stLat ?? list[0].lat,
         lon: stLon ?? list[0].lon,
       };
@@ -134,6 +136,7 @@ export function buildRouteWaypoints(route: {
       city: stCity,
       meetingSpot: st.meetingSpot || '',
       eta: st.eta || '',
+      timeZone: st.timeZone ?? null,
       lat: stLat,
       lon: stLon,
       kind: 'stop',
@@ -197,6 +200,7 @@ export function hydrateRouteRow(row: any): ActivePublicRoute {
     title: row.title,
     routeType: row.route_type || 'delivery_run',
     departureDate: row.departure_date,
+    departureTimeZone: row.departure_time_zone || null,
     returnDate,
     isRoundTrip: Boolean(returnDate),
     origin: row.origin || '',
@@ -464,6 +468,7 @@ export function matchAvailableRoutesForListing(
         title: rt.title,
         routeType: rt.routeType,
         departureDate: rt.departureDate,
+        departureTimeZone: rt.departureTimeZone,
         returnDate: rt.returnDate,
         mapImageUrl: rt.mapImageUrl,
         isRoundTrip: rt.isRoundTrip,
@@ -495,6 +500,7 @@ export function matchAvailableRoutesForListing(
           city: st.city,
           meetingSpot: st.meetingSpot,
           eta: st.eta,
+          timeZone: st.timeZone,
           lat: st.lat ?? null,
           lon: st.lon ?? null,
         })),
@@ -554,6 +560,7 @@ export function matchAvailableRoutesForListing(
       title: rt.title,
       routeType: rt.routeType,
       departureDate: rt.departureDate,
+      departureTimeZone: rt.departureTimeZone,
       returnDate: rt.returnDate,
       mapImageUrl: rt.mapImageUrl,
       isRoundTrip: rt.isRoundTrip,
@@ -585,6 +592,7 @@ export function matchAvailableRoutesForListing(
         city: st.city,
         meetingSpot: st.meetingSpot,
         eta: st.eta,
+        timeZone: st.timeZone,
         lat: st.lat ?? null,
         lon: st.lon ?? null,
       })),
@@ -786,6 +794,7 @@ export function buildPublicRouteDetail(
       title: route.title,
       routeType: route.routeType,
       departureDate: route.departureDate,
+      departureTimeZone: route.departureTimeZone,
       returnDate: route.returnDate,
       isRoundTrip: route.isRoundTrip,
       origin: route.origin,

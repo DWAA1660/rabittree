@@ -7,6 +7,25 @@ import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { RabbitTreeQrCard } from '../components/RabbitTreeQrCard';
 
+interface BackupPreview {
+  incomingCounts: Record<string, number>;
+  existingCounts: Record<string, number>;
+  conflicts: Record<string, number>;
+  emptyWorkspace: boolean;
+  alreadyImported: boolean;
+  mediaCount: number;
+  missingMedia: number;
+  skippedPhotos: number;
+  skippedSeedTemplates: number;
+}
+
+const backupLabels: Record<string, string> = {
+  rabbits: 'Animals', rabbitPhotos: 'Photo log entries', litters: 'Litters', kits: 'Kits',
+  weightLogs: 'Adult weights', kitWeightLogs: 'Kit weights', breedChainTemplates: 'Breeding templates',
+  tasks: 'Tasks', healthRecords: 'Health records', showRecords: 'Show records',
+  contacts: 'Contacts', transactions: 'Transactions',
+};
+
 export function SettingsPage() {
   const { settings, setSettings } = useAuth();
   const [form, setForm] = useState<RabbitrySettings | null>(settings);
@@ -16,6 +35,10 @@ export function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [restoreMsg, setRestoreMsg] = useState('');
+  const [backupError, setBackupError] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview } | null>(null);
+  const [restoreMode, setRestoreMode] = useState<'merge' | 'empty'>('merge');
 
   useEffect(() => {
     if (settings) {
@@ -40,25 +63,67 @@ export function SettingsPage() {
     e.target.value = '';
   }
 
-  async function handleRestoreBackup(e: React.ChangeEvent<HTMLInputElement>) {
+  function backupForm(file: File) {
+    const body = new FormData();
+    body.append('backup', file);
+    return body;
+  }
+
+  async function handleBackupDownload(withPhotos: boolean) {
+    setBackupError('');
+    setBackupBusy(true);
+    try {
+      const kind = withPhotos ? 'portable' : 'records';
+      await downloadWithAuth(`/export/json${withPhotos ? '?media=true' : ''}`, `rabbittree-${kind}-${new Date().toISOString().slice(0, 10)}.json`);
+    } catch {
+      setBackupError(withPhotos
+        ? 'Could not download the portable backup. It may exceed the photo limit; try the records-only backup.'
+        : 'Could not download your records. Check your connection and try again.');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handlePreviewBackup(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setRestoreMsg('');
-    setError('');
+    setBackupError('');
+    setBackupPreview(null);
+    setBackupBusy(true);
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const res = await apiFetch<{ restoredRabbits: number; restoredLitters: number; restoredTransactions: number }>(
-        '/import/json',
-        { method: 'POST', body: JSON.stringify(parsed) }
-      );
-      setRestoreMsg(
-        `Restored ${res.restoredRabbits} rabbits, ${res.restoredLitters} litters, and ${res.restoredTransactions} transactions!`
-      );
-    } catch (err: any) {
-      setError(err.message || 'Invalid backup file');
+      if (file.size > 50 * 1024 * 1024) throw new Error('Choose a backup file smaller than 50 MB.');
+      const summary = await apiFetch<BackupPreview>('/import/json/preview', { method: 'POST', body: backupForm(file) });
+      setRestoreMode(summary.emptyWorkspace ? 'empty' : 'merge');
+      setBackupPreview({ file, summary });
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'Could not preview your backup.');
+    } finally {
+      setBackupBusy(false);
     }
-    e.target.value = '';
+  }
+
+  async function handleRestoreBackup() {
+    if (!backupPreview || backupBusy || backupPreview.summary.alreadyImported) return;
+    setBackupError('');
+    setBackupBusy(true);
+    try {
+      const res = await apiFetch<{ restoredCounts: Record<string, number>; restoredMedia: number; missingMedia: number }>(
+        `/import/json?mode=${restoreMode}`, { method: 'POST', body: backupForm(backupPreview.file) },
+      );
+      const count = Object.values(res.restoredCounts).reduce((sum, n) => sum + n, 0);
+      setBackupPreview(null);
+      setRestoreMsg(`Added ${count} records and restored ${res.restoredMedia} uploaded photos.${res.missingMedia ? ` ${res.missingMedia} photo files were unavailable.` : ''}`);
+      // Do not report the restore as failed if the follow-up settings refresh fails.
+      if (restoreMode === 'empty') {
+        try { setSettings(await apiFetch<RabbitrySettings>('/settings')); } catch { /* Refresh on next load. */ }
+      }
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'Restore could not be confirmed. Preview the backup again before retrying.');
+    } finally {
+      setBackupBusy(false);
+    }
   }
 
   if (!form) return null;
@@ -378,10 +443,18 @@ export function SettingsPage() {
 
         <div className="flex flex-wrap gap-2.5">
           <button
-            onClick={() => downloadWithAuth('/export/json', `rabbittree-backup-${new Date().toISOString().slice(0, 10)}.json`)}
+            onClick={() => handleBackupDownload(true)}
+            disabled={backupBusy}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-semibold cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" /> Full JSON Backup
+            <Download className="w-3.5 h-3.5" /> Portable Backup With Photos
+          </button>
+          <button
+            onClick={() => handleBackupDownload(false)}
+            disabled={backupBusy}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" /> Records-Only JSON
           </button>
           <button
             onClick={() => downloadWithAuth('/export/csv/rabbits', 'rabbittree-rabbits.csv')}
@@ -401,13 +474,66 @@ export function SettingsPage() {
           >
             <Download className="w-3.5 h-3.5" /> Finances CSV
           </button>
-          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer">
-            <Upload className="w-3.5 h-3.5" /> Restore JSON Backup
-            <input type="file" accept="application/json" onChange={handleRestoreBackup} className="hidden" />
+          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer focus-within:ring-2 focus-within:ring-[#1B4332]">
+            <Upload className="w-3.5 h-3.5" /> Preview a Backup
+            <input type="file" accept=".json,application/json" onChange={handlePreviewBackup} disabled={backupBusy}
+              className="sr-only peer" aria-label="Choose a JSON backup to preview" />
           </label>
         </div>
+        <p className="text-xs text-stone-600">
+          Portable backups include uploaded rabbit and profile photos (up to 32 MB of photos). Records-only backups do not include image files.
+        </p>
+        {backupBusy && <p role="status" className="text-xs text-stone-700">Working on your backup…</p>}
+        {backupError && <p role="alert" className="text-xs text-red-700">{backupError}</p>}
+        {backupPreview && (
+          <section aria-label="Backup restore preview" className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
+            <h3 className="font-bold break-all">Preview: {backupPreview.file.name}</h3>
+            <p>No changes have been saved.</p>
+            <ul className="grid gap-1 sm:grid-cols-2">
+              {Object.entries(backupPreview.summary.incomingCounts).filter(([, count]) => count > 0).map(([section, count]) => (
+                <li key={section}>
+                  {backupLabels[section] || section}: {count} in backup · {backupPreview.summary.existingCounts[section] || 0} here
+                  {Boolean(backupPreview.summary.conflicts[section]) && (
+                    <span className="text-amber-800"> · {backupPreview.summary.conflicts[section]} possible matches</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p>{backupPreview.summary.mediaCount} uploaded photo files included.
+              {backupPreview.summary.missingMedia > 0 && ` ${backupPreview.summary.missingMedia} photo files are unavailable.`}
+              {backupPreview.summary.skippedPhotos > 0 && ` ${backupPreview.summary.skippedPhotos} photo log entries lack an image and won’t be restored.`}
+              {backupPreview.summary.skippedSeedTemplates > 0 && ` ${backupPreview.summary.skippedSeedTemplates} built-in templates will be reused.`}
+            </p>
+            {backupPreview.summary.alreadyImported ? (
+              <p role="status" className="font-semibold text-amber-800">Already restored to this workspace. No duplicates were added.</p>
+            ) : (
+              <fieldset disabled={backupBusy} className="space-y-2">
+                <legend className="font-semibold">How should these records be restored?</legend>
+                <label className="block">
+                  <input className="mr-2" type="radio" name="restore-mode" checked={restoreMode === 'empty'}
+                    disabled={!backupPreview.summary.emptyWorkspace} onChange={() => setRestoreMode('empty')} />
+                  Restore into an empty workspace and apply backup settings
+                </label>
+                <label className="block">
+                  <input className="mr-2" type="radio" name="restore-mode" checked={restoreMode === 'merge'} onChange={() => setRestoreMode('merge')} />
+                  Add records and keep current settings. Possible matches are not combined.
+                </label>
+              </fieldset>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {!backupPreview.summary.alreadyImported && (
+                <button type="button" disabled={backupBusy} onClick={handleRestoreBackup} className="rounded-xl bg-[#1B4332] px-4 py-2 text-white">
+                  Confirm restore
+                </button>
+              )}
+              <button type="button" disabled={backupBusy} onClick={() => setBackupPreview(null)} className="rounded-xl border border-stone-300 px-4 py-2">
+                Close preview
+              </button>
+            </div>
+          </section>
+        )}
         {restoreMsg && (
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+          <div role="status" className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
             {restoreMsg}
           </div>
         )}

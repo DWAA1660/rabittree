@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { HANDOFF_LABELS } from '@rabbittree/shared';
+import { HANDOFF_LABELS, stopEtaOutsideRoute, formatRouteEta, isRouteTimeZone } from '@rabbittree/shared';
 import type {
   DeliveryRoute,
   PickupHandoff,
@@ -220,6 +220,33 @@ function approxDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number
   return Math.hypot(dLat, dLon);
 }
 
+function validateRouteSchedule(stops: RouteStop[], departure: string, end: string | null, departureZone: unknown): string | null {
+  if (departureZone !== undefined && departureZone !== null && departureZone !== '' && !isRouteTimeZone(departureZone)) {
+    return 'Select a valid departure time zone';
+  }
+  for (const [index, stop] of stops.entries()) {
+    if (!stop || typeof stop.eta !== 'string') continue;
+    if (stop.timeZone != null && stop.timeZone !== '' && !isRouteTimeZone(stop.timeZone)) {
+      return `Stop #${index + 1}: select a valid time zone`;
+    }
+    if (stopEtaOutsideRoute(stop.eta, departure, end)) {
+      return `Stop #${index + 1}: ETA must be within the route dates`;
+    }
+  }
+  return null;
+}
+
+function describeRouteStop(route: DeliveryRoute, city: string): string {
+  const matches = route.stops.filter((stop) => stop.city === city);
+  return matches.length === 1 && matches[0].eta
+    ? `${city} (${formatRouteEta(matches[0].eta, matches[0].timeZone)})`
+    : city;
+}
+
+function describeDeparture(route: DeliveryRoute): string {
+  return `${route.departureDate} (${route.departureTimeZone || 'time zone not specified'})`;
+}
+
 function mapRoute(row: any): DeliveryRoute {
   let stops: RouteStop[] = [];
   try {
@@ -236,6 +263,7 @@ function mapRoute(row: any): DeliveryRoute {
     title: row.title,
     routeType: row.route_type,
     departureDate: row.departure_date,
+    departureTimeZone: row.departure_time_zone || null,
     returnDate: row.return_date || null,
     origin: row.origin,
     originLat: row.origin_lat !== null && row.origin_lat !== undefined ? Number(row.origin_lat) : null,
@@ -659,8 +687,16 @@ export function createDeliveriesRouter(db: DB): Router {
             lat: s.lat !== undefined && s.lat !== null ? Number(s.lat) : null,
             lon: s.lon !== undefined && s.lon !== null ? Number(s.lon) : null,
             eta: String(s.eta || '').trim(),
+            timeZone: s.timeZone || null,
+            leg: s.leg === 'return' ? 'return' : 'outbound',
           }))
       : [];
+
+    const scheduleError = validateRouteSchedule(stops, b.departureDate, b.returnDate, b.departureTimeZone);
+    if (scheduleError) {
+      res.status(400).json({ error: scheduleError });
+      return;
+    }
 
     const originLat = b.originLat !== undefined && b.originLat !== null && b.originLat !== '' ? Number(b.originLat) : null;
     const originLon = b.originLon !== undefined && b.originLon !== null && b.originLon !== '' ? Number(b.originLon) : null;
@@ -686,11 +722,11 @@ export function createDeliveriesRouter(db: DB): Router {
 
     db.prepare(`
       INSERT INTO delivery_routes (
-        id, user_id, title, route_type, departure_date, return_date,
+        id, user_id, title, route_type, departure_date, return_date, departure_time_zone,
         origin, origin_lat, origin_lon, destination, destination_lat, destination_lon,
         stops_json, total_spots, booked_spots, accepted_species, rabbit_spots, cavy_spots, max_detour_miles,
         fee_per_hole_cents, is_public, status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       uid,
@@ -698,6 +734,7 @@ export function createDeliveriesRouter(db: DB): Router {
       b.routeType || 'delivery_run',
       String(b.departureDate),
       b.returnDate || null,
+      b.departureTimeZone || null,
       String(b.origin).trim(),
       Number.isFinite(originLat as number) ? originLat : null,
       Number.isFinite(originLon as number) ? originLon : null,
@@ -755,6 +792,15 @@ export function createDeliveriesRouter(db: DB): Router {
       res.status(400).json({ error: 'Return date must be on or after the departure date' });
       return;
     }
+    const nextDepartureTimeZone = b.departureTimeZone === undefined ? existing.departure_time_zone : b.departureTimeZone;
+    if (b.stops !== undefined || b.departureDate !== undefined || b.returnDate !== undefined || b.departureTimeZone !== undefined) {
+      const nextStops = Array.isArray(b.stops) ? b.stops : mapRoute(existing).stops;
+      const scheduleError = validateRouteSchedule(nextStops, nextDep, nextRet, nextDepartureTimeZone);
+      if (scheduleError) {
+        res.status(400).json({ error: scheduleError });
+        return;
+      }
+    }
     const nextOriginLat = b.originLat !== undefined ? (b.originLat === null || b.originLat === '' ? null : Number(b.originLat)) : existing.origin_lat;
     const nextOriginLon = b.originLon !== undefined ? (b.originLon === null || b.originLon === '' ? null : Number(b.originLon)) : existing.origin_lon;
     const nextDestLat = b.destinationLat !== undefined ? (b.destinationLat === null || b.destinationLat === '' ? null : Number(b.destinationLat)) : existing.destination_lat;
@@ -789,7 +835,7 @@ export function createDeliveriesRouter(db: DB): Router {
 
     db.prepare(`
       UPDATE delivery_routes SET
-        title = ?, route_type = ?, departure_date = ?, return_date = ?,
+        title = ?, route_type = ?, departure_date = ?, return_date = ?, departure_time_zone = ?,
         origin = ?, origin_lat = ?, origin_lon = ?, destination = ?, destination_lat = ?, destination_lon = ?,
         stops_json = ?, total_spots = ?, booked_spots = ?, accepted_species = ?, rabbit_spots = ?, cavy_spots = ?, max_detour_miles = ?,
         fee_per_hole_cents = ?, is_public = ?, status = ?, notes = ?
@@ -798,7 +844,8 @@ export function createDeliveriesRouter(db: DB): Router {
       b.title ?? existing.title,
       b.routeType ?? existing.route_type,
       b.departureDate ?? existing.departure_date,
-      b.returnDate !== undefined ? b.returnDate : existing.return_date,
+      nextRet,
+      nextDepartureTimeZone || null,
       b.origin ?? existing.origin,
       nextOriginLat !== null && Number.isFinite(nextOriginLat) ? nextOriginLat : null,
       nextOriginLon !== null && Number.isFinite(nextOriginLon) ? nextOriginLon : null,
@@ -1114,7 +1161,12 @@ export function createDeliveriesRouter(db: DB): Router {
 
     const id = newId('res');
     const now = new Date().toISOString();
-    const stopDetails = pickupCity ? `Pickup: ${pickupCity}. Desired drop-off: ${stopCity}.` : `Desired drop-off: ${stopCity}.`;
+    const routeSchedule = mapRoute(route);
+    const stopDetails = [
+      `Departs ${describeDeparture(routeSchedule)}.`,
+      pickupCity ? `Pickup: ${describeRouteStop(routeSchedule, pickupCity)}.` : '',
+      `Desired drop-off: ${describeRouteStop(routeSchedule, stopCity)}.`,
+    ].filter(Boolean).join(' ');
     const holeLabel = species === 'cavy' ? 'cavy hole(s)' : 'rabbit hole(s)';
 
     db.transaction(() => {
@@ -1345,7 +1397,11 @@ export function createDeliveriesRouter(db: DB): Router {
           .run(existing.spots_requested, existing.spots_requested, route.id);
       }
 
-      const stops = nextPickupCity ? `from ${nextPickupCity} to ${nextStopCity}` : `at ${nextStopCity}`;
+      const schedule = mapRoute(route);
+      const pickupLabel = describeRouteStop(schedule, nextPickupCity);
+      const dropOffLabel = describeRouteStop(schedule, nextStopCity);
+      const stops = nextPickupCity ? `from ${pickupLabel} to ${dropOffLabel}` : `at ${dropOffLabel}`;
+      const departing = `Departs ${describeDeparture(schedule)}.`;
       const actorLabel = isDriver ? 'Transporter' : isSeller ? 'Seller' : 'Buyer';
       const insertDm = db.prepare(
         'INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)'
@@ -1355,7 +1411,7 @@ export function createDeliveriesRouter(db: DB): Router {
         const msg = `[Drop-Off Tweak — ${route.title}] Transporter suggested a tweaked drop-off location near you: "${nextProposedDropoff}" (instead of "${existing.stop_city}"). Open Transport → Transporter Dash to approve or decline this new drop-off spot.`;
         insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
       } else if (action === 'approve_dropoff') {
-        const msg = `[Transport Confirmed — ${route.title}] Buyer approved the tweaked drop-off "${nextStopCity}"! Pickup: ${nextPickupCity} → Drop-off: ${nextStopCity}.`;
+        const msg = `[Transport Confirmed — ${route.title}] Buyer approved the tweaked drop-off "${nextStopCity}"! Pickup: ${pickupLabel} → Drop-off: ${dropOffLabel}. ${departing}`;
         insertDm.run(newId('msg'), uid, route.user_id, msg, now);
         if (existing.seller_user_id && existing.seller_user_id !== route.user_id) {
           insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
@@ -1369,16 +1425,16 @@ export function createDeliveriesRouter(db: DB): Router {
         }
       } else if (requestedStatus === 'approved') {
         if (nextStatus === 'approved') {
-          const msg = `[Transport Confirmed — ${route.title}] APPROVED! Transport for ${existing.spots_requested} ${resSpecies} hole(s) ${stops} is confirmed and ready.`;
+          const msg = `[Transport Confirmed — ${route.title}] APPROVED! Transport for ${existing.spots_requested} ${resSpecies} hole(s) ${stops} is confirmed and ready. ${departing}`;
           insertDm.run(newId('msg'), uid, existing.requester_user_id, msg, now);
           if (isDriver && existing.seller_user_id && existing.seller_user_id !== uid) {
             insertDm.run(newId('msg'), uid, existing.seller_user_id, msg, now);
           }
         } else if (isSeller && nextWorkflowStage === 'transporter_review') {
           // Now send the final request to the Transporter!
-          const toDriver = `[Final Transport Request — ${route.title}] Seller accepted and set pickup at "${nextPickupCity}" for ${existing.spots_requested} ${resSpecies} hole(s) (${existing.rabbit_summary || 'Animal'}) → Desired drop-off: "${nextStopCity}". Accept, tweak drop-off near buyer, or deny in Transporter Dash.`;
+          const toDriver = `[Final Transport Request — ${route.title}] Seller accepted and set pickup at "${pickupLabel}" for ${existing.spots_requested} ${resSpecies} hole(s) (${existing.rabbit_summary || 'Animal'}) → Desired drop-off: "${dropOffLabel}". ${departing} Accept, tweak drop-off near buyer, or deny in Transporter Dash.`;
           insertDm.run(newId('msg'), existing.requester_user_id, route.user_id, toDriver, now);
-          const toBuyer = `[Step 2 — Sent to Transporter — ${route.title}] Seller accepted your request and set pickup at "${nextPickupCity}". Your request has now been sent to the transporter for final approval!`;
+          const toBuyer = `[Step 2 — Sent to Transporter — ${route.title}] Seller accepted your request and set pickup at "${pickupLabel}". ${departing} Your request has now been sent to the transporter for final approval!`;
           insertDm.run(newId('msg'), uid, existing.requester_user_id, toBuyer, now);
         }
       } else if (requestedStatus === 'cancelled' && existing.status !== 'cancelled') {

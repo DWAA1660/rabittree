@@ -9,3 +9,4 @@ export * from './ocrParser.js';
 export * from './ocrLayout.js';
 export * from './features.js';
 export * from './localDate.js';
+export * from './routeSchedule.js';

@@ -33,6 +33,8 @@ import {
 import {
   formatCurrency,
   HANDOFF_LABELS,
+  formatRouteEta,
+  stopEtaOutsideRoute,
   type Contact,
   type DeliveryRoute,
   type DirectMessage,
@@ -128,6 +130,36 @@ function formatDateTimeEta(eta: string): string {
   });
 }
 
+function departureLabel(route: { departureDate: string; departureTimeZone?: string | null }): string {
+  return `${route.departureDate} (${route.departureTimeZone || 'time zone not specified'})`;
+}
+
+const routeTimeZones = ['UTC', ...(Intl.supportedValuesOf?.('timeZone') || [
+  'America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix',
+  'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu',
+  'America/Halifax', 'America/St_Johns', 'Europe/London', 'Europe/Paris',
+])];
+
+function RouteZoneSelect({ label, value, onChange }: {
+  label: string; value?: string | null; onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="block text-xs font-semibold text-stone-600 mb-1">{label}</span>
+      <select value={value || ''} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Not specified</option>
+        {value && !routeTimeZones.includes(value) && <option value={value}>{value}</option>}
+        {routeTimeZones.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function reservationStopLabel(route: DeliveryRoute, city: string): string {
+  const matches = route.stops.filter((stop) => stop.city === city && stop.eta);
+  return matches.length === 1 ? `${city} — ${formatRouteEta(matches[0].eta, matches[0].timeZone)}` : city;
+}
+
 interface RouteStopDraft extends RouteStop {
   _key: string;
   cityLat?: number | null;
@@ -214,6 +246,7 @@ export function DeliveriesPage() {
     title: '',
     routeType: 'show_run' as DeliveryRoute['routeType'],
     departureDate: new Date().toLocaleDateString('sv-SE'),
+    departureTimeZone: '',
     returnDate: '',
     origin: '',
     originVerified: false,
@@ -457,6 +490,7 @@ export function DeliveriesPage() {
       title: '',
       routeType: 'show_run',
       departureDate: defaultDate,
+      departureTimeZone: '',
       returnDate: '',
       origin: '',
       originVerified: false,
@@ -501,6 +535,7 @@ export function DeliveriesPage() {
       title: rt.title,
       routeType: rt.routeType,
       departureDate: rt.departureDate,
+      departureTimeZone: rt.departureTimeZone || '',
       returnDate: rt.returnDate || '',
       origin: rt.origin,
       originVerified: true,
@@ -599,6 +634,11 @@ export function DeliveriesPage() {
       return;
     }
 
+    if (!editingRouteId && !routeForm.departureTimeZone) {
+      setRouteError('Select the local time zone at the departure town.');
+      return;
+    }
+    const previousStops = myRoutes.find((route) => route.id === editingRouteId)?.stops || [];
     const activeStops = routeForm.stops.filter((s) => s.city.trim() || s.meetingSpot.trim());
     for (let i = 0; i < activeStops.length; i++) {
       const s = activeStops[i];
@@ -614,12 +654,21 @@ export function DeliveriesPage() {
         setRouteError(`Stop #${i + 1}: Please select both Date and Time for the ETA.`);
         return;
       }
+      if (stopEtaOutsideRoute(s.eta, routeForm.departureDate, routeForm.returnDate)) {
+        setRouteError(`Stop #${i + 1}: Pick an ETA within the route dates before saving.`);
+        return;
+      }
+      if (!s.timeZone && !previousStops.some((stop) => stop.city === s.city && stop.eta === s.eta && !stop.timeZone)) {
+        setRouteError(`Stop #${i + 1}: Select the time zone at this stop.`);
+        return;
+      }
     }
 
     const payload = {
       title: routeForm.title,
       routeType: routeForm.routeType,
       departureDate: routeForm.departureDate,
+      departureTimeZone: routeForm.departureTimeZone || null,
       returnDate: routeForm.returnDate || null,
       origin: routeForm.origin,
       originLat: routeForm.originLat,
@@ -937,6 +986,21 @@ export function DeliveriesPage() {
         <div className="text-lg font-bold">{settings?.name} — Transport Trip Sheet</div>
         <div className="text-xs text-stone-600">Printed {new Date().toLocaleDateString('sv-SE')}</div>
       </div>
+      {tab !== 'routes' && tab !== 'pickups' && myRoutes.length > 0 && (
+        <div className="hidden print:block">
+          {myRoutes.map((route) => (
+            <section key={route.id} className="print-break-inside-avoid mb-4">
+              <h2 className="font-bold">{route.title}</h2>
+              <p>Departs {departureLabel(route)} from {route.origin}</p>
+              <ol className="list-decimal pl-6">
+                {route.stops.map((stop, index) => (
+                  <li key={index}>{stop.city}{stop.meetingSpot ? ` • ${stop.meetingSpot}` : ''}{stop.eta ? ` • ${formatRouteEta(stop.eta, stop.timeZone)}` : ''}</li>
+                ))}
+              </ol>
+            </section>
+          ))}
+        </div>
+      )}
 
       {/* TAB 1: PICKUPS & HANDOFFS */}
       {tab === 'pickups' && transportLoaded && !loading && (
@@ -1192,7 +1256,7 @@ export function DeliveriesPage() {
                         <span className="font-semibold text-stone-800">
                           {rt.origin} → {rt.destination}
                         </span>
-                        <span>Departs: <strong>{rt.departureDate}</strong></span>
+                        <span>Departs: <strong>{departureLabel(rt)}</strong></span>
                         {rt.returnDate && <span>Returns: <strong>{rt.returnDate}</strong></span>}
                         {rt.feePerHoleCents ? (
                           <span className="inline-flex items-center gap-0.5 text-emerald-700 font-semibold">
@@ -1282,7 +1346,7 @@ export function DeliveriesPage() {
                           </div>
                           {st.eta && (
                             <div className="text-[11px] font-semibold text-[#1B4332] inline-flex items-center gap-1">
-                              <Clock className="w-3 h-3" /> {formatDateTimeEta(st.eta)}
+                              <Clock className="w-3 h-3" /> {formatRouteEta(st.eta, st.timeZone)}
                             </div>
                           )}
                           {st.meetingSpot && <div className="text-stone-600 leading-snug">{st.meetingSpot}</div>}
@@ -1861,7 +1925,7 @@ export function DeliveriesPage() {
                           </span>
                         </div>
                         <div className="text-xs text-stone-500 mt-0.5 truncate">
-                          {rt.departureDate}
+                          {departureLabel(rt)}
                           {rt.returnDate ? ` – ${rt.returnDate}` : ''} • {rt.driverRabbitryName}
                           {rt.feePerHoleCents ? ` • ${formatCurrency(rt.feePerHoleCents, settings?.currency)}/hole` : ''}
                         </div>
@@ -1887,7 +1951,7 @@ export function DeliveriesPage() {
         return (
           <TransportDialog
             title={rt.title}
-            description={`Route Director: ${rt.driverRabbitryName || 'Member'} • Departs ${rt.departureDate}${rt.returnDate ? ` – ${rt.returnDate}` : ''}`}
+            description={`Route Director: ${rt.driverRabbitryName || 'Member'} • Departs ${departureLabel(rt)}${rt.returnDate ? ` – ${rt.returnDate}` : ''}`}
             onClose={() => setInspectingRoute(null)}
           >
             <div className="p-4 sm:p-5 space-y-4">
@@ -1983,7 +2047,7 @@ export function DeliveriesPage() {
                               </span>
                             )}
                           </div>
-                          {s.eta && <div className="text-[11px] text-[#1B4332] font-semibold">{formatDateTimeEta(s.eta)}</div>}
+                          {s.eta && <div className="text-[11px] text-[#1B4332] font-semibold">{formatRouteEta(s.eta, s.timeZone)}</div>}
                           {s.meetingSpot && <div className="text-[11px] text-stone-600">{s.meetingSpot}</div>}
                         </div>
                       </div>
@@ -2036,7 +2100,7 @@ export function DeliveriesPage() {
                   ) : (
                     <>
                       <Link
-                        to={`/community?tab=messages&message=${encodeURIComponent(rt.userId)}&draft=${encodeURIComponent(`Hi! I saw your route "${rt.title}" (${rt.departureDate}) and wanted to ask about scheduling a hole.`)}`}
+                        to={`/community?tab=messages&message=${encodeURIComponent(rt.userId)}&draft=${encodeURIComponent(`Hi! I saw your route "${rt.title}" (${departureLabel(rt)}) and wanted to ask about scheduling a hole.`)}`}
                         onClick={() => setInspectingRoute(null)}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-xs font-semibold"
                       >
@@ -2065,7 +2129,7 @@ export function DeliveriesPage() {
       {reservingRoute && (
         <TransportDialog
           title="Request a Hole / Custom Stop"
-          description={`${reservingRoute.title} • Departs ${reservingRoute.departureDate}`}
+          description={`${reservingRoute.title} • Departs ${departureLabel(reservingRoute)}`}
           onClose={() => {
             setReservingRoute(null);
             setPickupLocked(false);
@@ -2121,7 +2185,7 @@ export function DeliveriesPage() {
                   setReserveError('');
                 }}>
                   <option value="">Choose pickup stop</option>
-                  {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
+                  {reserveCities.map((city) => <option key={city} value={city}>{reservationStopLabel(reservingRoute, city)}</option>)}
                   <option value="__custom__">+ Tweak pickup location...</option>
                 </select>
                 {(reserveForm.pickupCity === '__custom__' || (reserveForm.pickupCity && !reserveCities.includes(reserveForm.pickupCity))) && (
@@ -2153,7 +2217,7 @@ export function DeliveriesPage() {
                   setReserveError('');
                 }}>
                   <option value="">Choose drop-off stop</option>
-                  {reserveCities.map((city) => <option key={city} value={city}>{city}</option>)}
+                  {reserveCities.map((city) => <option key={city} value={city}>{reservationStopLabel(reservingRoute, city)}</option>)}
                   <option value="__custom__">+ Request a custom drop-off anywhere...</option>
                 </select>
                 {reserveForm.stopCity === '__custom__' && (
@@ -2431,7 +2495,7 @@ export function DeliveriesPage() {
                                       </span>
                                     )}
                                   </strong>
-                                  <span>{cleanPickup}</span>
+                                  <span>{reservationStopLabel(hubData.route, cleanPickup)}</span>
                                 </div>
                                 <div>
                                   <strong>
@@ -2442,7 +2506,7 @@ export function DeliveriesPage() {
                                       </span>
                                     )}
                                   </strong>
-                                  <span>{cleanDropoff}</span>
+                                  <span>{reservationStopLabel(hubData.route, cleanDropoff)}</span>
                                 </div>
                               </>
                             ) : (
@@ -2455,7 +2519,7 @@ export function DeliveriesPage() {
                                     </span>
                                   )}
                                 </strong>
-                                <span>{cleanDropoff}</span>
+                                <span>{reservationStopLabel(hubData.route, cleanDropoff)}</span>
                               </div>
                             )}
                           </div>
@@ -2559,7 +2623,7 @@ export function DeliveriesPage() {
                                       pickup: {
                                         location: stop?.meetingSpot || r.stopCity,
                                         date: returnDate || date || route.departureDate,
-                                        time: returnDate ? '' : time || '',
+                                        time: returnDate ? '' : [time, stop?.timeZone].filter(Boolean).join(' '),
                                       },
                                     });
                                     setHubData(null);
@@ -2683,7 +2747,7 @@ export function DeliveriesPage() {
                 <select value={pickupForm.routeId} onChange={(event) => setPickupForm({ ...pickupForm, routeId: event.target.value })}>
                   <option value="">No linked route</option>
                   {myRoutes.map((route) => <option key={route.id} value={route.id} disabled={route.id !== pickupForm.routeId && (route.bookedSpots >= route.totalSpots || ['completed', 'cancelled'].includes(route.status))}>
-                    {route.title} ({route.departureDate})
+                    {route.title} ({departureLabel(route)})
                   </option>)}
                 </select>
               </label>
@@ -2831,14 +2895,20 @@ export function DeliveriesPage() {
                     ...f,
                     departureDate,
                     returnDate,
-                    // Auto-sync stop ETAs that were still on the old departure date
+                    // Keep entered ETAs intact; only move placeholder stops with the date range.
                     stops: f.stops.map((st) =>
-                      st.eta && st.eta.startsWith(f.departureDate)
-                        ? { ...st, eta: `${departureDate}${st.eta.slice(10)}` }
+                      !st.city.trim() && !st.meetingSpot.trim()
+                        ? { ...st, eta: `${st.leg === 'return' ? returnDate || departureDate : departureDate}${st.eta.slice(10)}` }
                         : st
                     ),
                   }));
                 }}
+              />
+
+              <RouteZoneSelect
+                label="Departure time zone (at the origin town)"
+                value={routeForm.departureTimeZone}
+                onChange={(departureTimeZone) => setRouteForm((form) => ({ ...form, departureTimeZone }))}
               />
 
               {/* Animals Accepted & Separate Rabbit / Cavy Holes */}
@@ -3138,7 +3208,7 @@ export function DeliveriesPage() {
                                   cityLon: res.lon ?? null,
                                   // Reset street/venue when switching to a different town so old addresses never stick!
                                   ...(cityChanged
-                                    ? { meetingSpot: '', addressVerified: false, lat: null, lon: null }
+                                    ? { timeZone: null, meetingSpot: '', addressVerified: false, lat: null, lon: null }
                                     : {}),
                                 };
                               }),
@@ -3150,6 +3220,7 @@ export function DeliveriesPage() {
                         <label className="block text-[10px] font-semibold text-stone-500 mb-1">ETA (Date &amp; Time)</label>
                         <FlightDateTimePicker
                           value={st.eta}
+                          timeZone={st.timeZone}
                           routeStartDate={routeForm.departureDate}
                           routeEndDate={routeForm.returnDate || undefined}
                           onChange={(nextIso) => {
@@ -3162,6 +3233,16 @@ export function DeliveriesPage() {
                           }}
                         />
                       </div>
+                    </div>
+                    <div>
+                      <RouteZoneSelect
+                        label="ETA time zone (at this stop)"
+                        value={st.timeZone}
+                        onChange={(timeZone) => setRouteForm((form) => ({
+                          ...form,
+                          stops: form.stops.map((stop) => stop._key === st._key ? { ...stop, timeZone } : stop),
+                        }))}
+                      />
                     </div>
                     <div>
                       <label className="block text-[10px] font-semibold text-stone-500 mb-1">

@@ -23,6 +23,7 @@ import {
   formatCurrency,
   formatSexLabel,
   formatWeight,
+  formatRouteEta,
   type PublicRouteDetail,
   type RouteAvailableRabbit,
   type Species,
@@ -185,7 +186,7 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#D8F3DC]">
               <span className="inline-flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5" />
-                Departs <strong className="text-white">{route.departureDate}</strong>
+                Departs <strong className="text-white">{route.departureDate} ({route.departureTimeZone || 'time zone not specified'})</strong>
                 {route.returnDate ? (
                   <>
                     {' '}
@@ -244,6 +245,7 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
                         <MapPin className="w-3 h-3 shrink-0" />
                         {wp.city.split(',')[0]}
                         {wp.kind === 'origin' ? ' (Start)' : wp.kind === 'destination' ? ' (End)' : ''}
+                        {wp.eta && ` — ${formatRouteEta(wp.eta, wp.timeZone)}`}
                       </button>
                     );
                   })}
