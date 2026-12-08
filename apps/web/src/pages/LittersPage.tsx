@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Baby, Plus, X } from 'lucide-react';
 import { addDays, getSpeciesTerms, type BreedChainTemplate, type Litter, type Rabbit, type Species } from '@rabbittree/shared';
-import { apiFetch } from '../lib/api';
+import { apiFetch, isOfflineQueued } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 export function LittersPage() {
@@ -66,7 +66,9 @@ export function LittersPage() {
     });
     setShowNew(false);
     setSearchParams({});
-    setBanner(`Litter ${res.litter.code} created with ${res.generatedTasksCount} automated Breed Chain tasks!`);
+    setBanner(isOfflineQueued(res)
+      ? '' // The outbox tracks queued creations through confirmation.
+      : `Litter ${res.litter.code} created with ${res.generatedTasksCount} automated Breed Chain tasks!`);
     load();
   }
 

@@ -1,15 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import type { SpeciesMode } from '@rabbittree/shared';
 import { useAuth } from '../context/AuthContext';
+import { apiFetch } from '../lib/api';
+
+type AuthMode = 'register' | 'login' | 'forgot' | 'reset';
 
 export function AuthPage() {
-  const { login, register } = useAuth();
-  const [searchParams] = useSearchParams();
-  const [mode, setMode] = useState<'register' | 'login'>(
-    searchParams.get('mode') === 'login' ? 'login' : 'register'
-  );
+  const { login, register, logout } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedMode = searchParams.get('mode');
+  const mode: AuthMode = requestedMode === 'login' || requestedMode === 'forgot' || requestedMode === 'reset'
+    ? requestedMode : 'register';
+  const [resetToken, setResetToken] = useState(() => mode === 'reset'
+    ? new URLSearchParams(window.location.hash.slice(1)).get('token') : null);
+  useEffect(() => {
+    if (resetToken && window.location.hash) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
+  }, [resetToken]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -19,38 +29,68 @@ export function AuthPage() {
   const [rabbitryName, setRabbitryName] = useState('');
   const [prefix, setPrefix] = useState('');
   const [speciesMode, setSpeciesMode] = useState<SpeciesMode>('rabbits');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ message: string } | null>(null);
+  const [notice, setNotice] = useState('');
+  const errorSummary = useRef<HTMLDivElement>(null);
+  const inFlight = useRef(false);
+  useEffect(() => { if (error) errorSummary.current?.focus(); }, [error]);
   const [submitting, setSubmitting] = useState(false);
   const [seedDemo, setSeedDemo] = useState(false);
 
-  const passwordsMismatch =
-    mode === 'register' && confirmPassword.length > 0 && password !== confirmPassword;
+  const needsConfirmation = mode === 'register' || mode === 'reset';
+  const passwordsMismatch = needsConfirmation && confirmPassword.length > 0 && password !== confirmPassword;
+  const missingResetLink = mode === 'reset' && !resetToken;
+  const title = { register: 'Start your rabbitry', login: 'Welcome back', forgot: 'Forgot your password?', reset: 'Reset your password' }[mode];
+  const description = {
+    register: 'Create your RabbitTree workspace.',
+    login: 'Sign in to your RabbitTree workspace.',
+    forgot: 'Enter the email address you use to sign in.',
+    reset: 'Choose a new password for your RabbitTree account.',
+  }[mode];
+
+  function changeMode(next: AuthMode) {
+    setError(null);
+    setNotice('');
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    const params = new URLSearchParams(searchParams);
+    params.set('mode', next);
+    setSearchParams(params, { replace: true });
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setError('');
-    if (mode === 'register' && password !== confirmPassword) {
-      setError('Passwords do not match. Please re-type your password.');
+    if (inFlight.current || missingResetLink) return;
+    setError(null);
+    setNotice('');
+    if (needsConfirmation && password !== confirmPassword) {
+      setError({ message: 'Passwords do not match. Please re-type your password.' });
       return;
     }
+    inFlight.current = true;
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        await login(email, password);
+        await login(email.trim(), password);
+      } else if (mode === 'forgot') {
+        await apiFetch('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email: email.trim() }) });
+        setNotice('If an account uses that address, a reset link will arrive shortly. Check your inbox and spam folder.');
+      } else if (mode === 'reset') {
+        await apiFetch('/auth/password-reset/complete', { method: 'POST', body: JSON.stringify({ token: resetToken, password }) });
+        logout();
+        setResetToken(null);
+        changeMode('login');
+        setNotice('Your password has been updated. Sign in with your new password.');
       } else {
-        await register({
-          email,
-          password,
-          ownerName,
-          rabbitryName,
-          prefix,
-          speciesMode,
-          seedDemo,
-        });
+        await register({ email: email.trim(), password, ownerName, rabbitryName, prefix, speciesMode, seedDemo });
       }
-    } catch (err: any) {
-      setError(err.message || 'Authentication failed');
+    } catch (err) {
+      setError({ message: err instanceof Error && !(err instanceof TypeError)
+        ? err.message : 'Could not reach RabbitTree. Check your connection and try again.' });
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
@@ -68,17 +108,20 @@ export function AuthPage() {
         </div>
         <div className="text-center mb-6">
           <img src="/logo.png" alt="RabbitTree" width="112" height="112" className="mx-auto mb-3 rounded-2xl shadow-xs" />
-          <h1 className="auth-title">{mode === 'register' ? 'Start your rabbitry' : 'Welcome back'}</h1>
+          <h1 className="auth-title">{title}</h1>
           <p className="text-sm text-stone-600 mt-2">
-            {mode === 'register' ? 'Create your RabbitTree workspace.' : 'Sign in to your RabbitTree workspace.'}
+            {description}
           </p>
         </div>
 
         <div className="auth-card">
+          {(mode === 'register' || mode === 'login') && (
           <div className="grid grid-cols-2 bg-stone-100 p-1 rounded-xl mb-5">
             <button
               type="button"
-              onClick={() => { setMode('register'); setError(''); }}
+              onClick={() => changeMode('register')}
+              disabled={submitting}
+              aria-pressed={mode === 'register'}
               className={`py-2 text-sm font-semibold rounded-lg transition cursor-pointer ${
                 mode === 'register' ? 'bg-white text-[#1B4332] shadow-xs' : 'text-stone-600'
               }`}
@@ -87,7 +130,9 @@ export function AuthPage() {
             </button>
             <button
               type="button"
-              onClick={() => { setMode('login'); setError(''); }}
+              onClick={() => changeMode('login')}
+              disabled={submitting}
+              aria-pressed={mode === 'login'}
               className={`py-2 text-sm font-semibold rounded-lg transition cursor-pointer ${
                 mode === 'login' ? 'bg-white text-[#1B4332] shadow-xs' : 'text-stone-600'
               }`}
@@ -95,19 +140,24 @@ export function AuthPage() {
               Sign In
             </button>
           </div>
-
-          {error && (
-            <div role="alert" className="mb-4 px-3 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
-              {error}
-            </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          {error && (
+            <div ref={errorSummary} tabIndex={-1} role="alert" className="mb-4 px-3 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm focus-visible:ring-2 focus-visible:ring-red-600">
+              {error.message}
+            </div>
+          )}
+          {notice && <p role="status" className="mb-4 text-sm text-[#1B4332]">{notice}</p>}
+          {missingResetLink && <p className="mb-4 text-sm text-stone-700">This reset link is missing or has already been used. Request a new link to try again.</p>}
+
+          {!missingResetLink && (
+          <form onSubmit={handleSubmit} aria-busy={submitting}>
+            <fieldset disabled={submitting} className="min-w-0 space-y-3.5">
             {mode === 'register' && (
               <>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">What Do You Raise?</label>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <p id="auth-species-label" className="block text-xs font-semibold text-stone-700 mb-1">What Do You Raise?</p>
+                  <div role="group" aria-labelledby="auth-species-label" className="grid grid-cols-3 gap-1.5">
                     {[
                       { id: 'rabbits', label: '🐇 Rabbits' },
                       { id: 'cavies', label: '🐹 Cavies' },
@@ -117,6 +167,7 @@ export function AuthPage() {
                         key={opt.id}
                         type="button"
                         onClick={() => setSpeciesMode(opt.id as SpeciesMode)}
+                        aria-pressed={speciesMode === opt.id}
                         className={`py-2 px-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
                           speciesMode === opt.id
                             ? 'bg-[#1B4332] text-white border-[#1B4332]'
@@ -129,7 +180,7 @@ export function AuthPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label htmlFor="auth-rabbitry" className="block text-xs font-semibold text-stone-700 mb-1">
                     {speciesMode === 'cavies'
                       ? 'Caviary Name'
                       : speciesMode === 'both'
@@ -138,6 +189,8 @@ export function AuthPage() {
                   </label>
                   <input
                     required
+                    id="auth-rabbitry"
+                    maxLength={120}
                     value={rabbitryName}
                     onChange={(e) => setRabbitryName(e.target.value)}
                     placeholder={
@@ -150,9 +203,12 @@ export function AuthPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">Your Name</label>
+                    <label htmlFor="auth-owner" className="block text-xs font-semibold text-stone-700 mb-1">Your Name</label>
                     <input
                       required
+                      id="auth-owner"
+                      maxLength={100}
+                      autoComplete="name"
                       value={ownerName}
                       onChange={(e) => setOwnerName(e.target.value)}
                       placeholder="Alex Miller"
@@ -160,8 +216,10 @@ export function AuthPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">Pedigree Prefix</label>
+                    <label htmlFor="auth-prefix" className="block text-xs font-semibold text-stone-700 mb-1">Pedigree Prefix</label>
                     <input
+                      id="auth-prefix"
+                      maxLength={40}
                       value={prefix}
                       onChange={(e) => setPrefix(e.target.value)}
                       placeholder="Meadowbrook"
@@ -172,6 +230,7 @@ export function AuthPage() {
               </>
             )}
 
+            {mode !== 'reset' && (
             <div>
               <label htmlFor="auth-email" className="block text-xs font-semibold text-stone-700 mb-1">Email Address</label>
               <input
@@ -185,7 +244,9 @@ export function AuthPage() {
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
               />
             </div>
+            )}
 
+            {mode !== 'forgot' && (
             <div>
               <label htmlFor="auth-password" className="block text-xs font-semibold text-stone-700 mb-1">Password</label>
               <div className="relative">
@@ -193,11 +254,11 @@ export function AuthPage() {
                   id="auth-password"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  minLength={6}
+                  minLength={mode === 'reset' ? 8 : mode === 'register' ? 6 : undefined}
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder={mode === 'reset' ? 'At least 8 characters' : mode === 'register' ? 'Minimum 6 characters' : undefined}
                   className="w-full pl-3 pr-10 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
                 />
                 <button
@@ -211,8 +272,9 @@ export function AuthPage() {
                 </button>
               </div>
             </div>
+            )}
 
-            {mode === 'register' && (
+            {needsConfirmation && (
               <div>
                 <label htmlFor="auth-confirm-password" className="block text-xs font-semibold text-stone-700 mb-1">Confirm Password</label>
                 <div className="relative">
@@ -220,10 +282,12 @@ export function AuthPage() {
                     id="auth-confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
                     required
-                    minLength={6}
+                    minLength={mode === 'reset' ? 8 : mode === 'register' ? 6 : undefined}
                     autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
+                    aria-invalid={passwordsMismatch || undefined}
+                    aria-describedby={passwordsMismatch ? 'auth-password-mismatch' : undefined}
                     placeholder="Re-type your password"
                     className={`w-full pl-3 pr-10 py-2 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
                       passwordsMismatch
@@ -242,7 +306,7 @@ export function AuthPage() {
                   </button>
                 </div>
                 {passwordsMismatch && (
-                  <p className="text-xs text-red-600 font-medium mt-1">Passwords do not match.</p>
+                  <p id="auth-password-mismatch" className="text-xs text-red-600 font-medium mt-1">Passwords do not match.</p>
                 )}
               </div>
             )}
@@ -259,9 +323,19 @@ export function AuthPage() {
               disabled={submitting}
               className="w-full py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white font-semibold text-sm transition cursor-pointer disabled:opacity-60"
             >
-              {submitting ? 'Please wait...' : mode === 'register' ? 'Launch My Rabbitry' : 'Sign In'}
+              {submitting ? 'Please wait...' : { register: 'Launch My Rabbitry', login: 'Sign In', forgot: 'Send reset link', reset: 'Set new password' }[mode]}
             </button>
+            </fieldset>
           </form>
+          )}
+          {mode !== 'register' && (
+            <button type="button" disabled={submitting}
+              onClick={() => changeMode(mode === 'forgot' ? 'login' : 'forgot')}
+              className="mt-4 min-h-11 text-sm font-semibold text-[#1B4332] underline underline-offset-2 disabled:opacity-60"
+            >
+              {{ login: 'Forgot password?', reset: 'Request a new link', forgot: 'Back to sign in' }[mode]}
+            </button>
+          )}
         </div>
 
         <p className="text-center text-xs text-stone-500 mt-5">

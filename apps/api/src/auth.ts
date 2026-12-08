@@ -9,6 +9,7 @@ import type { DB } from './db.js';
 export interface AuthRequest extends Request {
   userId?: string;
   userEmail?: string;
+  authVersion?: number;
 }
 
 export function newId(prefix = ''): string {
@@ -46,9 +47,23 @@ export function generateRabbitreeNumber(db: DB): string {
   return `RT-${Date.now().toString().slice(-6)}`;
 }
 
-export function signJwt(userId: string, email: string): string {
+export function getAuthVersion(db: DB, userId: string): number {
+  return db.prepare('SELECT version FROM auth_session_versions WHERE user_id = ?').get(userId)?.version ?? 0;
+}
+
+export function verifySessionToken(token: string, db?: DB): { sub: string; email: string; authVersion: number } {
+  const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+  if (typeof payload !== 'object' || typeof payload.sub !== 'string' || typeof payload.email !== 'string') {
+    throw new Error('Invalid session');
+  }
+  const authVersion = payload.authVersion ?? 0;
+  if (db && getAuthVersion(db, payload.sub) !== authVersion) throw new Error('Session revoked');
+  return { sub: payload.sub, email: payload.email, authVersion };
+}
+
+export function signJwt(userId: string, email: string, authVersion = 0): string {
   // Long-lived 180-day rolling session so breeders aren't randomly logged out in the barn
-  return jwt.sign({ sub: userId, email }, config.jwtSecret, { expiresIn: '180d' });
+  return jwt.sign({ sub: userId, email, authVersion }, config.jwtSecret, { expiresIn: '180d' });
 }
 
 export function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
@@ -59,9 +74,10 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
   }
   const token = header.slice(7);
   try {
-    const payload = jwt.verify(token, config.jwtSecret) as { sub: string; email: string };
+    const payload = verifySessionToken(token, req.app.locals.authDb);
     req.userId = payload.sub;
     req.userEmail = payload.email;
+    req.authVersion = payload.authVersion;
     next();
   } catch {
     res.status(401).json({ error: 'Invalid or expired session token' });

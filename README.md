@@ -112,3 +112,13 @@ The `apps/web` frontend is pre-configured with Capacitor (`com.rabbittree.app`).
    npx cap open ios      # macOS + Xcode
    npx cap open android  # Android Studio
    ```
+
+### Password reset email
+
+Set `PUBLIC_URL` to your public HTTPS origin, `RESEND_API_KEY` to an email-sending
+key, and `PASSWORD_RESET_FROM` to a sender on your verified Resend domain. Restart
+the API after setting these environment variables. Keep email click tracking disabled
+for this sender so reset links are not rewritten by the provider. Without all three settings,
+the reset form directs users to support; other sign-in flows are unaffected.
+Reset links expire in 30 minutes, can only be used once, and invalidate existing
+sessions when a password is changed. A new link can be sent after 5 minutes.

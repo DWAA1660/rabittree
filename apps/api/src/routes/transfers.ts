@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import jwt from 'jsonwebtoken';
 import {
   analyzePedigree,
   buildPedigreeTree,
@@ -10,7 +9,7 @@ import {
 } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
-import { newId, newToken, requireAuth, type AuthRequest } from '../auth.js';
+import { newId, newToken, requireAuth, verifySessionToken, type AuthRequest } from '../auth.js';
 import { mapRabbit } from '../mappers.js';
 
 interface SnapshotPhoto {
@@ -254,7 +253,7 @@ export function createTransfersRouter(db: DB): Router {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
-        const payload = jwt.verify(authHeader.slice(7), config.jwtSecret) as { sub: string };
+        const payload = verifySessionToken(authHeader.slice(7), db);
         viewerId = payload.sub;
       } catch {
         viewerId = null;

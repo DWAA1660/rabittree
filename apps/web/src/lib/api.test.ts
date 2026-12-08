@@ -5,6 +5,8 @@ import {
   discardOfflineWrite,
   flushOfflineQueue,
   getOfflineQueue,
+  getOfflineSavedWrites,
+  setOfflineAccount,
   retryOfflineWrite,
   setToken,
   subscribeApiResponseErrors,
@@ -21,6 +23,8 @@ describe('RabbitTree API acknowledgements', () => {
   beforeEach(() => {
     const storage = new Map<string, string>();
     vi.stubGlobal('localStorage', {
+      get length() { return storage.size; },
+      key: (index: number) => [...storage.keys()][index] ?? null,
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
       removeItem: (key: string) => storage.delete(key),
@@ -30,15 +34,22 @@ describe('RabbitTree API acknowledgements', () => {
     fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     setToken('isolated-test-session');
+    setOfflineAccount('test-account');
   });
 
   afterEach(() => vi.unstubAllGlobals());
 
   async function queueWrite(path: string) {
     online = false;
-    fetchMock.mockRejectedValueOnce(new TypeError('Network unavailable'));
     await expect(apiFetch(path, { method: 'POST', body: '{"name":"fixture"}' })).resolves.toMatchObject({ offlineQueued: true });
     online = true;
+  }
+
+  function ack(status = 200) {
+    return (_url: string, options: RequestInit) => Promise.resolve(new Response(status === 204 ? null : '{}', {
+      status,
+      headers: { 'Idempotency-Key': new Headers(options.headers).get('Idempotency-Key')! },
+    }));
   }
 
   it('retains rejected writes, continues applying valid writes, and supports explicit retry and discard', async () => {
@@ -46,9 +57,9 @@ describe('RabbitTree API acknowledgements', () => {
     await queueWrite('/health');
     const first = getOfflineQueue()[0]!;
     fetchMock.mockResolvedValueOnce(json({ error: 'Date no longer valid' }, 422));
-    fetchMock.mockResolvedValueOnce(json({ id: 'saved-fixture' }));
+    fetchMock.mockImplementationOnce(ack());
     await expect(flushOfflineQueue()).resolves.toEqual({ synced: 1, remaining: 1 });
-    expect(getOfflineQueue()).toEqual([{ ...first, failure: 'The server rejected the saved values.' }]);
+    expect(getOfflineQueue()).toEqual([{ ...first, attempted: true, failure: 'The server rejected the saved values.' }]);
     const requestCount = fetchMock.mock.calls.length;
     await expect(flushOfflineQueue()).resolves.toEqual({ synced: 0, remaining: 1 });
     expect(fetchMock).toHaveBeenCalledTimes(requestCount);
@@ -68,12 +79,12 @@ describe('RabbitTree API acknowledgements', () => {
     expect(a).toBe(b);
     await expect(a).resolves.toEqual({ synced: 0, remaining: 2 });
     expect(getOfflineQueue().every((write) => !write.failure)).toBe(true);
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    fetchMock.mockResolvedValueOnce(json({ ok: true }));
+    fetchMock.mockImplementationOnce(ack(204));
+    fetchMock.mockImplementationOnce(ack());
     await expect(flushOfflineQueue()).resolves.toEqual({ synced: 2, remaining: 0 });
   });
 
-  it('reports unexpected successful HTML without poisoning cached reads or requeuing writes', async () => {
+  it('reports unexpected successful HTML without poisoning cached reads or falsely acknowledging writes', async () => {
     const message = vi.fn();
     const unsubscribe = subscribeApiResponseErrors(message);
     try {
@@ -86,12 +97,48 @@ describe('RabbitTree API acknowledgements', () => {
       await expect(apiFetch('/tasks')).resolves.toEqual([{ id: 'cached' }]);
       fetchMock.mockResolvedValueOnce(new Response('not JSON'));
       await expect(apiFetch('/tasks', { method: 'POST', body: '{}' })).rejects.toBeInstanceOf(ApiResponseError);
-      expect(getOfflineQueue()).toEqual([]);
+      expect(getOfflineQueue()[0]?.failure).toContain('did not confirm');
       fetchMock.mockResolvedValueOnce(new Response('<html>Unavailable</html>', { status: 503 }));
       await expect(apiFetch('/tasks')).rejects.toMatchObject({ status: 503 });
     } finally {
       unsubscribe();
     }
+  });
+
+  it('retransmits the original key after the first response is lost and confirms the saved change', async () => {
+    let firstKey: string | null = null;
+    fetchMock.mockImplementationOnce((_url, options: RequestInit) => {
+      firstKey = new Headers(options.headers).get('Idempotency-Key');
+      expect(getOfflineQueue()[0]?.id).toBe(firstKey);
+      return Promise.reject(new TypeError('Connection was interrupted'));
+    });
+    await expect(apiFetch('/tasks', { method: 'POST', body: '{}' })).resolves.toMatchObject({ offlineQueued: true });
+    expect(getOfflineQueue()[0]?.id).toBe(firstKey);
+    fetchMock.mockImplementationOnce(ack());
+    await expect(flushOfflineQueue()).resolves.toEqual({ synced: 1, remaining: 0 });
+    expect(new Headers(fetchMock.mock.calls[1][1].headers).get('Idempotency-Key')).toBe(firstKey);
+    expect(getOfflineSavedWrites()[0]).toMatchObject({ id: firstKey, body: null, label: 'Add task' });
+  });
+
+  it('keeps account queues apart and never sends an offline write under another account', async () => {
+    await queueWrite('/tasks');
+    const id = getOfflineQueue()[0].id;
+    localStorage.setItem('rabbittree_offline_queue_v1', JSON.stringify([{ id: 'legacy', path: '/tasks' }]));
+    setToken('second-session');
+    expect(getOfflineQueue()).toHaveLength(0);
+    setOfflineAccount('second-account');
+    expect(await flushOfflineQueue()).toEqual({ synced: 0, remaining: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    setToken('reconnected-original-session');
+    setOfflineAccount('test-account');
+    expect(getOfflineQueue().map((write) => write.id)).toEqual([id]);
+    expect(localStorage.getItem('rabbittree_offline_queue_v1')).toContain('legacy');
+  });
+
+  it('does not report queued or contact the network when storage is unavailable', async () => {
+    localStorage.setItem = () => { throw new Error('Storage is full'); };
+    await expect(apiFetch('/tasks', { method: 'POST', body: '{}' })).rejects.toThrow('Could not save this change on this device');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not acknowledge a queued write when the server returns an HTML page', async () => {
