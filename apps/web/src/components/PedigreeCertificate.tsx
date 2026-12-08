@@ -17,6 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_CERTIFICATE_LAYOUT,
+  DEFAULT_CERTIFICATE_THEME,
+  isPedigreeLayoutStyle,
+  isPedigreeThemeId,
   formatSexLabel,
   formatWeight,
   getPedigreeTheme,
@@ -47,6 +51,8 @@ interface RabbitryHeaderInfo {
   phone?: string;
   website?: string;
   avatarUrl?: string | null;
+  certificateLayoutStyle?: PedigreeLayoutStyle;
+  certificateThemeId?: PedigreeThemeId;
 }
 
 interface SoldToInfo {
@@ -522,14 +528,17 @@ export function PedigreeCertificate({
   onBeforePrint,
 }: PedigreeCertificateProps) {
   const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree pedigree certificate');
-  const [layoutStyle, setLayoutStyle] = useState<PedigreeLayoutStyle>(() => {
-    const saved = localStorage.getItem('rabbittree_pedigree_layout') as PedigreeLayoutStyle | null;
-    return saved === 'modern_banner' || saved === 'classic_sheet' ? saved : 'classic_sheet';
-  });
-  const [themeId, setThemeId] = useState<PedigreeThemeId>(() => {
-    const saved = localStorage.getItem('rabbittree_pedigree_theme') as PedigreeThemeId | null;
-    return saved && PEDIGREE_THEMES.some((t) => t.id === saved) ? saved : 'sage_rose_classic';
-  });
+  const [exportOverrides, setExportOverrides] = useState<{
+    rabbitId: string; layout?: PedigreeLayoutStyle; theme?: PedigreeThemeId;
+  } | null>(null);
+  const overrides = exportOverrides?.rabbitId === rabbit.id ? exportOverrides : null;
+  const defaultLayout = isPedigreeLayoutStyle(rabbitry?.certificateLayoutStyle)
+    ? rabbitry.certificateLayoutStyle : DEFAULT_CERTIFICATE_LAYOUT;
+  const defaultTheme = isPedigreeThemeId(rabbitry?.certificateThemeId)
+    ? rabbitry.certificateThemeId : DEFAULT_CERTIFICATE_THEME;
+  const layoutStyle = overrides?.layout ?? defaultLayout;
+  const themeId = overrides?.theme ?? defaultTheme;
+  const hasOverride = layoutStyle !== defaultLayout || themeId !== defaultTheme;
   const [themeCategory, setThemeCategory] = useState<'all' | PedigreeThemeCategory>('all');
   const [customEmblems, setCustomEmblems] = useState<CustomEmblemItem[]>(() => {
     try {
@@ -633,13 +642,11 @@ export function PedigreeCertificate({
       : customEmblems[0]?.dataUrl) || defaultLogoUrl;
 
   function selectLayout(next: PedigreeLayoutStyle) {
-    setLayoutStyle(next);
-    localStorage.setItem('rabbittree_pedigree_layout', next);
+    setExportOverrides({ ...overrides, rabbitId: rabbit.id, layout: next === defaultLayout ? undefined : next });
   }
 
   function selectTheme(id: PedigreeThemeId) {
-    setThemeId(id);
-    localStorage.setItem('rabbittree_pedigree_theme', id);
+    setExportOverrides({ ...overrides, rabbitId: rabbit.id, theme: id === defaultTheme ? undefined : id });
   }
 
   function persistPlacedEmblems(next: PlacedEmblem[]) {
@@ -1092,6 +1099,7 @@ export function PedigreeCertificate({
               <button
                 type="button"
                 onClick={() => selectLayout('classic_sheet')}
+                aria-pressed={layoutStyle === 'classic_sheet'}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition ${
                   layoutStyle === 'classic_sheet' ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
                 }`}
@@ -1101,6 +1109,7 @@ export function PedigreeCertificate({
               <button
                 type="button"
                 onClick={() => selectLayout('modern_banner')}
+                aria-pressed={layoutStyle === 'modern_banner'}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition ${
                   layoutStyle === 'modern_banner' ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
                 }`}
@@ -1131,6 +1140,19 @@ export function PedigreeCertificate({
 
         {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
         {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-stone-600">
+          <p>{readOnly
+            ? 'Style changes apply only to this preview and exports from it.'
+            : 'Style changes apply only to this preview and exports from it. Set defaults for all devices in Workspace Settings.'}</p>
+          <button
+            type="button"
+            onClick={() => setExportOverrides(null)}
+            disabled={!hasOverride}
+            className="rounded-lg border border-stone-300 px-2.5 py-1 font-semibold text-[#1B4332] disabled:opacity-50"
+          >
+            {readOnly ? 'Reset preview style' : 'Use workspace defaults'}
+          </button>
+        </div>
 
         {/* Compact Numbered Pedigree Designs Picker (1..29) */}
         <div className="space-y-2">
@@ -1181,6 +1203,8 @@ export function PedigreeCertificate({
                   key={t.id}
                   type="button"
                   onClick={() => selectTheme(t.id)}
+                  aria-label={t.name}
+                  aria-pressed={active}
                   title={`#${t.number} ${t.name} — ${t.tagline}`}
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
                     active

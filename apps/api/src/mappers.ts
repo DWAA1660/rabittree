@@ -1,3 +1,4 @@
+import { DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME, isPedigreeLayoutStyle, isPedigreeThemeId } from '@rabbittree/shared';
 import type {
   BreedChainTemplate,
   Contact,
@@ -38,6 +39,8 @@ export function mapSettings(row: any): RabbitrySettings {
     bio: row.bio,
     avatarUrl: row.avatar_url || null,
     coverUrl: row.cover_url || null,
+    certificateLayoutStyle: isPedigreeLayoutStyle(row.certificate_layout_style) ? row.certificate_layout_style : DEFAULT_CERTIFICATE_LAYOUT,
+    certificateThemeId: isPedigreeThemeId(row.certificate_theme_id) ? row.certificate_theme_id : DEFAULT_CERTIFICATE_THEME,
     weightUnit: row.weight_unit,
     currency: row.currency,
     timeZone: row.time_zone || null,
@@ -150,6 +153,7 @@ export function mapKit(row: any): Kit {
   return {
     id: row.id,
     litterId: row.litter_id,
+    biologicalLitterId: row.biological_litter_id || row.litter_id,
     userId: row.user_id,
     name: row.name,
     tattoo: row.tattoo,

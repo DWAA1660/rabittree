@@ -1,3 +1,4 @@
+import { publicShowPath } from '../lib/publicShow';
 import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -124,6 +125,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [breedPickerVal, setBreedPickerVal] = useState('');
   const [postForm, setPostForm] = useState({
     title: '',
+    publiclyListed: false,
+    cancelled: false,
     clubName: '',
     showTypes: ['arba_all_breed'] as UpcomingShowType[],
     startDate: localDateKey(undefined, settings?.timeZone ?? undefined),
@@ -242,6 +245,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
     setShowPhotoPreview(null);
     setPostForm({
       title: '',
+      publiclyListed: false,
+      cancelled: false,
       clubName: '',
       showTypes: ['arba_all_breed'],
       startDate: today,
@@ -276,6 +281,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
     setShowPhotoPreview(sh.photoUrl ? apiUrl(sh.photoUrl) : null);
     setPostForm({
       title: sh.title,
+      publiclyListed: Boolean(sh.publiclyListed),
+      cancelled: Boolean(sh.cancelled),
       clubName: sh.clubName,
       showTypes: sh.showTypes?.length ? sh.showTypes : [sh.showType],
       startDate: sh.startDate,
@@ -330,6 +337,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
     const finalLon = postForm.lon ?? postForm.cityLon;
     const payload = {
       title: postForm.title.trim(),
+      publiclyListed: postForm.publiclyListed,
+      cancelled: postForm.cancelled,
       clubName: postForm.clubName.trim(),
       showType: postForm.showTypes[0] || 'arba_all_breed',
       showTypes: postForm.showTypes,
@@ -847,6 +856,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                       {/* Title & Club */}
                       <div>
                         <h3 className="font-bold text-base text-[#1C241E] leading-snug">{sh.title}</h3>
+                        {sh.cancelled && <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-900">Cancelled</span>}
+                        {sh.publiclyListed && <Link to={publicShowPath(sh.id)} className="block text-xs font-semibold text-[#1B4332] underline">Open shareable show page<span className="sr-only">: {sh.title}</span></Link>}
                         {sh.clubName && <div className="text-xs font-semibold text-[#1B4332]">{sh.clubName}</div>}
                       </div>
 
@@ -970,6 +981,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
+                          disabled={sh.cancelled && sh.myRsvp !== 'going'}
                           onClick={() => handleRsvp(sh.id, sh.myRsvp === 'going' ? 'none' : 'going')}
                           className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition ${
                             sh.myRsvp === 'going'
@@ -982,6 +994,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                         </button>
                         <button
                           type="button"
+                          disabled={sh.cancelled && sh.myRsvp !== 'interested'}
                           onClick={() => handleRsvp(sh.id, sh.myRsvp === 'interested' ? 'none' : 'interested')}
                           className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition ${
                             sh.myRsvp === 'interested'
@@ -1779,6 +1792,31 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
 
+              <fieldset className="space-y-2 rounded-xl border border-stone-200 p-3">
+                <legend className="px-1 text-xs font-bold text-stone-700">Show visibility and status</legend>
+                <label className="flex items-center gap-2 text-sm font-semibold">
+                  <input type="checkbox" checked={postForm.publiclyListed}
+                    onChange={(event) => {
+                      const publiclyListed = event.currentTarget.checked;
+                      setPostForm((form) => ({ ...form, publiclyListed }));
+                    }} />
+                  Enable a public share link
+                </label>
+                <p className="text-xs text-stone-600">
+                  Anyone with the link can see the title, club, schedule, venue address, deadline and cancellation status. Notes, contact details, entries and RSVPs aren’t shared on that page.
+                </p>
+                {editingUpcomingId && (
+                  <label className="flex items-center gap-2 text-sm font-semibold">
+                    <input type="checkbox" checked={postForm.cancelled}
+                      onChange={(event) => {
+                        const cancelled = event.currentTarget.checked;
+                        setPostForm((form) => ({ ...form, cancelled }));
+                      }} />
+                    Mark show cancelled (closes new RSVPs)
+                  </label>
+                )}
+              </fieldset>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1791,7 +1829,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   type="submit"
                   className="px-5 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
                 >
-                  {editingUpcomingId ? 'Save Changes' : 'Publish Upcoming Show'}
+                  {editingUpcomingId ? 'Save Changes' : postForm.publiclyListed ? 'Publish Public Show' : 'Post to Community'}
                 </button>
               </div>
             </form>

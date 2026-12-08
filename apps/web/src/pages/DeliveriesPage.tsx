@@ -1,3 +1,4 @@
+import { followDialogViewport } from '../lib/dialogViewport';
 import { usePrintPage } from '../lib/printPage';
 import { TransportWorkSummary } from '../components/TransportWorkSummary';
 import { groupManagedRoutes, managedRouteGroups, requiresDriverDecision, transportView } from '../lib/transportWorkspace';
@@ -99,8 +100,10 @@ function TransportDialog({ title, description, children, onClose }: {
   const headingId = React.useId();
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
-    return () => element?.close();
+    if (!element) return;
+    if (!element.open) element.showModal();
+    const detach = followDialogViewport(element);
+    return () => { detach(); element.close(); };
   }, []);
 
   return (

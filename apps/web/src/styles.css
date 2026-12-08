@@ -307,10 +307,22 @@ body { background: var(--paper); color: var(--ink); }
 .transport-type-label { font-size: .72rem; color: #496b53; font-weight: 700; overflow-wrap: anywhere; }
 .transport-dialog {
   inset: 0; margin: auto; width: min(670px, calc(100% - 28px)); max-width: none;
-  max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain;
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 86px 16px;
   border-radius: 17px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 75px #112d2350;
 }
 .transport-dialog::backdrop { background: #10251eb0; }
+.transport-dialog[data-visible-viewport="true"] {
+  position: fixed; inset-block: calc(var(--dialog-visible-top) + max(6px, env(safe-area-inset-top, 0px))) auto;
+  margin-block: 0;
+  max-height: calc(var(--dialog-visible-height) - max(6px, env(safe-area-inset-top, 0px)) - 8px);
+  scroll-padding-block-start: 48px;
+}
+.transport-dialog[data-visible-viewport="true"] .transport-dialog-heading { padding-block: 6px; }
+.transport-dialog[data-visible-viewport="true"] .transport-dialog-heading h2 { font-size: 1.25rem; }
+.transport-dialog[data-visible-viewport="true"] .transport-dialog-heading p { display: none; }
+.transport-dialog .transport-form-actions { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
 .transport-dialog-inner { min-width: 0; }
 .transport-dialog-heading { position: sticky; top: 0; z-index: 45; display: flex; justify-content: space-between; align-items: start; gap: 8px; padding: 15px 22px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .transport-dialog-heading h2 { font: 500 clamp(1.6rem, 3vw, 2rem)/1.1 var(--display-font); letter-spacing: -.035em; }
@@ -353,7 +365,7 @@ body { background: var(--paper); color: var(--ink); }
   .transport-tabs > button { flex: 1; gap: 4px; font-size: .73rem; padding-inline: 4px; }
   .transport-tabs > button svg { width: 14px; }
   .transport-handoff { padding: 12px; }
-  .transport-dialog { width: calc(100% - 16px); max-height: calc(100dvh - 22px); }
+  .transport-dialog { width: calc(100% - 16px); max-height: calc(100dvh - 22px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
   .transport-dialog-heading { padding: 12px 13px; }
   .transport-form { padding: 12px 13px; }
   .transport-choice { padding: 8px; gap: 6px; }

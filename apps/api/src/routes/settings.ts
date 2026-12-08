@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
-import { addDays, DEFAULT_BREED_CHAINS, localDateKey } from '@rabbittree/shared';
+import { addDays, DEFAULT_BREED_CHAINS, isPedigreeLayoutStyle, isPedigreeThemeId, localDateKey } from '@rabbittree/shared';
 import type { DB } from '../db.js';
 import { config } from '../config.js';
 import { newId, newToken, requireAuth, slugify, type AuthRequest } from '../auth.js';
@@ -53,6 +53,10 @@ const BACKUP_TABLES = {
   kits: {
     table: 'kits', prefix: 'kit', owner: true,
     fields: 'name tattoo sex variety genotype status current_weight_grams live_weight_grams dressed_weight_grams sale_price_cents notes created_at updated_at',
+  },
+  kitFosterMoves: {
+    table: 'kit_foster_moves', prefix: 'fmove', owner: true,
+    fields: 'source_code destination_code kit_name fostered_on notes created_at',
   },
   kitWeightLogs: {
     table: 'kit_weight_logs', prefix: 'kwt', owner: false,
@@ -109,14 +113,15 @@ function isSeedTemplate(row: BackupRow) {
 
 const linkFields: Partial<Record<BackupSection, string>> = {
   rabbits: 'sire_id dam_id litter_id', rabbitPhotos: 'rabbit_id', litters: 'sire_id dam_id chain_template_id',
-  weightLogs: 'rabbit_id', kits: 'litter_id promoted_rabbit_id', kitWeightLogs: 'kit_id',
+  weightLogs: 'rabbit_id', kits: 'litter_id biological_litter_id promoted_rabbit_id', kitWeightLogs: 'kit_id',
+  kitFosterMoves: 'kit_id source_litter_id destination_litter_id',
   tasks: 'rabbit_id litter_id health_record_id', healthRecords: 'rabbit_id', showRecords: 'rabbit_id',
   transactions: 'rabbit_id litter_id contact_id health_record_id',
 };
 
 const conflictFields: Record<BackupSection, string[]> = {
   rabbits: ['tattoo', 'registration_number'], rabbitPhotos: [], litters: ['code'], weightLogs: [], kits: [],
-  kitWeightLogs: [], breedChainTemplates: ['name'], tasks: [], healthRecords: [], showRecords: [],
+  kitFosterMoves: [], kitWeightLogs: [], breedChainTemplates: ['name'], tasks: [], healthRecords: [], showRecords: [],
   contacts: ['email'], transactions: ['type', 'category', 'date', 'amount_cents', 'description'],
 };
 
@@ -163,6 +168,17 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreM
     const zone = resolveTimeZone(backup.settings.time_zone);
     if (zone === undefined) throw new InvalidBackup('Invalid workspace time zone');
     settings.time_zone = zone;
+  }
+  if (isBackupRow(backup.settings)) {
+    const { certificate_layout_style: layout, certificate_theme_id: theme } = backup.settings;
+    if (layout !== undefined) {
+      if (!isPedigreeLayoutStyle(layout)) throw new InvalidBackup('Invalid default certificate layout');
+      settings.certificate_layout_style = layout;
+    }
+    if (theme !== undefined) {
+      if (!isPedigreeThemeId(theme)) throw new InvalidBackup('Invalid default certificate theme');
+      settings.certificate_theme_id = theme;
+    }
   }
 
   const media = prepareBackupMedia(config.uploadsDir, backup.media, mediaReferences(
@@ -308,7 +324,18 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreM
 
     for (const row of rows.get('weightLogs')!) insert('weightLogs', row, { rabbit_id: mapped('rabbits', row.rabbit_id, true) });
     for (const row of rows.get('kits')!) {
-      insert('kits', row, { litter_id: mapped('litters', row.litter_id, true), promoted_rabbit_id: mapped('rabbits', row.promoted_rabbit_id) });
+      insert('kits', row, {
+        litter_id: mapped('litters', row.litter_id, true),
+        biological_litter_id: mapped('litters', row.biological_litter_id, Boolean(row.biological_litter_id)),
+        promoted_rabbit_id: mapped('rabbits', row.promoted_rabbit_id),
+      });
+    }
+    for (const row of rows.get('kitFosterMoves')!) {
+      insert('kitFosterMoves', row, {
+        kit_id: mapped('kits', row.kit_id),
+        source_litter_id: mapped('litters', row.source_litter_id),
+        destination_litter_id: mapped('litters', row.destination_litter_id),
+      });
     }
     for (const row of rows.get('kitWeightLogs')!) insert('kitWeightLogs', row, { kit_id: mapped('kits', row.kit_id, true) });
     for (const section of ['healthRecords', 'showRecords'] as const) {
@@ -483,6 +510,15 @@ export function createSettingsRouter(db: DB): Router {
         ? body.speciesMode
         : (current.species_mode || 'rabbits');
 
+    if (body.certificateLayoutStyle !== undefined && !isPedigreeLayoutStyle(body.certificateLayoutStyle)) {
+      res.status(400).json({ error: 'Choose a supported default certificate layout.' });
+      return;
+    }
+    if (body.certificateThemeId !== undefined && !isPedigreeThemeId(body.certificateThemeId)) {
+      res.status(400).json({ error: 'Choose a supported default certificate theme.' });
+      return;
+    }
+
     const nextTimeZone = body.timeZone === undefined ? current.time_zone : resolveTimeZone(body.timeZone);
     if (nextTimeZone === undefined && body.timeZone !== undefined) {
       res.status(400).json({ error: 'Enter a valid time zone such as America/Denver, or leave it blank to use your device.' });
@@ -494,7 +530,8 @@ export function createSettingsRouter(db: DB): Router {
         name = ?, slug = ?, species_mode = ?, prefix = ?, arba_number = ?, owner_name = ?,
         email = ?, phone = ?, location = ?, location_lat = ?, location_lon = ?,
         max_route_meet_miles = ?, website = ?, bio = ?,
-        weight_unit = ?, currency = ?, time_zone = ?, public_profile_enabled = ?, updated_at = ?
+        weight_unit = ?, currency = ?, time_zone = ?, public_profile_enabled = ?, updated_at = ?,
+        certificate_layout_style = ?, certificate_theme_id = ?
       WHERE user_id = ?
     `).run(
       body.name ?? current.name,
@@ -516,6 +553,8 @@ export function createSettingsRouter(db: DB): Router {
       nextTimeZone ?? null,
       body.publicProfileEnabled === undefined ? current.public_profile_enabled : body.publicProfileEnabled ? 1 : 0,
       now,
+      body.certificateLayoutStyle ?? current.certificate_layout_style,
+      body.certificateThemeId ?? current.certificate_theme_id,
       req.userId
     );
 
@@ -676,6 +715,7 @@ export function createSettingsRouter(db: DB): Router {
       weightLogs: db.prepare('SELECT w.* FROM weight_logs w JOIN rabbits r ON r.id = w.rabbit_id WHERE r.user_id = ?').all(uid),
       litters: db.prepare('SELECT * FROM litters WHERE user_id = ?').all(uid),
       kits: db.prepare('SELECT * FROM kits WHERE user_id = ?').all(uid),
+      kitFosterMoves: db.prepare('SELECT * FROM kit_foster_moves WHERE user_id = ?').all(uid),
       kitWeightLogs: db.prepare('SELECT w.* FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id WHERE k.user_id = ?').all(uid),
       breedChainTemplates: db.prepare('SELECT * FROM breed_chain_templates WHERE user_id = ?').all(uid),
       tasks: db.prepare('SELECT * FROM tasks WHERE user_id = ?').all(uid),

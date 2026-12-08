@@ -1,3 +1,4 @@
+import { installCommunityModeration } from '../communityModeration.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
@@ -26,7 +27,7 @@ const VALID_POST_TYPES: CommunityPostType[] = [
   'transport',
 ];
 
-function hydratePosts(db: DB, rows: any[], viewerUserId: string | null): CommunityPost[] {
+function hydratePosts(db: DB, rows: any[], viewerUserId: string | null, hidden = new Set<string>()): CommunityPost[] {
   if (rows.length === 0) return [];
 
   const getComments = db.prepare(`
@@ -43,7 +44,7 @@ function hydratePosts(db: DB, rows: any[], viewerUserId: string | null): Communi
   `);
 
   return rows.map((row) => {
-    const comments: PostComment[] = getComments.all(row.id).map((c: any) => ({
+    const comments: PostComment[] = getComments.all(row.id).filter((c) => !hidden.has(c.user_id)).map((c: any) => ({
       id: c.id,
       postId: c.post_id,
       userId: c.user_id,
@@ -99,6 +100,7 @@ function hydratePosts(db: DB, rows: any[], viewerUserId: string | null): Communi
 export function createCommunityRouter(db: DB): Router {
   const router = Router();
   router.use(requireAuth);
+  const safety = installCommunityModeration(router, db);
 
   fs.mkdirSync(config.uploadsDir, { recursive: true });
   const upload = multer({
@@ -165,8 +167,13 @@ export function createCommunityRouter(db: DB): Router {
     const breed = String(req.query.breed || '').trim();
     const q = String(req.query.q || '').trim();
 
-    const conditions: string[] = ['1 = 1'];
-    const params: any[] = [uid, uid];
+    const hidden = safety.hiddenUsers(uid);
+    const conditions: string[] = [`NOT EXISTS (
+      SELECT 1 FROM community_safety_preferences sp
+      WHERE (sp.user_id = ? AND sp.target_user_id = p.user_id)
+         OR (sp.target_user_id = ? AND sp.user_id = p.user_id AND sp.blocked = 1)
+    )`];
+    const params: any[] = [uid, uid, uid, uid];
 
     if (tab === 'mine') {
       conditions.push('p.user_id = ?');
@@ -210,7 +217,7 @@ export function createCommunityRouter(db: DB): Router {
       LIMIT 80
     `).all(...params);
 
-    res.json(hydratePosts(db, rows, uid));
+    res.json(hydratePosts(db, rows, uid, hidden));
   });
 
   // Create a post (multipart/form-data with optional photo OR JSON)
@@ -326,8 +333,8 @@ export function createCommunityRouter(db: DB): Router {
   router.post('/community/posts/:id/like', (req: AuthRequest, res) => {
     const uid = req.userId!;
     const postId = String(req.params.id);
-    const exists = db.prepare('SELECT id FROM community_posts WHERE id = ?').get(postId);
-    if (!exists) {
+    const exists = db.prepare('SELECT user_id FROM community_posts WHERE id = ?').get(postId);
+    if (!exists || safety.blocks(uid, exists.user_id)) {
       res.status(404).json({ error: 'Post not found' });
       return;
     }
@@ -358,8 +365,8 @@ export function createCommunityRouter(db: DB): Router {
       res.status(400).json({ error: 'Comment cannot be empty' });
       return;
     }
-    const post = db.prepare('SELECT id FROM community_posts WHERE id = ?').get(postId);
-    if (!post) {
+    const post = db.prepare('SELECT user_id FROM community_posts WHERE id = ?').get(postId);
+    if (!post || safety.blocks(uid, post.user_id)) {
       res.status(404).json({ error: 'Post not found' });
       return;
     }
@@ -469,7 +476,7 @@ export function createCommunityRouter(db: DB): Router {
       return;
     }
     const target = db.prepare('SELECT user_id FROM rabbitry_settings WHERE user_id = ?').get(targetId);
-    if (!target) {
+    if (!target || safety.blocks(uid, targetId)) {
       res.status(404).json({ error: 'Rabbitry not found' });
       return;
     }
@@ -531,6 +538,7 @@ export function createCommunityRouter(db: DB): Router {
     const uid = req.userId!;
     const readThrough = new Date().toISOString();
     const items: NotificationItem[] = [];
+    const hidden = safety.hiddenUsers(uid);
 
     // 1. Direct message threads (unread + recent incoming messages)
     const incomingMsgs = db.prepare(`
@@ -548,6 +556,7 @@ export function createCommunityRouter(db: DB): Router {
     let dmUnreadCount = 0;
 
     for (const m of incomingMsgs) {
+      if (hidden.has(m.sender_user_id)) continue;
       const isUnread = !m.read_at;
       if (isUnread) dmUnreadCount += 1;
       const existing = bySender.get(m.sender_user_id);
@@ -723,14 +732,17 @@ export function createCommunityRouter(db: DB): Router {
       ORDER BY created_at DESC
     `).all(uid, uid) as any[];
 
+    const hiddenForAlerts = safety.hiddenUsers(uid);
+    const blocked = new Set(safety.blockedPairs.all(uid, uid).map((row) => String(row.id)));
     const threadMap = new Map<
       string,
       { lastMessage: string; lastMessageAt: string; unreadCount: number; latestRabbitId: string | null }
     >();
     for (const m of allMsgs) {
       const otherId = m.sender_user_id === uid ? m.recipient_user_id : m.sender_user_id;
+      if (blocked.has(otherId)) continue;
       const existing = threadMap.get(otherId);
-      const isUnread = m.recipient_user_id === uid && !m.read_at ? 1 : 0;
+      const isUnread = m.recipient_user_id === uid && !m.read_at && !hiddenForAlerts.has(otherId) ? 1 : 0;
       if (!existing) {
         threadMap.set(otherId, {
           lastMessage: m.body,
@@ -840,6 +852,7 @@ export function createCommunityRouter(db: DB): Router {
       .get(otherId) as any;
 
     res.json({
+      communicationBlocked: safety.blocks(uid, otherId),
       partner: partner
         ? {
             userId: partner.user_id,
@@ -871,8 +884,8 @@ export function createCommunityRouter(db: DB): Router {
     }
 
     const recipient = db.prepare('SELECT user_id FROM rabbitry_settings WHERE user_id = ?').get(recipientUserId);
-    if (!recipient) {
-      res.status(404).json({ error: 'Recipient rabbitry not found' });
+    if (!recipient || safety.blocks(uid, recipientUserId)) {
+      res.status(404).json({ error: 'This conversation is unavailable' });
       return;
     }
 

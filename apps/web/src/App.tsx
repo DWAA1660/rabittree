@@ -28,6 +28,7 @@ const ReportsPage = lazy(() => import('./pages/ReportsPage').then((module) => ({
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 const PublicPedigreePage = lazy(() => import('./pages/PublicPedigreePage').then((module) => ({ default: module.PublicPedigreePage })));
 const PublicRabbitryPage = lazy(() => import('./pages/PublicRabbitryPage').then((module) => ({ default: module.PublicRabbitryPage })));
+const PublicShowPage = lazy(() => import('./pages/PublicShowPage').then((module) => ({ default: module.PublicShowPage })));
 const PublicRoutePage = lazy(() => import('./pages/PublicRoutePage').then((module) => ({ default: module.PublicRoutePage })));
 const TransferClaimPage = lazy(() => import('./pages/TransferClaimPage').then((module) => ({ default: module.TransferClaimPage })));
 
@@ -78,6 +79,7 @@ export function App() {
           <Route path="/r/:slug" element={<SharedLinkPage page={PublicRabbitryPage} />} />
           <Route path="/rt/:rtNumber" element={<SharedLinkPage page={PublicRabbitryPage} />} />
           <Route path="/transfer/:token" element={<SharedLinkPage page={TransferClaimPage} />} />
+          <Route path="/shows/:showId" element={<SharedLinkPage page={PublicShowPage} />} />
 
           <Route element={<WorkspaceRoute />}>
             <Route path="/" element={<DashboardPage />} />

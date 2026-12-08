@@ -2,7 +2,10 @@ import { WorkspaceStartPreference } from '../components/WorkspaceStartPreference
 import { publicCalendarUrl, publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useState } from 'react';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
-import type { RabbitrySettings, SpeciesMode } from '@rabbittree/shared';
+import {
+  DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME, isPedigreeLayoutStyle, isPedigreeThemeId,
+  PEDIGREE_LAYOUT_OPTIONS, PEDIGREE_THEMES, type RabbitrySettings, type SpeciesMode,
+} from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
 import { nativeExport } from '../lib/fileExport';
 import { useAuth } from '../context/AuthContext';
@@ -404,6 +407,39 @@ export function SettingsPage() {
           </datalist>
           <p id="workspace-time-zone-help" className="mt-1 text-xs text-stone-600">Set your barn’s time zone (for example America/Denver) to keep dates consistent when traveling.</p>
         </div>
+
+        <fieldset className="space-y-2 rounded-xl border border-stone-200 p-3">
+          <legend className="px-1 text-sm font-bold text-[#1C241E]">Pedigree certificate defaults</legend>
+          <p className="text-xs text-stone-600">These choices follow your workspace across devices. You can still change the style for a single print or export in the certificate preview.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs font-semibold text-stone-700">
+              <span>Default certificate layout</span>
+              <select
+                value={form.certificateLayoutStyle ?? DEFAULT_CERTIFICATE_LAYOUT}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isPedigreeLayoutStyle(value)) setForm({ ...form, certificateLayoutStyle: value });
+                }}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-base sm:text-sm"
+              >
+                {PEDIGREE_LAYOUT_OPTIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-semibold text-stone-700">
+              <span>Default certificate theme</span>
+              <select
+                value={form.certificateThemeId ?? DEFAULT_CERTIFICATE_THEME}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isPedigreeThemeId(value)) setForm({ ...form, certificateThemeId: value });
+                }}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-base sm:text-sm"
+              >
+                {PEDIGREE_THEMES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+          </div>
+        </fieldset>
 
         <div>
           <label className="block text-xs font-semibold text-stone-700 mb-1">Public Rabbitry Bio</label>

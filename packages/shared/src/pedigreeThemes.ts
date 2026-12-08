@@ -54,6 +54,18 @@ export type PedigreeDrawingStyle =
 
 export type PedigreeLayoutStyle = 'classic_sheet' | 'modern_banner';
 
+export const DEFAULT_CERTIFICATE_LAYOUT: PedigreeLayoutStyle = 'classic_sheet';
+export const DEFAULT_CERTIFICATE_THEME: PedigreeThemeId = 'sage_rose_classic';
+
+export const PEDIGREE_LAYOUT_OPTIONS = [
+  { id: 'classic_sheet', label: 'Classic ARBA Sheet' },
+  { id: 'modern_banner', label: 'Modern Tree' },
+] as const;
+
+export function isPedigreeLayoutStyle(value: unknown): value is PedigreeLayoutStyle {
+  return PEDIGREE_LAYOUT_OPTIONS.some(({ id }) => id === value);
+}
+
 export type PedigreeEmblemId =
   | 'custom_logo'
   | 'mountain'
@@ -1203,6 +1215,10 @@ export const PEDIGREE_THEMES: PedigreeTheme[] = [
     footerBorder: '#E9D5FF',
   },
 ];
+
+export function isPedigreeThemeId(value: unknown): value is PedigreeThemeId {
+  return PEDIGREE_THEMES.some(({ id }) => id === value);
+}
 
 export function getPedigreeTheme(id?: string | null): PedigreeTheme {
   return PEDIGREE_THEMES.find((t) => t.id === id) || PEDIGREE_THEMES[0];

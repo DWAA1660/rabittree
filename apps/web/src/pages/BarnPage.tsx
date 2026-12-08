@@ -20,7 +20,7 @@ import {
   type InventoryCategory,
   type InventoryItem,
 } from '@rabbittree/shared';
-import { apiFetch } from '../lib/api';
+import { apiFetch, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 const CAGE_TYPE_LABELS: Record<CageType, string> = {
@@ -63,6 +63,18 @@ export function BarnPage() {
   // Inventory modal
   const [showInvModal, setShowInvModal] = useState(false);
   const [editingInvId, setEditingInvId] = useState<string | null>(null);
+  const [savingInventory, setSavingInventory] = useState(false);
+  const [inventoryReason, setInventoryReason] = useState('');
+  const [inventoryError, setInventoryError] = useState('');
+  const [inventoryNotice, setInventoryNotice] = useState('');
+  const [inventoryBusy, setInventoryBusy] = useState<Record<string, boolean>>({});
+  const [inventoryNow, setInventoryNow] = useState(Date.now);
+  useEffect(() => {
+    if (tab !== 'inventory') return;
+    setInventoryNow(Date.now());
+    const tick = window.setInterval(() => setInventoryNow(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [tab]);
   const [invForm, setInvForm] = useState({
     name: '',
     category: 'feed' as InventoryCategory,
@@ -153,6 +165,9 @@ export function BarnPage() {
   }
 
   function openEditInv(item: InventoryItem) {
+    setInventoryError('');
+    setInventoryNotice('');
+    setInventoryReason('');
     setEditingInvId(item.id);
     setInvForm({
       name: item.name,
@@ -167,8 +182,19 @@ export function BarnPage() {
     setShowInvModal(true);
   }
 
+  function applyInventoryItem(updated: InventoryItem) {
+    setInventory((items) => items.some((item) => item.id === updated.id)
+      ? items.map((item) => item.id === updated.id ? updated : item)
+      : [...items, updated]);
+    setInventoryNow(Date.now());
+  }
+
   async function saveInventory(e: React.FormEvent) {
     e.preventDefault();
+    if (savingInventory) return;
+    setSavingInventory(true);
+    setInventoryError('');
+    setInventoryNotice('');
     const payload = {
       name: invForm.name,
       category: invForm.category,
@@ -178,21 +204,53 @@ export function BarnPage() {
       unitCostCents: invForm.unitCostDollars ? Math.round(Number(invForm.unitCostDollars) * 100) : null,
       supplier: invForm.supplier,
       notes: invForm.notes,
+      adjustmentReason: editingInvId ? inventoryReason.trim() : undefined,
     };
-    if (editingInvId) {
-      await apiFetch(`/barn/inventory/${editingInvId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    } else {
-      await apiFetch('/barn/inventory', { method: 'POST', body: JSON.stringify(payload) });
+    try {
+      const result = await apiFetch<InventoryItem | OfflineQueuedResult>(
+        editingInvId ? `/barn/inventory/${editingInvId}` : '/barn/inventory',
+        { method: editingInvId ? 'PUT' : 'POST', body: JSON.stringify(payload) },
+      );
+      if (isOfflineQueued(result)) setInventoryNotice('Supply item changes queued for sync. Counts shown are the last confirmed quantities.');
+      else applyInventoryItem(result);
+      setEditingInvId(null);
+      setShowInvModal(false);
+      setInvForm({ name: '', category: 'feed', quantity: '3', unit: 'bags', reorderLevel: '2', unitCostDollars: '', supplier: '', notes: '' });
+    } catch (error) {
+      setInventoryError(error instanceof Error ? error.message : 'Could not save the supply item.');
+    } finally {
+      setSavingInventory(false);
     }
-    setEditingInvId(null);
-    setShowInvModal(false);
-    setInvForm({ name: '', category: 'feed', quantity: '3', unit: 'bags', reorderLevel: '2', unitCostDollars: '', supplier: '', notes: '' });
-    load();
   }
 
-  async function adjustQuantity(id: string, delta: number) {
-    await apiFetch(`/barn/inventory/${id}`, { method: 'PUT', body: JSON.stringify({ delta }) });
-    load();
+  async function changeInventoryQuantity(item: InventoryItem, change: { delta: number } | { undoAdjustmentId: string }) {
+    if (inventoryBusy[item.id]) return;
+    const undo = 'undoAdjustmentId' in change;
+    const controller = undo ? new AbortController() : undefined;
+    const timeout = controller && window.setTimeout(() => controller.abort(), 10_000);
+    setInventoryBusy((current) => ({ ...current, [item.id]: true }));
+    setInventoryError('');
+    setInventoryNotice('');
+    try {
+      // Undo is time-sensitive and must be attempted online, never queued for later.
+      const result = await apiFetch<InventoryItem | OfflineQueuedResult>(`/barn/inventory/${item.id}`, {
+        method: 'PUT', body: JSON.stringify(change), signal: controller?.signal,
+      });
+      if (isOfflineQueued(result)) setInventoryNotice(`${item.name}: adjustment queued for sync. The displayed quantity has not changed yet.`);
+      else {
+        applyInventoryItem(result);
+        if (undo) setInventoryNotice(`${item.name}: last adjustment undone.`);
+      }
+    } catch (error) {
+      if (undo) {
+        // Another device may have changed the count before undo reached the server.
+        void load().catch(() => {});
+      }
+      setInventoryError(error instanceof Error ? error.message : 'Could not update the inventory quantity.');
+    } finally {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      setInventoryBusy((current) => ({ ...current, [item.id]: false }));
+    }
   }
 
   async function deleteInventory(id: string) {
@@ -240,7 +298,11 @@ export function BarnPage() {
             <Grid className="w-4 h-4" /> + Add Cage
           </button>
           <button
-            onClick={() => { setEditingInvId(null); setShowInvModal(true); }}
+            onClick={() => {               setEditingInvId(null);
+              setInventoryError('');
+              setInventoryNotice('');
+              setInventoryReason('');
+              setShowInvModal(true); }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
           >
             <Plus className="w-4 h-4" /> Add Supply Item
@@ -432,6 +494,8 @@ export function BarnPage() {
       )}
 
       {/* TAB 2: INVENTORY */}
+      {tab === 'inventory' && !showInvModal && inventoryError && <p role="alert" className="text-sm text-red-700">{inventoryError}</p>}
+      {tab === 'inventory' && inventoryNotice && <p role="status" className="text-sm text-stone-700">{inventoryNotice}</p>}
       {tab === 'inventory' && (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {inventory.length === 0 ? (
@@ -441,9 +505,13 @@ export function BarnPage() {
           ) : (
             inventory.map((item) => {
               const isLow = item.quantity <= item.reorderLevel;
+              const history = item.recentAdjustments || [];
+              const [latest] = history;
+              const canUndo = latest?.undoUntil && Date.parse(latest.undoUntil) >= inventoryNow;
               return (
-                <div
+                <article
                   key={item.id}
+                  aria-labelledby={`inventory-${item.id}-name`}
                   className={`bg-white rounded-2xl border p-4 flex flex-col justify-between space-y-3 ${
                     isLow ? 'border-amber-400 bg-amber-50/30' : 'border-[#E5E2D8]'
                   }`}
@@ -461,7 +529,7 @@ export function BarnPage() {
                             </span>
                           )}
                         </div>
-                        <h3 className="font-bold text-sm text-[#1C241E] mt-1">{item.name}</h3>
+                        <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1">{item.name}</h3>
                       </div>
                       <div className="flex items-center gap-1">
                         <button onClick={() => openEditInv(item)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit item">
@@ -483,18 +551,20 @@ export function BarnPage() {
 
                   <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
                     <div className="text-lg font-extrabold text-[#1C241E]">
-                      {item.quantity} <span className="text-xs font-medium text-stone-500">{item.unit}</span>
+                      {item.quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })} <span className="text-xs font-medium text-stone-500">{item.unit}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <button
-                        onClick={() => adjustQuantity(item.id, -1)}
+                        onClick={() => changeInventoryQuantity(item, { delta: -1 })}
+                        disabled={item.quantity <= 0 || inventoryBusy[item.id]}
                         className="w-8 h-8 rounded-lg bg-stone-100 hover:bg-stone-200 flex items-center justify-center cursor-pointer"
                         title="Use 1"
                       >
                         <Minus className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => adjustQuantity(item.id, 1)}
+                        onClick={() => changeInventoryQuantity(item, { delta: 1 })}
+                        disabled={inventoryBusy[item.id]}
                         className="w-8 h-8 rounded-lg bg-[#1B4332] hover:bg-[#2D6A4F] text-white flex items-center justify-center cursor-pointer"
                         title="Restock +1"
                       >
@@ -502,7 +572,28 @@ export function BarnPage() {
                       </button>
                     </div>
                   </div>
-                </div>
+                  {canUndo && (
+                    <button type="button" disabled={inventoryBusy[item.id]}
+                      onClick={() => changeInventoryQuantity(item, { undoAdjustmentId: latest.id })}
+                      className="w-fit rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold">
+                      Undo last adjustment
+                    </button>
+                  )}
+                  {history.length > 0 && (
+                    <details>
+                      <summary className="cursor-pointer text-xs font-semibold">Recent adjustment history</summary>
+                      <ol className="mt-2 space-y-2 text-xs">
+                        {history.map((entry) => (
+                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2">
+                            <span className="font-semibold">{entry.delta > 0 ? '+' : ''}{entry.delta.toLocaleString(undefined, { maximumFractionDigits: 6 })} {entry.unit} · {entry.reason}</span>
+                            <br />
+                            <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: settings?.timeZone || undefined })}</time>
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  )}
+                </article>
               );
             })
           )}
@@ -591,10 +682,16 @@ export function BarnPage() {
                 </div>
               </div>
               <input placeholder="Supplier / Feed Store" value={invForm.supplier} onChange={(e) => setInvForm({ ...invForm, supplier: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              {editingInvId && (
+                <label className="grid gap-1 text-xs font-semibold">Quantity adjustment reason (optional)
+                  <input value={inventoryReason} maxLength={100} onChange={(event) => setInventoryReason(event.target.value)} className="rounded-xl border border-stone-300 px-3 py-2 text-sm" />
+                </label>
+              )}
+              {inventoryError && <p role="alert" className="text-sm text-red-700">{inventoryError}</p>}
               <textarea rows={2} placeholder="Storage location, batch notes..." value={invForm.notes} onChange={(e) => setInvForm({ ...invForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
               <div className="flex justify-end gap-2 pt-1">
                 <button type="button" onClick={() => setShowInvModal(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Item</button>
+                <button type="submit" disabled={savingInventory} className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer disabled:opacity-60">Save Item</button>
               </div>
             </form>
           </div>

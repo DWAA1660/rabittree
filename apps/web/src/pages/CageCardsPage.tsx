@@ -1,12 +1,17 @@
+import './CageCardsPage.css';
+import {
+  ALL_CAGE_SECTIONS, CARDS_PER_SHEET, UNASSIGNED_CAGE_SECTION, buildCageSections,
+  cageCardSelectionForQuery, cageCardSheets, filterCageCards, sectionOf,
+} from '../lib/cageCardSelection';
 import { usePrintPage } from '../lib/printPage';
 import { publicUrl } from '../lib/publicUrl';
 import { CameraSession } from '../lib/cameraSession';
 import { cameraMessage, cameraProblem, decodeCageQrPhoto } from '../lib/cageQr';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Camera, ImagePlus, Printer, QrCode, Search, X } from 'lucide-react';
-import { formatWeight, type Rabbit } from '@rabbittree/shared';
+import { formatWeight, type BarnCage, type Rabbit } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -21,9 +26,19 @@ export function CageCardsPage() {
   const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree cage cards');
   const { settings } = useAuth();
   const navigate = useNavigate();
+  const { search } = useLocation();
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
+  const [herdError, setHerdError] = useState('');
+  const [cardsLoading, setCardsLoading] = useState(true);
+  const [cardsRevision, setCardsRevision] = useState(0);
+  const [cages, setCages] = useState<BarnCage[] | null>(null);
+  const [cagesError, setCagesError] = useState(false);
+  const [section, setSection] = useState(ALL_CAGE_SECTIONS);
+  const [speciesFilter, setSpeciesFilter] = useState('');
+  const [cardFilter, setCardFilter] = useState('');
+  const [previewPage, setPreviewPage] = useState(0);
   const [showGenotype, setShowGenotype] = useState(true);
   const [showParents, setShowParents] = useState(true);
   const [lookupCode, setLookupCode] = useState('');
@@ -47,11 +62,12 @@ export function CageCardsPage() {
 
   useEffect(() => {
     let active = true;
+    setCardsLoading(true);
+    setHerdError('');
     apiFetch<Rabbit[]>('/rabbits').then(async (list) => {
       if (!active) return;
-      const printable = list.filter((r) => ['active', 'junior', 'for_sale'].includes(r.status));
+      const printable = list.filter((r) => r.origin !== 'external' && ['active', 'junior', 'for_sale'].includes(r.status));
       setRabbits(printable);
-      setSelectedIds(new Set(printable.map((r) => r.id)));
 
       const entries = await Promise.all(
         printable.map(async (r) => {
@@ -61,10 +77,37 @@ export function CageCardsPage() {
         })
       );
       if (active) setQrMap(Object.fromEntries(entries));
+    }).catch(() => {
+      if (active) setHerdError('Could not prepare the herd and its QR cards.');
+    }).finally(() => {
+      if (active) setCardsLoading(false);
     });
 
     return () => { active = false; };
-  }, []);
+  }, [cardsRevision]);
+
+  useEffect(() => {
+    setSelectedIds(cageCardSelectionForQuery(rabbits, search));
+    setPreviewPage(0);
+  }, [rabbits, search]);
+
+  useEffect(() => {
+    const request = new AbortController();
+    void apiFetch<BarnCage[]>('/barn/cages', { signal: request.signal })
+      .then((list) => {
+        if (!request.signal.aborted) {
+          setCages(list);
+          setCagesError(false);
+        }
+      }).catch(() => {
+        if (!request.signal.aborted) {
+          setCages(null);
+          setSection(ALL_CAGE_SECTIONS);
+          setCagesError(true);
+        }
+      });
+    return () => request.abort();
+  }, [cardsRevision]);
 
   useEffect(() => {
     function pauseIfHidden() {
@@ -211,7 +254,18 @@ export function CageCardsPage() {
     };
   }, [camera, cameraState, lookupAndOpen, stopCamera]);
 
+  const cageSections = buildCageSections(cages ?? []);
+  const visibleCards = filterCageCards(rabbits, { query: cardFilter, section, species: speciesFilter }, cageSections.byCage);
+  const sectionCards = section ? rabbits.filter(r => sectionOf(r, cageSections.byCage) === section) : [];
   const cardsToPrint = rabbits.filter((r) => selectedIds.has(r.id));
+  const hiddenSelectionCount = cardsToPrint.length - visibleCards.filter(r => selectedIds.has(r.id)).length;
+  const sheets = cageCardSheets(cardsToPrint);
+  const activeSheet = Math.min(previewPage, Math.max(0, sheets.length - 1));
+
+  function selectCards(cards: Rabbit[]) {
+    setSelectedIds(new Set(cards.map(r => r.id)));
+    setPreviewPage(0);
+  }
 
   return (
     <div className="space-y-6">
@@ -224,7 +278,7 @@ export function CageCardsPage() {
         </div>
         <button
           onClick={() => void openPrint()}
-          disabled={printing || cardsToPrint.length === 0}
+          disabled={printing || cardsLoading || Boolean(herdError) || cardsToPrint.length === 0}
           className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
         >
           <Printer className="w-4 h-4" /> Print {cardsToPrint.length} Cage Card{cardsToPrint.length === 1 ? '' : 's'}
@@ -310,7 +364,58 @@ export function CageCardsPage() {
       </div>
 
       {/* Card Designer Controls */}
-      <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-4 flex flex-wrap items-center justify-between gap-3">
+      <section aria-labelledby="cage-card-selection" className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-3">
+        <div>
+          <h2 id="cage-card-selection" className="font-bold text-[#1C241E]">Select cage cards</h2>
+          <p className="text-xs text-stone-600">Each bulk action replaces the selection. Changing filters doesn’t change what you’ve selected.</p>
+        </div>
+        {herdError && (
+          <div className="space-y-1">
+            <p role="alert" className="text-sm text-red-800">{herdError}</p>
+            <button type="button" className="workspace-button" onClick={() => setCardsRevision(current => current + 1)}>Retry cage cards</button>
+          </div>
+        )}
+        {cardsLoading && <p role="status" className="text-sm text-stone-600">Preparing cage cards…</p>}
+        {cagesError && <p role="alert" className="text-xs text-stone-700">Couldn’t load barn sections. You can still select animals by herd filters or one at a time.</p>}
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="w-full sm:w-auto text-xs font-semibold text-stone-700">
+            Filter herd
+            <input type="search" value={cardFilter} onChange={e => setCardFilter(e.currentTarget.value)}
+              placeholder="Name, tattoo, cage, or breed" className="block w-full rounded-xl border border-stone-300 p-2 text-sm" />
+          </label>
+          <label className="text-xs font-semibold text-stone-700">
+            Cage section
+            <select value={section} onChange={e => setSection(e.currentTarget.value)} disabled={!cages}
+              className="block max-w-full rounded-xl border border-stone-300 bg-white p-2 text-sm">
+              <option value={ALL_CAGE_SECTIONS}>All cage sections</option>
+              {[...cageSections.labels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+              <option value={UNASSIGNED_CAGE_SECTION}>Not in a configured cage</option>
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-stone-700">
+            Species
+            <select value={speciesFilter} onChange={e => setSpeciesFilter(e.currentTarget.value)}
+              className="block rounded-xl border border-stone-300 bg-white p-2 text-sm">
+              <option value="">All species</option><option value="rabbit">Rabbits</option><option value="cavy">Cavies</option>
+            </select>
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {section && (
+            <button type="button" className="workspace-button" disabled={cardsLoading || sectionCards.length === 0}
+              onClick={() => selectCards(sectionCards)}>Select entire section ({sectionCards.length})</button>
+          )}
+          <button type="button" className="workspace-button" disabled={cardsLoading || visibleCards.length === 0}
+            onClick={() => selectCards(visibleCards)}>Select all visible ({visibleCards.length})</button>
+          <button type="button" className="workspace-button" disabled={cardsLoading || rabbits.length === 0}
+            onClick={() => selectCards(rabbits)}>Select entire herd ({rabbits.length})</button>
+          <button type="button" className="workspace-button" disabled={cardsLoading || cardsToPrint.length === 0}
+            onClick={() => selectCards([])}>Deselect all</button>
+        </div>
+        <p role="status" className="text-sm font-semibold text-[#1C241E]">
+          {cardsToPrint.length} selected · {visibleCards.length} visible
+          {hiddenSelectionCount > 0 && ` · ${hiddenSelectionCount} selected outside these filters`}
+        </p>
         <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-stone-700">
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
@@ -333,9 +438,11 @@ export function CageCardsPage() {
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {rabbits.map((r) => (
+          {visibleCards.map((r) => (
             <button
               key={r.id}
+              type="button"
+              aria-pressed={selectedIds.has(r.id)}
               onClick={() => toggleId(r.id)}
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                 selectedIds.has(r.id)
@@ -347,71 +454,95 @@ export function CageCardsPage() {
             </button>
           ))}
         </div>
-      </div>
+        {!cardsLoading && !herdError && visibleCards.length === 0 && <p className="text-sm text-stone-600">No animals match these filters.</p>}
+      </section>
 
-      {/* Printable 2-Up Cage Card Sheet */}
-      <div className="grid sm:grid-cols-2 gap-4">
-        {cardsToPrint.map((r) => (
-          <div
-            key={r.id}
-            className="print-break-inside-avoid bg-white rounded-2xl border-2 border-[#1B4332] overflow-hidden shadow-xs"
-          >
-            <div
-              className={`px-4 py-2.5 flex items-center justify-between text-white ${
-                r.sex === 'buck' ? 'bg-blue-900' : r.sex === 'doe' ? 'bg-rose-900' : 'bg-[#1B4332]'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="text-[10px] uppercase tracking-widest opacity-80">
-                  {settings?.name || 'RabbitTree'}
-                </div>
-                <div className="font-bold text-base truncate">
-                  {r.prefix ? `${r.prefix} ` : ''}{r.name}
-                </div>
-              </div>
-              <div className="text-right shrink-0">
-                <div className="text-[10px] uppercase opacity-80">Cage</div>
-                <div className="font-mono font-bold text-base">{r.cage || '—'}</div>
-              </div>
+      <section aria-labelledby="cage-card-preview" className="no-print space-y-2">
+        <h2 id="cage-card-preview" className="font-bold text-[#1C241E]">Print preview</h2>
+        {sheets.length === 0 ? <p className="text-sm text-stone-600">Select animals to preview their cards.</p> : (
+          <>
+            <p className="text-xs text-stone-600">
+              Up to {CARDS_PER_SHEET} cards per sheet in print, in two columns. Confirm paper size and margins in the system print preview.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="workspace-button" disabled={activeSheet === 0}
+                onClick={() => setPreviewPage(activeSheet - 1)}>Previous sheet</button>
+              <p role="status" className="text-sm font-semibold">Sheet {activeSheet + 1} of {sheets.length}</p>
+              <button type="button" className="workspace-button" disabled={activeSheet >= sheets.length - 1}
+                onClick={() => setPreviewPage(activeSheet + 1)}>Next sheet</button>
             </div>
+          </>
+        )}
+      </section>
 
-            <div className="p-4 flex gap-3 items-start justify-between">
-              <div className="space-y-1.5 text-xs flex-1 min-w-0">
-                <div className="flex flex-wrap gap-2">
-                  <span className="font-bold uppercase px-2 py-0.5 rounded bg-stone-100 text-stone-800">
-                    {r.sex}
-                  </span>
-                  {r.tattoo && (
-                    <span className="font-mono font-bold px-2 py-0.5 rounded bg-stone-100 text-stone-800">
-                      Tattoo: {r.tattoo}
-                    </span>
-                  )}
-                </div>
-                <div className="text-stone-700">
-                  <strong>Breed:</strong> {r.breed || '—'} • <strong>Variety:</strong> {r.variety || '—'}
-                </div>
-                <div className="text-stone-700">
-                  <strong>DOB:</strong> {r.dob || '—'} • <strong>Wt:</strong>{' '}
-                  {formatWeight(r.weightGrams, settings?.weightUnit)}
-                </div>
-                {showParents && (
-                  <div className="text-stone-600 truncate">
-                    <strong>Sire:</strong> {r.sireName || '—'} • <strong>Dam:</strong> {r.damName || '—'}
+      <div>
+        {sheets.map((sheet, index) => (
+          <div key={index} className={`cage-card-sheet ${index !== activeSheet ? 'cage-card-preview-hidden' : ''}`} data-print-sheet={index + 1}>
+            <div className="cage-card-grid grid sm:grid-cols-2 gap-4">
+              {sheet.map((r) => (
+                <div
+                  key={r.id}
+                  className="print-break-inside-avoid bg-white rounded-2xl border-2 border-[#1B4332] overflow-hidden shadow-xs"
+                >
+                  <div
+                    className={`px-4 py-2.5 flex items-center justify-between text-white ${
+                      r.sex === 'buck' ? 'bg-blue-900' : r.sex === 'doe' ? 'bg-rose-900' : 'bg-[#1B4332]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-widest opacity-80">
+                        {settings?.name || 'RabbitTree'}
+                      </div>
+                      <div className="font-bold text-base truncate">
+                        {r.prefix ? `${r.prefix} ` : ''}{r.name}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[10px] uppercase opacity-80">Cage</div>
+                      <div className="font-mono font-bold text-base">{r.cage || '—'}</div>
+                    </div>
                   </div>
-                )}
-                {showGenotype && r.genotype && (
-                  <div className="font-mono text-[11px] bg-emerald-50 text-emerald-900 px-2 py-0.5 rounded inline-block">
-                    {r.genotype}
-                  </div>
-                )}
-              </div>
 
-              {qrMap[r.id] && (
-                <div className="shrink-0 text-center">
-                  <img src={qrMap[r.id]} alt={`QR ${r.name}`} className="w-24 h-24 border border-stone-200 rounded-lg" />
-                  <div className="text-[9px] text-stone-500 mt-0.5">Scan for Profile</div>
+                  <div className="p-4 flex gap-3 items-start justify-between">
+                    <div className="space-y-1.5 text-xs flex-1 min-w-0">
+                      <div className="flex flex-wrap gap-2">
+                        <span className="font-bold uppercase px-2 py-0.5 rounded bg-stone-100 text-stone-800">
+                          {r.sex}
+                        </span>
+                        {r.tattoo && (
+                          <span className="font-mono font-bold px-2 py-0.5 rounded bg-stone-100 text-stone-800">
+                            Tattoo: {r.tattoo}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-stone-700">
+                        <strong>Breed:</strong> {r.breed || '—'} • <strong>Variety:</strong> {r.variety || '—'}
+                      </div>
+                      <div className="text-stone-700">
+                        <strong>DOB:</strong> {r.dob || '—'} • <strong>Wt:</strong>{' '}
+                        {formatWeight(r.weightGrams, settings?.weightUnit)}
+                      </div>
+                      {showParents && (
+                        <div className="text-stone-600 truncate">
+                          <strong>Sire:</strong> {r.sireName || '—'} • <strong>Dam:</strong> {r.damName || '—'}
+                        </div>
+                      )}
+                      {showGenotype && r.genotype && (
+                        <div className="font-mono text-[11px] bg-emerald-50 text-emerald-900 px-2 py-0.5 rounded inline-block">
+                          {r.genotype}
+                        </div>
+                      )}
+                    </div>
+
+                    {qrMap[r.id] && (
+                      <div className="shrink-0 text-center">
+                        <img src={qrMap[r.id]} alt={`QR ${r.name}`} className="w-24 h-24 border border-stone-200 rounded-lg" />
+                        <div className="text-[9px] text-stone-500 mt-0.5">Scan for Profile</div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              )}
+              ))}
             </div>
           </div>
         ))}
