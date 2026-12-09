@@ -1,0 +1,54 @@
+name: Mobile WebKit smoke
+
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'package*.json'
+      - 'playwright*.config.ts'
+      - 'tests/web/large-text-reduced-motion.spec.ts'
+      - 'tests/webkit/**'
+      - '.github/workflows/webkit-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'package*.json'
+      - 'playwright*.config.ts'
+      - 'tests/web/large-text-reduced-motion.spec.ts'
+      - 'tests/webkit/**'
+      - '.github/workflows/webkit-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    name: Small-phone mobile web in WebKit (not native iOS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps webkit
+      - run: npx playwright test --config playwright.webkit.config.ts
+      - name: Upload WebKit failure traces and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rabbittree-webkit-smoke-failures
+          path: test-results-webkit/
+          if-no-files-found: ignore
+          retention-days: 7

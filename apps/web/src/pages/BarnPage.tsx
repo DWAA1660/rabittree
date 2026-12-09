@@ -1,5 +1,5 @@
 import { cageSanitation, DEFAULT_SANITATION_INTERVAL_DAYS, localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -23,6 +23,8 @@ import {
 import { apiFetch, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
+type LoadState = 'loading' | 'ready' | 'error';
+
 const CAGE_TYPE_LABELS: Record<CageType, string> = {
   breeder_doe: 'Breeder Doe',
   breeder_buck: 'Breeder Buck',
@@ -37,6 +39,13 @@ export function BarnPage() {
   const [tab, setTab] = useState<'cages' | 'inventory'>('cages');
   const [cages, setCages] = useState<BarnCage[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [cagesLoad, setCagesLoad] = useState<LoadState>('loading');
+  const [inventoryLoad, setInventoryLoad] = useState<LoadState>('loading');
+  const cageRequest = useRef(0);
+  const inventoryRequest = useRef(0);
+  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [showRestock, setShowRestock] = useState(false);
+  const [restockNotice, setRestockNotice] = useState('');
   const [cleaningFilter, setCleaningFilter] = useState('all');
   const [selectedCages, setSelectedCages] = useState<string[]>([]);
   const [reviewingCleaning, setReviewingCleaning] = useState(false);
@@ -86,17 +95,38 @@ export function BarnPage() {
     notes: '',
   });
 
-  async function load() {
-    const [c, inv] = await Promise.all([
-      apiFetch<BarnCage[]>('/barn/cages'),
-      apiFetch<InventoryItem[]>('/barn/inventory'),
-    ]);
-    setCages(c);
-    setInventory(inv);
+  async function loadCages() {
+    const request = ++cageRequest.current;
+    setCagesLoad('loading');
+    try {
+      const rows = await apiFetch<BarnCage[]>('/barn/cages');
+      if (!Array.isArray(rows)) throw new Error('Expected cages');
+      if (request !== cageRequest.current) return;
+      setCages(rows);
+      setCagesLoad('ready');
+    } catch {
+      if (request === cageRequest.current) setCagesLoad('error');
+    }
+  }
+
+  async function loadInventory() {
+    const request = ++inventoryRequest.current;
+    setInventoryLoad('loading');
+    try {
+      const rows = await apiFetch<InventoryItem[]>('/barn/inventory');
+      if (!Array.isArray(rows)) throw new Error('Expected inventory');
+      if (request !== inventoryRequest.current) return;
+      setInventory(rows);
+      setInventoryLoad('ready');
+    } catch {
+      if (request === inventoryRequest.current) setInventoryLoad('error');
+    }
   }
 
   useEffect(() => {
-    load();
+    void loadCages();
+    void loadInventory();
+    return () => { cageRequest.current++; inventoryRequest.current++; };
   }, []);
 
   function openEditCage(c: BarnCage) {
@@ -126,7 +156,7 @@ export function BarnPage() {
       setEditingCageId(null);
       setShowCageModal(false);
       setCageForm((f) => ({ ...f, code: '', notes: '', lastSanitizedAt: '', sanitationIntervalDays: String(DEFAULT_SANITATION_INTERVAL_DAYS) }));
-      await load();
+      await loadCages();
     } catch (error) {
       setCageError(error instanceof Error ? error.message : 'Could not save the cage.');
     }
@@ -149,7 +179,7 @@ export function BarnPage() {
       } else {
         setCleaningStatus(result.updated === 0 ? 'These cages have a newer cleaning date.' :
           `Recorded cleaning for ${result.updated} ${result.updated === 1 ? 'cage' : 'cages'}.`);
-        await load();
+        await loadCages();
       }
     } catch (error) {
       setCleaningError(error instanceof Error ? error.message : 'Could not record cleaning.');
@@ -161,7 +191,7 @@ export function BarnPage() {
   async function deleteCage(cageId: string) {
     if (!confirm('Delete this cage?')) return;
     await apiFetch(`/barn/cages/${cageId}`, { method: 'DELETE' });
-    load();
+    void loadCages();
   }
 
   function openEditInv(item: InventoryItem) {
@@ -244,7 +274,7 @@ export function BarnPage() {
     } catch (error) {
       if (undo) {
         // Another device may have changed the count before undo reached the server.
-        void load().catch(() => {});
+        void loadInventory();
       }
       setInventoryError(error instanceof Error ? error.message : 'Could not update the inventory quantity.');
     } finally {
@@ -256,11 +286,23 @@ export function BarnPage() {
   async function deleteInventory(id: string) {
     if (!confirm('Delete this supply item?')) return;
     await apiFetch(`/barn/inventory/${id}`, { method: 'DELETE' });
-    load();
+    void loadInventory();
   }
 
   const occupiedCount = cages.filter((c) => (c.occupants || []).length > 0).length;
   const lowStockItems = inventory.filter((i) => i.quantity <= i.reorderLevel);
+  const visibleInventory = lowStockOnly ? lowStockItems : inventory;
+  const restockText = lowStockItems.map((i) =>
+    `${i.name}: ${i.quantity} ${i.unit} on hand (reorder at ${i.reorderLevel} ${i.unit})`).join('\n');
+
+  async function copyRestockList() {
+    try {
+      await navigator.clipboard.writeText(restockText);
+      setRestockNotice('Restock shortlist copied.');
+    } catch {
+      setRestockNotice('Clipboard not available. Select and copy the text below.');
+    }
+  }
 
   // Group cages by section
   const visibleCages = cages.filter((c) => {
@@ -345,6 +387,10 @@ export function BarnPage() {
       {/* TAB 1: CAGES */}
       {tab === 'cages' && (
         <div className="space-y-6">
+          {cagesLoad === 'error' && <p role="alert" className="text-sm text-red-700">Could not load cages.{' '}
+            <button type="button" className="font-semibold underline" onClick={() => void loadCages()}>Retry cages</button>
+          </p>}
+          {cagesLoad === 'loading' && <p role="status" className="text-sm text-stone-600">Loading cages…</p>}
           {cages.length > 0 && (
             <div className="space-y-3 rounded-xl border border-stone-300 bg-white p-3">
               <div className="flex flex-wrap items-end gap-3">
@@ -383,7 +429,7 @@ export function BarnPage() {
             </div>
           )}
           {cages.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
+            cagesLoad === 'ready' && <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
               No cages mapped yet. Click <strong>+ Add Cage</strong> to map your barn rows and automatically track rabbit occupancy!
             </div>
           ) : (
@@ -498,12 +544,36 @@ export function BarnPage() {
       {tab === 'inventory' && inventoryNotice && <p role="status" className="text-sm text-stone-700">{inventoryNotice}</p>}
       {tab === 'inventory' && (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {inventoryLoad === 'error' && <p role="alert" className="col-span-full text-sm text-red-700">Could not load inventory.{' '}
+            <button type="button" className="font-semibold underline" onClick={() => void loadInventory()}>Retry inventory</button>
+          </p>}
+          {inventoryLoad === 'loading' && <p role="status" className="col-span-full text-sm text-stone-600">Loading inventory…</p>}
+          {(inventory.length > 0 || inventoryLoad === 'ready') && <section aria-label="Inventory filters" className="col-span-full space-y-2">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={lowStockOnly} onChange={(event) => setLowStockOnly(event.target.checked)} /> Low stock only
+              </label>
+              {lowStockItems.length > 0 && <button type="button" className="workspace-button" aria-expanded={showRestock}
+                onClick={() => { setShowRestock((open) => !open); setRestockNotice(''); }}>Restock shortlist</button>}
+            </div>
+            {showRestock && lowStockItems.length > 0 && <div className="space-y-2 border rounded-xl p-3">
+              <label className="block">
+                Restock list text
+                <textarea className="block w-full rounded-lg border border-stone-300 p-2 text-sm" readOnly rows={Math.min(8, lowStockItems.length + 1)}
+                  value={restockText} onFocus={(event) => event.currentTarget.select()} />
+              </label>
+              <button type="button" className="workspace-button" onClick={() => void copyRestockList()}>Copy restock list</button>
+              {restockNotice && <p role="status" className="text-sm text-stone-700">{restockNotice}</p>}
+            </div>}
+          </section>}
           {inventory.length === 0 ? (
-            <div className="sm:col-span-2 lg:col-span-3 bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
+            inventoryLoad === 'ready' && <div className="sm:col-span-2 lg:col-span-3 bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
               No feed or supplies tracked yet. Click <strong>+ Add Supply Item</strong> to track pellets, hay, shavings, and medications!
             </div>
+          ) : visibleInventory.length === 0 ? (
+            <p className="col-span-full text-sm text-stone-600">No supplies are at or below their reorder level.</p>
           ) : (
-            inventory.map((item) => {
+            visibleInventory.map((item) => {
               const isLow = item.quantity <= item.reorderLevel;
               const history = item.recentAdjustments || [];
               const [latest] = history;
