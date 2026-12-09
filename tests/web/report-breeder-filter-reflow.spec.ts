@@ -47,9 +47,13 @@ test('report breeder filters wrap at enlarged text and still filter through the 
             [...text.getClientRects()].every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1);
         });
         const main = first.closest('main')!;
-        return bounded && main.scrollWidth <= main.clientWidth + 1;
+        return {
+          bounded, client: main.clientWidth, scroll: main.scrollWidth, bar: [bar.left,bar.right], card: [card.left,card.right],
+          controls: controls.map(control => { const b=control.getBoundingClientRect(); return [control.textContent,b.left,b.right]; }),
+          overflow: [...main.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > main.getBoundingClientRect().right + 1 && !el.closest('.overflow-x-auto')).slice(0,20).map(el => [el.tagName,el.className.toString(),el.getBoundingClientRect().right])
+        };
       });
-      expect(fits, width + '×' + height + ' with ' + scale + '% text').toBe(true);
+      expect(fits.bounded && fits.scroll <= fits.client + 1, JSON.stringify(fits)).toBe(true);
     }
   }
   await page.setViewportSize({ width: 320, height: 640 });
