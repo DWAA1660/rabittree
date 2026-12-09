@@ -12,8 +12,10 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Camera, ImagePlus, Printer, QrCode, Search, X } from 'lucide-react';
 import { formatWeight, type BarnCage, type Rabbit } from '@rabbittree/shared';
-import { apiFetch } from '../lib/api';
+import { ApiError, apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+
+type LookupChoice = Pick<Rabbit, 'id' | 'prefix' | 'name' | 'species' | 'cage' | 'status' | 'tattoo'>;
 
 type QrDetector = { detect(video: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
 type QrDetectorConstructor = new (options: { formats: string[] }) => QrDetector;
@@ -43,6 +45,8 @@ export function CageCardsPage() {
   const [showParents, setShowParents] = useState(true);
   const [lookupCode, setLookupCode] = useState('');
   const [lookupError, setLookupError] = useState('');
+  const [lookupChoices, setLookupChoices] = useState<LookupChoice[]>([]);
+  const lookupRevision = useRef(0);
 
   // Camera QR Scanner state
   const [cameraState, setCameraState] = useState<'closed' | 'opening' | 'scanning'>('closed');
@@ -134,20 +138,33 @@ export function CageCardsPage() {
   }
 
   const lookupAndOpen = useCallback(async (code: string, isCurrent: () => boolean = () => true): Promise<boolean> => {
+    const revision = ++lookupRevision.current;
+    const stillCurrent = () => isCurrent() && revision === lookupRevision.current;
     setLookupError('');
+    setLookupChoices([]);
     try {
-      const rabbit = await apiFetch<Rabbit>(`/rabbits/lookup?code=${encodeURIComponent(code.trim())}`);
-      if (!isCurrent()) return false;
+      const rabbit = await apiFetch<Rabbit>(`/rabbits/lookup?code=${encodeURIComponent(code.trim())}`, { offlineCache: false });
+      if (!stillCurrent()) return false;
       stopCamera();
       navigate(`/rabbits/${rabbit.id}`);
       return true;
-    } catch (err: any) {
-      if (isCurrent()) setLookupError(err.message || 'Not found');
+    } catch (error) {
+      if (!stillCurrent()) return false;
+      const body = error instanceof ApiError ? error.responseBody : null;
+      if (error instanceof ApiError && error.status === 409 && error.code === 'AMBIGUOUS_TATTOO' &&
+          body && typeof body === 'object' && 'matches' in body && Array.isArray(body.matches) && body.matches.length > 1) {
+        setLookupChoices(body.matches as LookupChoice[]);
+        stopCamera();
+        return true;
+      }
+      setLookupError(error instanceof Error ? error.message : 'Not found');
       return false;
     }
   }, [navigate, stopCamera]);
 
   async function startCamera() {
+    lookupRevision.current++;
+    setLookupChoices([]);
     setLookupError('');
     const DeviceDetector = getQrDetector();
     if (!DeviceDetector) {
@@ -182,6 +199,8 @@ export function CageCardsPage() {
 
   async function scanPhoto(file: File) {
     stopCamera();
+    lookupRevision.current++;
+    setLookupChoices([]);
     setLookupError('');
     setReadingPhoto(true);
     const revision = ++photoRevision.current;
@@ -310,7 +329,12 @@ export function CageCardsPage() {
               <input
                 aria-label="Ear tattoo or QR link"
                 value={lookupCode}
-                onChange={(e) => setLookupCode(e.target.value)}
+                onChange={(e) => {
+                  lookupRevision.current++;
+                  setLookupCode(e.target.value);
+                  setLookupError('');
+                  setLookupChoices([]);
+                }}
                 placeholder="Type ear tattoo (e.g. MB01) or paste QR link..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
@@ -354,6 +378,20 @@ export function CageCardsPage() {
         </p>
         {readingPhoto && <p role="status" className="sr-only">Reading QR photo.</p>}
         {lookupError && <div role="alert" className="text-xs text-red-600 font-medium">{lookupError}</div>}
+
+        {lookupChoices.length > 1 && (
+          <section aria-label="Matching animals" className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <p role="status" className="text-sm font-semibold">More than one animal has that tattoo. Choose the one you want to open.</p>
+            <ul className="mt-2 space-y-2">
+              {lookupChoices.map((choice) => <li key={choice.id}>
+                <button type="button" className="workspace-button text-left"
+                  onClick={() => { setLookupChoices([]); navigate(`/rabbits/${choice.id}`); }}>
+                  {[choice.prefix, choice.name].filter(Boolean).join(' ') || 'Unnamed animal'} · {choice.species === 'cavy' ? 'Cavy' : 'Rabbit'} · {choice.cage || 'No cage'} · {choice.status.replaceAll('_', ' ')}
+                </button>
+              </li>)}
+            </ul>
+          </section>
+        )}
 
         {cameraState === 'scanning' && (
           <div className="relative rounded-xl overflow-hidden bg-black max-w-sm">
