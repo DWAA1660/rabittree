@@ -180,7 +180,8 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
   const sex = requestedSex === 'buck' || requestedSex === 'doe' ? requestedSex : 'all';
   const requestedStatus = searchParams.get('status');
   const status = requestedStatus && ['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(requestedStatus) ? requestedStatus : 'all';
-  const includeExternal = searchParams.get('includeExternal') === 'true';
+  const activeDashboardHerd = searchParams.get('dashboard') === 'active-herd';
+  const includeExternal = !activeDashboardHerd && searchParams.get('includeExternal') === 'true';
   const sortPreferenceKey = `rabbittree:herd-sort:${accountId}`;
   const urlSort = searchParams.get('sort');
   const sort = isHerdSort(urlSort) ? urlSort : readHerdSort(sortPreferenceKey);
@@ -190,7 +191,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
 
   function updateParam(key: string, value: string) {
     const next = new URLSearchParams(searchParams);
-    if (['q', 'species', 'sex', 'status', 'includeExternal', 'sort'].includes(key)) next.delete('page');
+    if (['dashboard', 'q', 'species', 'sex', 'status', 'includeExternal', 'sort'].includes(key)) next.delete('page');
     if (!value || value === 'all') next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
@@ -300,6 +301,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
       if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
       if (status !== 'all') qs.set('status', status);
+      if (activeDashboardHerd) qs.set('scope', 'active-herd');
       if (includeExternal) qs.set('includeExternal', 'true');
       const [result, xfr] = await Promise.all([
         apiFetch<HerdPage>(`/rabbits/herd-page?${qs.toString()}`),
@@ -323,7 +325,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
     setLoading(true);
     const timer = window.setTimeout(() => void load(), 120);
     return () => { window.clearTimeout(timer); requestSequence.current++; };
-  }, [speciesFilter, sex, status, includeExternal, requestedPage, q, sort]);
+  }, [speciesFilter, sex, status, includeExternal, requestedPage, q, sort, activeDashboardHerd]);
 
   useEffect(() => {
     if (!showNew) return;
@@ -664,6 +666,10 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
         </div>
       </div>
 
+      {activeDashboardHerd && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: active, junior, or for sale animals in your herd.</span>
+        <button type="button" onClick={() => updateParam('dashboard', '')} className="workspace-button">Clear dashboard herd filter</button>
+      </div>}
       <HerdBatchActions active={batchMode} selected={batchSelected} setSelected={setBatchSelected} visible={filtered}
         onChanged={() => { void load(); }} onClose={() => { setBatchMode(false); setBatchSelected(new Set()); }} />
 
@@ -922,6 +928,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
           <input
             type="checkbox"
             checked={includeExternal}
+            disabled={activeDashboardHerd}
             onChange={(e) => updateParam('includeExternal', e.target.checked ? 'true' : '')}
             className="accent-[#1B4332]"
           />
