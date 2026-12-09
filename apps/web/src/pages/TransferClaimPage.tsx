@@ -1,5 +1,5 @@
 import { publicUrl } from '../lib/publicUrl';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -58,6 +58,25 @@ export function TransferClaimPage() {
   const [importedAncestorsCount, setImportedAncestorsCount] = useState(0);
   const [importedPhotosCount, setImportedPhotosCount] = useState(0);
   const [lightboxPhoto, setLightboxPhoto] = useState<SnapshotPhoto | null>(null);
+  const photoDialog = useRef<HTMLDialogElement>(null);
+  const photoClose = useRef<HTMLButtonElement>(null);
+  const photoTrigger = useRef<HTMLButtonElement>(null);
+
+  function openPhoto(photo: SnapshotPhoto, trigger: HTMLButtonElement) {
+    const dialog = photoDialog.current;
+    if (!dialog || dialog.open) return;
+    photoTrigger.current = trigger;
+    setLightboxPhoto(photo);
+    dialog.showModal();
+    photoClose.current?.focus();
+  }
+
+  function restorePhotoFocus() {
+    setLightboxPhoto(null);
+    if (photoTrigger.current?.isConnected) photoTrigger.current.focus({ preventScroll: true });
+    photoTrigger.current = null;
+  }
+
 
   async function load() {
     if (!token) return;
@@ -414,15 +433,18 @@ export function TransferClaimPage() {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
               {photos.map((p, idx) => (
-                <div
+                <button
+                  type="button"
                   key={`${p.photoUrl}-${idx}`}
-                  onClick={() => setLightboxPhoto(p)}
-                  className="rounded-2xl border border-stone-200 overflow-hidden bg-stone-50 cursor-pointer group"
+                  aria-label={`Preview photo ${idx + 1}${p.takenDate ? `, ${p.takenDate}` : ''}`}
+                  aria-haspopup="dialog"
+                  onClick={(event) => openPhoto(p, event.currentTarget)}
+                  className="group min-w-0 cursor-pointer overflow-hidden rounded-2xl border border-stone-200 bg-stone-50 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4332]"
                 >
-                  <div className="relative h-40 overflow-hidden bg-stone-100">
+                  <span className="relative block h-40 overflow-hidden bg-stone-100">
                     <img
                       src={apiUrl(p.photoUrl)}
-                      alt={p.caption || p.takenDate}
+                      alt=""
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
                     />
                     {p.ageLabel && (
@@ -430,17 +452,17 @@ export function TransferClaimPage() {
                         {p.ageLabel}
                       </span>
                     )}
-                  </div>
-                  <div className="p-2.5 text-xs space-y-0.5">
-                    <div className="font-bold text-[#1C241E] flex items-center justify-between gap-1">
+                  </span>
+                  <span className="block space-y-0.5 p-2.5 text-xs [overflow-wrap:anywhere]">
+                    <span className="flex flex-wrap items-center justify-between gap-1 font-bold text-[#1C241E]">
                       <span>{p.takenDate}</span>
                       <span className="text-[10px] font-semibold uppercase text-[#1B4332]">
                         {p.tag.replace('_', ' ')}
                       </span>
-                    </div>
-                    {p.caption && <p className="text-stone-600 line-clamp-2 text-[11px]">{p.caption}</p>}
-                  </div>
-                </div>
+                    </span>
+                    {p.caption && <span className="line-clamp-2 text-[11px] text-stone-600">{p.caption}</span>}
+                  </span>
+                </button>
               ))}
             </div>
           </div>
@@ -481,31 +503,48 @@ export function TransferClaimPage() {
         )}
       </main>
 
-      {lightboxPhoto && (
-        <div
-          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
-          onClick={() => setLightboxPhoto(null)}
-        >
-          <div className="relative max-w-3xl w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+      <dialog
+        ref={photoDialog}
+        onClose={restorePhotoFocus}
+        onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+        aria-labelledby="transfer-photo-preview-title"
+        className="fixed inset-0 m-auto w-auto max-w-3xl overflow-hidden rounded-2xl bg-stone-950 text-white backdrop:bg-black/85 [max-height:calc(100dvh-max(8px,env(safe-area-inset-top))-max(8px,env(safe-area-inset-bottom)))]"
+        style={{
+          width: 'calc(100% - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)))',
+          transform: 'translate(calc((env(safe-area-inset-left) - env(safe-area-inset-right)) / 2), calc((env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2))',
+        }}
+      >
+        <div className="flex min-h-0 flex-col [max-height:inherit]">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/20 px-3 py-1">
+            <h2 id="transfer-photo-preview-title" className="text-sm font-bold">Photo preview</h2>
             <button
-              onClick={() => setLightboxPhoto(null)}
-              className="absolute -top-10 right-0 text-white/80 hover:text-white p-1 cursor-pointer"
+              type="button"
+              ref={photoClose}
+              onClick={() => photoDialog.current?.close()}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
-              <X className="w-6 h-6" />
+              <X aria-hidden="true" className="size-4" /> Close preview
             </button>
-            <img
-              src={apiUrl(lightboxPhoto.photoUrl)}
-              alt={lightboxPhoto.caption || lightboxPhoto.takenDate}
-              className="max-h-[75vh] mx-auto rounded-2xl object-contain"
-            />
-            <div className="bg-white/10 text-white rounded-xl px-4 py-2 text-xs text-center">
-              <strong>{lightboxPhoto.takenDate}</strong>
-              {lightboxPhoto.ageLabel ? ` • ${lightboxPhoto.ageLabel}` : ''}
-              {lightboxPhoto.caption ? ` — ${lightboxPhoto.caption}` : ''}
-            </div>
+          </div>
+          <div role="region" aria-label="Photo and caption" tabIndex={0}
+            className="min-h-0 overflow-auto overscroll-contain p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white">
+            {lightboxPhoto && (
+              <figure className="space-y-2">
+                <img
+                  src={apiUrl(lightboxPhoto.photoUrl)}
+                  alt=""
+                  className="mx-auto max-h-[60dvh] max-w-full rounded-xl object-contain"
+                />
+                <figcaption className="rounded-xl bg-white/10 px-3 py-2 text-center text-sm [overflow-wrap:anywhere]">
+                  <strong>{lightboxPhoto.takenDate}</strong>
+                  {lightboxPhoto.ageLabel ? ` • ${lightboxPhoto.ageLabel}` : ''}
+                  {lightboxPhoto.caption ? ` — ${lightboxPhoto.caption}` : ''}
+                </figcaption>
+              </figure>
+            )}
           </div>
         </div>
-      )}
+      </dialog>
     </div>
   );
 }
