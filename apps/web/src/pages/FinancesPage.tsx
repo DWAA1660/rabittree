@@ -1,6 +1,6 @@
 import { exportFile } from '../lib/fileExport';
 import { localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { DollarSign, Download, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -33,14 +33,72 @@ interface FinanceSummary {
   byBreeder: Array<{ rabbitId: string; rabbitName: string; tattoo: string; incomeCents: number; expenseCents: number }>;
 }
 
+function usePanel<T>(path: string, initial: T) {
+  const [data, setData] = useState(initial);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const generation = useRef(0);
+  const reload = useCallback(async () => {
+    const request = ++generation.current;
+    setLoading(true);
+    setError(false);
+    try {
+      const next = await apiFetch<T>(path);
+      if (request === generation.current) setData(next);
+    } catch {
+      if (request === generation.current) setError(true);
+    } finally {
+      if (request === generation.current) setLoading(false);
+    }
+  }, [path]);
+  useEffect(() => {
+    void reload();
+    return () => { ++generation.current; };
+  }, [reload]);
+  return { data, loading, error, reload };
+}
+
+function PanelStatus({ label, panel }: {
+  label: string;
+  panel: { loading: boolean; error: boolean; reload: () => Promise<void> };
+}) {
+  if (panel.error) {
+    return <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      <p role="alert">Could not load {label}. Any shown results are from the previous load.</p>
+      <button type="button" className="workspace-button mt-2" onClick={() => void panel.reload()}>Retry {label}</button>
+    </div>;
+  }
+  if (panel.loading) return <p role="status" className="p-3 text-sm text-stone-600">Loading {label}…</p>;
+  return null;
+}
+
 export function FinancesPage() {
   const { settings } = useAuth();
   const { hash } = useLocation();
   const [tab, setTab] = useState<'ledger' | 'roi' | 'contacts'>('ledger');
-  const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
-  const [summary, setSummary] = useState<FinanceSummary | null>(null);
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [rabbits, setRabbits] = useState<Rabbit[]>([]);
+  const ledgerPanel = usePanel<LedgerTransaction[]>('/finances/transactions', []);
+  const roiPanel = usePanel<FinanceSummary | null>('/finances/summary', null);
+  const contactsPanel = usePanel<Contact[]>('/contacts', []);
+  const rabbitPanel = usePanel<Rabbit[]>('/rabbits', []);
+  const { data: transactions } = ledgerPanel;
+  const { data: summary } = roiPanel;
+  const { data: contacts } = contactsPanel;
+  const { data: rabbits } = rabbitPanel;
+  const txInFlight = useRef(false);
+  const contactInFlight = useRef(false);
+  const txSubmit = useRef<HTMLButtonElement>(null);
+  const contactSubmit = useRef<HTMLButtonElement>(null);
+  const [txSaving, setTxSaving] = useState(false);
+  const [contactSaving, setContactSaving] = useState(false);
+  const [txSaveError, setTxSaveError] = useState('');
+  const [contactSaveError, setContactSaveError] = useState('');
+
+  useEffect(() => {
+    if (txSaveError && !txSaving && document.activeElement === document.body) txSubmit.current?.focus();
+  }, [txSaveError, txSaving]);
+  useEffect(() => {
+    if (contactSaveError && !contactSaving && document.activeElement === document.body) contactSubmit.current?.focus();
+  }, [contactSaveError, contactSaving]);
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
 
@@ -103,24 +161,10 @@ export function FinancesPage() {
     notes: '',
   });
 
-  async function load() {
-    const [tx, sum, cnt, rab] = await Promise.all([
-      apiFetch<LedgerTransaction[]>('/finances/transactions'),
-      apiFetch<FinanceSummary>('/finances/summary'),
-      apiFetch<Contact[]>('/contacts'),
-      apiFetch<Rabbit[]>('/rabbits'),
-    ]);
-    setTransactions(tx);
-    setSummary(sum);
-    setContacts(cnt);
-    setRabbits(rab);
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
-
   function startEditTx(t: Transaction) {
+    if (txInFlight.current) return;
+    setTxSaveError('');
+    setAmountError('');
     setEditingTxId(t.id);
     setTxForm({
       type: t.type,
@@ -137,6 +181,8 @@ export function FinancesPage() {
 
   async function handleAddTx(e: React.FormEvent) {
     e.preventDefault();
+    if (txInFlight.current) return;
+    setTxSaveError('');
     const amountCents = Math.round(Number(txForm.amountDollars) * 100);
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
       setAmountError('Enter an amount of at least 0.01.');
@@ -152,17 +198,26 @@ export function FinancesPage() {
       rabbitId: txForm.rabbitId || null,
       contactId: txForm.contactId || null,
     };
-    if (editingTxId) {
-      await apiFetch(`/finances/transactions/${editingTxId}`, { method: 'PUT', body: JSON.stringify(payload) });
+    txInFlight.current = true;
+    setTxSaving(true);
+    try {
+      const path = editingTxId ? `/finances/transactions/${editingTxId}` : '/finances/transactions';
+      await apiFetch(path, { method: editingTxId ? 'PUT' : 'POST', body: JSON.stringify(payload) });
       setEditingTxId(null);
-    } else {
-      await apiFetch('/finances/transactions', { method: 'POST', body: JSON.stringify(payload) });
+      setTxForm((f) => ({ ...f, amountDollars: '', description: '' }));
+      void ledgerPanel.reload();
+      void roiPanel.reload();
+    } catch (error) {
+      setTxSaveError(error instanceof Error ? `Could not save ledger entry: ${error.message}` : 'Could not save ledger entry. Try again.');
+    } finally {
+      txInFlight.current = false;
+      setTxSaving(false);
     }
-    setTxForm((f) => ({ ...f, amountDollars: '', description: '' }));
-    load();
   }
 
   function startEditContact(c: Contact) {
+    if (contactInFlight.current) return;
+    setContactSaveError('');
     setEditingContactId(c.id);
     setContactForm({
       name: c.name,
@@ -177,14 +232,23 @@ export function FinancesPage() {
 
   async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
-    if (editingContactId) {
-      await apiFetch(`/contacts/${editingContactId}`, { method: 'PUT', body: JSON.stringify(contactForm) });
+    if (contactInFlight.current) return;
+    setContactSaveError('');
+    contactInFlight.current = true;
+    setContactSaving(true);
+    try {
+      const path = editingContactId ? `/contacts/${editingContactId}` : '/contacts';
+      await apiFetch(path, { method: editingContactId ? 'PUT' : 'POST', body: JSON.stringify(contactForm) });
       setEditingContactId(null);
-    } else {
-      await apiFetch('/contacts', { method: 'POST', body: JSON.stringify(contactForm) });
+      setContactForm({ name: '', rabbitryName: '', contactType: 'buyer', email: '', phone: '', location: '', notes: '' });
+      void contactsPanel.reload();
+      void ledgerPanel.reload(); // Refresh names shown on linked entries.
+    } catch (error) {
+      setContactSaveError(error instanceof Error ? `Could not save contact: ${error.message}` : 'Could not save contact. Try again.');
+    } finally {
+      contactInFlight.current = false;
+      setContactSaving(false);
     }
-    setContactForm({ name: '', rabbitryName: '', contactType: 'buyer', email: '', phone: '', location: '', notes: '' });
-    load();
   }
 
   const chartData = (summary?.byMonth || []).map((m) => ({
@@ -252,14 +316,19 @@ export function FinancesPage() {
             tab === 'contacts' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
           }`}
         >
-          Contacts & Waitlist ({contacts.length})
+          Contacts &amp; Waitlist{!contactsPanel.loading && !contactsPanel.error ? ` (${contacts.length})` : ''}
         </button>
       </div>
 
       {/* Ledger Tab */}
       {tab === 'ledger' && (
         <div className="grid lg:grid-cols-3 gap-6">
-          <form onSubmit={handleAddTx} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+          <form onSubmit={handleAddTx} aria-label="Ledger entry" className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+            <PanelStatus label="animals for linking" panel={rabbitPanel} />
+            <PanelStatus label="contacts for linking" panel={contactsPanel} />
+            {txSaveError && <p role="alert" className="text-sm text-rose-800">{txSaveError}</p>}
+            {txSaving && <p role="status" className="text-sm text-stone-600">Saving ledger entry…</p>}
+            <fieldset disabled={txSaving} className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
                 <DollarSign className="w-4 h-4 text-[#1B4332]" /> {editingTxId ? 'Edit Transaction' : 'Record Transaction'}
@@ -267,7 +336,7 @@ export function FinancesPage() {
               {editingTxId && (
                 <button
                   type="button"
-                  onClick={() => { setEditingTxId(null); setTxForm((f) => ({ ...f, amountDollars: '', description: '' })); }}
+                  onClick={() => { setTxSaveError(''); setAmountError(''); setEditingTxId(null); setTxForm((f) => ({ ...f, amountDollars: '', description: '' })); }}
                   className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer"
                 >
                   Cancel
@@ -361,13 +430,16 @@ export function FinancesPage() {
             </select>
             <button
               type="submit"
+              ref={txSubmit}
               className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
             >
-              <Plus className="w-4 h-4" /> {editingTxId ? 'Update Entry' : 'Save Entry'}
+              <Plus className="w-4 h-4" /> {txSaving ? 'Saving…' : editingTxId ? 'Update Entry' : 'Save Entry'}
             </button>
+            </fieldset>
           </form>
 
           <div className="min-w-0 lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+            <PanelStatus label="ledger entries" panel={ledgerPanel} />
             <section className="space-y-3 p-4" aria-labelledby="finance-ledger-filters">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 id="finance-ledger-filters" className="font-semibold text-[#1C241E]">Filter ledger</h2>
@@ -414,15 +486,15 @@ export function FinancesPage() {
                 </label>
               </div>
               {exportError && <p role="alert" className="text-sm text-red-700">{exportError}</p>}
-              {dateRangeInvalid ? <p id="ledger-date-error" role="alert" className="text-sm text-red-700">Start date cannot be after end date.</p> : (
+              {dateRangeInvalid ? <p id="ledger-date-error" role="alert" className="text-sm text-red-700">Start date cannot be after end date.</p> : !ledgerPanel.loading && (!ledgerPanel.error || transactions.length > 0) ? (
                 <p role="status" className="text-xs text-stone-600">
                   {visibleTransactions.length} {visibleTransactions.length === 1 ? 'entry' : 'entries'} · {currency} · Income {formatCurrency(totals.incomeCents, currency)}
                   {' · '}Expenses {formatCurrency(totals.expenseCents, currency)} · Net {formatCurrency(totals.netCents, currency)}
                 </p>
-              )}
+              ) : null}
             </section>
             {exportStatus && <p role="status" className="px-4 py-2 text-sm text-stone-700">{exportStatus}</p>}
-            {!visibleTransactions.length && !dateRangeInvalid && <p className="px-4 py-3 text-sm text-stone-600">No ledger entries match the current filters.</p>}
+            {!ledgerPanel.loading && !ledgerPanel.error && !visibleTransactions.length && !dateRangeInvalid && <p className="px-4 py-3 text-sm text-stone-600">No ledger entries match the current filters.</p>}
             {visibleTransactions.map((t) => (
               <div id={`expense-${t.id}`} key={t.id} className="p-4 flex items-start justify-between gap-3 target:bg-stone-100">
                 <div className="min-w-0">
@@ -456,6 +528,9 @@ export function FinancesPage() {
                     {formatCurrency(t.amountCents, settings?.currency)}
                   </span>
                   <button
+                    type="button"
+                    disabled={txSaving}
+                    aria-label="Edit transaction"
                     onClick={() => startEditTx(t)}
                     className="text-stone-400 hover:text-[#1B4332] cursor-pointer"
                     title="Edit transaction"
@@ -465,7 +540,8 @@ export function FinancesPage() {
                   <button
                     onClick={async () => {
                       await apiFetch(`/finances/transactions/${t.id}`, { method: 'DELETE' });
-                      load();
+                      void ledgerPanel.reload();
+                      void roiPanel.reload();
                     }}
                     className="text-stone-300 hover:text-red-500 cursor-pointer"
                   >
@@ -479,6 +555,7 @@ export function FinancesPage() {
       )}
 
       {/* Charts & Per-Breeder ROI Tab */}
+      {tab === 'roi' && <PanelStatus label="charts and breeder ROI" panel={roiPanel} />}
       {tab === 'roi' && summary && (
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
@@ -530,7 +607,10 @@ export function FinancesPage() {
       {/* Contacts CRM Tab */}
       {tab === 'contacts' && (
         <div className="grid lg:grid-cols-3 gap-6">
-          <form onSubmit={handleAddContact} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+          <form onSubmit={handleAddContact} aria-label="Contact details" className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+            {contactSaveError && <p role="alert" className="text-sm text-rose-800">{contactSaveError}</p>}
+            {contactSaving && <p role="status" className="text-sm text-stone-600">Saving contact…</p>}
+            <fieldset disabled={contactSaving} className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
                 <Users className="w-4 h-4 text-[#1B4332]" /> {editingContactId ? 'Edit Contact' : 'Add Contact'}
@@ -539,6 +619,7 @@ export function FinancesPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setContactSaveError('');
                     setEditingContactId(null);
                     setContactForm({ name: '', rabbitryName: '', contactType: 'buyer', email: '', phone: '', location: '', notes: '' });
                   }}
@@ -604,13 +685,19 @@ export function FinancesPage() {
             />
             <button
               type="submit"
+              ref={contactSubmit}
               className="w-full py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
             >
-              {editingContactId ? 'Update Contact' : 'Save Contact'}
+              {contactSaving ? 'Saving…' : editingContactId ? 'Update Contact' : 'Save Contact'}
             </button>
+            </fieldset>
           </form>
 
           <div className="lg:col-span-2 grid sm:grid-cols-2 gap-3 h-fit">
+            <div className="sm:col-span-2">
+              <PanelStatus label="contacts" panel={contactsPanel} />
+              {!contactsPanel.loading && !contactsPanel.error && !contacts.length && <p className="text-sm text-stone-600">No contacts yet.</p>}
+            </div>
             {contacts.map((c) => (
               <div key={c.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-1.5">
                 <div className="flex items-start justify-between">
@@ -622,14 +709,15 @@ export function FinancesPage() {
                     <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                       {c.contactType}
                     </span>
-                    <button onClick={() => startEditContact(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit contact">
+                    <button type="button" disabled={contactSaving} aria-label="Edit contact" onClick={() => startEditContact(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit contact">
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={async () => {
                         if (!confirm(`Delete contact ${c.name}?`)) return;
                         await apiFetch(`/contacts/${c.id}`, { method: 'DELETE' });
-                        load();
+                        void contactsPanel.reload();
+                        void ledgerPanel.reload();
                       }}
                       className="p-1 text-stone-300 hover:text-red-500 cursor-pointer"
                       title="Delete contact"
