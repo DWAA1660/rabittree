@@ -14,7 +14,7 @@ async function signIn(page: Page, token: string) {
   await page.addInitScript((fixture) => localStorage.setItem('rabbittree_token', fixture), token);
 }
 
-async function measure(page: Page, name: string, caption: Locator, field: Locator, action: Locator) {
+async function measure(page: Page, name: string, caption: Locator, field: Locator, action: Locator, preceding?: Locator) {
   const result = [];
   for (const [w, h] of [[390, 844], [320, 640], [844, 390], [640, 320], [640, 250], [390, 250]]) {
     await page.setViewportSize({ width: w, height: h });
@@ -25,7 +25,19 @@ async function measure(page: Page, name: string, caption: Locator, field: Locato
     const initial = await caption.boundingBox();
     await caption.evaluate((element) => element.scrollIntoView({ block: 'center' }));
     const headingBest = await caption.boundingBox();
-    await field.focus();
+    // Reset focus, not just scroll, before each sample. On Sell/Transfer use
+    // real Tab from the visible Sale Price field to the immediately following Note.
+    let precedingBounds = null;
+    if (preceding) {
+      await preceding.evaluate((element) => element.scrollIntoView({ block: 'nearest' }));
+      await preceding.focus();
+      precedingBounds = await preceding.boundingBox();
+      await page.keyboard.press('Tab');
+      await expect(field).toBeFocused();
+    } else {
+      await field.evaluate((element) => element.blur());
+      await field.focus();
+    }
     const focused = await field.boundingBox();
     await action.evaluate((element) => element.scrollIntoView({ block: 'end' }));
     const actionBest = await action.boundingBox();
@@ -41,7 +53,7 @@ async function measure(page: Page, name: string, caption: Locator, field: Locato
     function y(box: Awaited<ReturnType<Locator['boundingBox']>>) {
       return box ? [Math.round(box.y), Math.round(box.y + box.height)] : null;
     }
-    result.push({ viewport: [w, h], headingInitial: y(initial), headingAfterScroll: y(headingBest), focused: y(focused), scrollToAction: y(actionBest), scrollers: state });
+    result.push({ viewport: [w, h], headingInitial: y(initial), headingAfterScroll: y(headingBest), preceding: y(precedingBounds), focused: y(focused), scrollToAction: y(actionBest), scrollers: state });
   }
   console.log('OVERLAY-GEOMETRY ' + JSON.stringify({ name, result }));
 }
@@ -77,5 +89,5 @@ test('diagnostic: Sell and Transfer overlay actually renders at short heights', 
   await page.getByRole('button', { name: 'Sell & Transfer Pedigree', exact: true }).click();
   const caption = page.getByRole('heading', { name: 'Sell & transfer pedigree', exact: true });
   await expect(caption).toBeVisible();
-  await measure(page, 'sell-transfer', caption, page.getByPlaceholder('Show carrier, feed transition notes...'), page.getByRole('button', { name: 'Cancel', exact: true }));
+  await measure(page, 'sell-transfer', caption, page.getByPlaceholder('Show carrier, feed transition notes...'), page.getByRole('button', { name: 'Cancel', exact: true }), page.getByPlaceholder('125'));
 });
