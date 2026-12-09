@@ -65,6 +65,10 @@ test('litter deletion confirms the current impact and preserves detached history
     });
     await api.put(`/api/v1/litter-logs/${observation.body.id}`).set(headers).send({ notes: 'Edited without changing title' }).expect(200);
     await api.delete(base).query({ preview: preview.body.version }).set(headers).expect(409);
+    const previewBeforeKitEdit = await api.get(`${base}/deletion-impact`).set(headers).expect(200);
+    await api.put(`/api/v1/kits/${kit.id}`).set(headers)
+      .send({ liveWeightGrams: 1900, dressedWeightGrams: 1200, notes: 'Updated harvest record' }).expect(200);
+    await api.delete(base).query({ preview: previewBeforeKitEdit.body.version }).set(headers).expect(409);
     const currentPreview = await api.get(`${base}/deletion-impact`).set(headers).expect(200);
     await api.post(`${base}/logs`).set(headers).send({ title: 'New observation after preview' }).expect(201);
     await api.delete(base).query({ preview: currentPreview.body.version }).set(headers).expect(409);
