@@ -496,6 +496,41 @@ export function FinancesPage() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
+            {summary.byMonth.length ? (
+              <div
+                role="region"
+                aria-label="Monthly cash flow table"
+                tabIndex={0}
+                className="mt-4 overflow-x-auto rounded-lg border border-stone-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4332]"
+              >
+                <table className="w-full border-collapse text-sm">
+                  <caption className="sr-only">Monthly cash flow amounts</caption>
+                  <thead className="bg-stone-50 text-stone-700">
+                    <tr>
+                      <th scope="col" className="px-2.5 py-2 text-left">Month</th>
+                      <th scope="col" className="px-2.5 py-2 text-right">Income</th>
+                      <th scope="col" className="px-2.5 py-2 text-right">Expenses</th>
+                      <th scope="col" className="px-2.5 py-2 text-right">Net</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-200">
+                    {summary.byMonth.map(({ month, incomeCents, expenseCents }) => {
+                      const date = new Date(`${month}-01T00:00:00Z`);
+                      const monthLabel = Number.isNaN(date.getTime()) ? month :
+                        date.toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+                      return (
+                        <tr key={month}>
+                          <th scope="row" className="px-2.5 py-2 text-left font-medium">{monthLabel}</th>
+                          <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums">{formatCurrency(incomeCents, currency)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums">{formatCurrency(expenseCents, currency)}</td>
+                          <td className="whitespace-nowrap px-2.5 py-2 text-right font-semibold tabular-nums">{formatCurrency(incomeCents - expenseCents, currency)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="mt-4 text-sm text-stone-600">No monthly cash flow to display yet.</p>}
           </div>
 
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
