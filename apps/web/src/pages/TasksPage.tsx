@@ -499,7 +499,7 @@ export function TasksPage() {
       {(tab === 'pending' || tab === 'completed') && (
         <div className="bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
           {displayedTasks.length === 0 ? (
-            taskLoad === 'loaded' && !invalidHistoryRange && <p role="status" className="p-10 text-center text-stone-500 text-sm">
+            taskLoad === 'loaded' && (tab !== 'completed' || !invalidHistoryRange) && <p role="status" className="p-10 text-center text-stone-500 text-sm">
               {tab === 'completed'
                 ? completed.length ? 'No completed tasks match these filters.' : 'No completed tasks yet.'
                 : 'No tasks in this list.'}
