@@ -111,15 +111,32 @@ export async function iosSmoke(udid, appPath, run = command, wait = sleep, progr
   // Match the previously successful 120-second install/launch budgets. A
   // fresh simulator can still be busy after boot and Settings report their PID.
   const sim = simWithTimeout(120_000);
-  const inspectSim = simWithTimeout(30_000);
+  async function inspectSim(label, ...args) {
+    progress('Inspecting ' + label + ' (30s limit)');
+    try {
+      return await simWithTimeout(30_000)(...args);
+    } catch (error) {
+      if (!error?.killed) {
+        throw new Error('iOS Simulator ' + label + ' failed: ' + describeSimulatorFailure(error), { cause: error });
+      }
+      // These inventory queries are read-only. Retry a timeout once without
+      // repeating installation, launch, or a failed validation.
+      progress('iOS Simulator ' + label + ' timed out; retrying once (60s limit)');
+      try {
+        return await simWithTimeout(60_000)(...args);
+      } catch (retryError) {
+        throw new Error('iOS Simulator ' + label + ' retry failed: ' + describeSimulatorFailure(retryError), { cause: retryError });
+      }
+    }
+  }
   const cleanupSim = simWithTimeout(35_000);
-  const { devices } = JSON.parse(await inspectSim('list', 'devices', 'booted', '--json'));
+  const { devices } = JSON.parse(await inspectSim('booted device inventory', 'list', 'devices', 'booted', '--json'));
   const runtime = Object.entries(devices).find(([, members]) => members.some(
     (device) => device.udid.toLowerCase() === udid.toLowerCase() && device.state === 'Booted' && device.isAvailable,
   ))?.[0];
   assert.ok(runtime?.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-'), 'Boot the selected iOS Simulator first.');
   const version = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').replaceAll('-', '.');
-  assert.ok(!iosAppInstalled(await inspectSim('listapps', udid)), 'Use a clean simulator; RabbitTree is already installed.');
+  assert.ok(!iosAppInstalled(await inspectSim('installed app inventory', 'listapps', udid)), 'Use a clean simulator; RabbitTree is already installed.');
   const plist = ['plutil', '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(appPath, 'Info.plist')];
   assert.equal(await (run === command ? boundedCommand(10_000, ...plist) : run(...plist)), app,
     'This is not the RabbitTree simulator app.');
