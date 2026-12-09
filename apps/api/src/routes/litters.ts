@@ -522,16 +522,18 @@ export function createLittersRouter(db: DB): Router {
     const kits = db.prepare('SELECT id, name, tattoo, promoted_rabbit_id FROM kits WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as
       Array<{ id: string; name: string; tattoo: string; promoted_rabbit_id: string | null }>;
     const weights = db.prepare(`
-      SELECT w.id FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id
+      SELECT w.id, w.weight_grams, w.age_days, w.recorded_at, w.notes FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id
       WHERE k.litter_id = ? AND k.user_id = ? ORDER BY w.id
     `).all(id, uid);
-    const logs = db.prepare('SELECT id, title FROM litter_logs WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as Array<{ id: string; title: string }>;
+    const logs = db.prepare('SELECT id, title, event_type, event_date, notes FROM litter_logs WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as Array<{ id: string; title: string }>;
     const tasks = db.prepare('SELECT id, title FROM tasks WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as Array<{ id: string; title: string }>;
     const ledgerEntries = db.prepare('SELECT id FROM transactions WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid);
     const fosterHistory = db.prepare(`
-      SELECT id FROM kit_foster_moves WHERE user_id = ? AND (source_litter_id = ? OR destination_litter_id = ?)
-      ORDER BY id
-    `).all(uid, id, id);
+      SELECT id, kit_id, source_litter_id, destination_litter_id FROM kit_foster_moves
+      WHERE user_id = ? AND (source_litter_id = ? OR destination_litter_id = ? OR kit_id IN (
+        SELECT id FROM kits WHERE litter_id = ? AND user_id = ?
+      )) ORDER BY id
+    `).all(uid, id, id, id, uid);
     const promotedAnimals = db.prepare(`
       SELECT id, name, tattoo FROM rabbits WHERE user_id = ? AND (
         litter_id = ? OR id IN (SELECT promoted_rabbit_id FROM kits WHERE litter_id = ? AND user_id = ?)
