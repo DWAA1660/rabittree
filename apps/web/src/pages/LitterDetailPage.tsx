@@ -67,8 +67,8 @@ export function LitterDetailPage() {
   const { user, settings } = useAuth();
   const [data, setData] = useState<LitterDetailPayload | null>(null);
   const [kindleDate, setKindleDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
-  const [bornAlive, setBornAlive] = useState('6');
-  const [bornDead, setBornDead] = useState('0');
+  const [bornAlive, setBornAlive] = useState('');
+  const [bornDead, setBornDead] = useState('');
   const [weightKitId, setWeightKitId] = useState<string | null>(null);
   const [kitWeightLbs, setKitWeightLbs] = useState('');
   const [kitWeightOz, setKitWeightOz] = useState('');
@@ -175,8 +175,6 @@ export function LitterDetailPage() {
     if (sequence !== loadSequence.current) return;
     setData(res);
     if (res.litter.kindleDate) setKindleDate(res.litter.kindleDate);
-    if (res.litter.bornAlive) setBornAlive(String(res.litter.bornAlive));
-    if (res.litter.bornDead) setBornDead(String(res.litter.bornDead));
   }
 
   useEffect(() => {
@@ -184,6 +182,9 @@ export function LitterDetailPage() {
     setKitFilter('all');
     setKitSearch('');
     setKitStatus('');
+    setBornAlive('');
+    setBornDead('');
+    setKindleDate(localDateKey(undefined, settings?.timeZone ?? undefined));
     setAddingKit(false);
     setSavingKit(false);
     setEditingKit(null);
@@ -217,6 +218,11 @@ export function LitterDetailPage() {
 
   function recordKindling(e: React.FormEvent) {
     e.preventDefault();
+    if (!kindleDate || !/^\d+$/.test(bornAlive) || !/^\d+$/.test(bornDead) ||
+      Number(bornAlive) > 20 || Number(bornDead) > 20) {
+      setDateError('Enter a birth date and both observed counts; use 0 when none were observed.');
+      return;
+    }
     void saveDateAction({
       kindleDate,
       bornAlive: Number(bornAlive),
@@ -441,8 +447,8 @@ export function LitterDetailPage() {
       kindleDate: l.kindleDate || '',
       weanDate: l.weanDate || '',
       cage: l.cage,
-      bornAlive: l.bornAlive,
-      bornDead: l.bornDead,
+      bornAlive: l.kindleDate || l.bornAlive > 0 || l.bornDead > 0 ? String(l.bornAlive) : '',
+      bornDead: l.kindleDate || l.bornAlive > 0 || l.bornDead > 0 ? String(l.bornDead) : '',
       fosteredIn: l.fosteredIn,
       fosteredOut: l.fosteredOut,
       status: l.status,
@@ -462,8 +468,8 @@ export function LitterDetailPage() {
         body: JSON.stringify({
           ...litterForm,
           fallOffs: Number(litterForm.fallOffs),
-          bornAlive: Number(litterForm.bornAlive),
-          bornDead: Number(litterForm.bornDead),
+          bornAlive: litterForm.bornAlive === '' ? undefined : Number(litterForm.bornAlive),
+          bornDead: litterForm.bornDead === '' ? undefined : Number(litterForm.bornDead),
           fosteredIn: Number(litterForm.fosteredIn) === data?.litter.fosteredIn ? undefined : Number(litterForm.fosteredIn),
           fosteredOut: Number(litterForm.fosteredOut) === data?.litter.fosteredOut ? undefined : Number(litterForm.fosteredOut),
           palpationDate: litterForm.palpationDate || null,
@@ -820,7 +826,11 @@ export function LitterDetailPage() {
           </div>
           <div className="p-3 rounded-xl bg-stone-50">
             <div className="text-stone-500">{isCavy ? 'Pups Alive / Dead' : 'Born Alive / Dead'}</div>
-            <div className="font-bold text-sm mt-0.5">{litter.bornAlive} / {litter.bornDead}</div>
+            <div className="font-bold text-sm mt-0.5">
+              {litter.kindleDate || litter.bornAlive > 0 || litter.bornDead > 0
+                ? `${litter.bornAlive} / ${litter.bornDead}`
+                : 'Counts not recorded'}
+            </div>
           </div>
         </div>
 
@@ -860,35 +870,43 @@ export function LitterDetailPage() {
 
         {/* Kindling / Birth Recorder if not yet born */}
         {!litter.kindleDate && (
-          <form onSubmit={recordKindling} className="p-4 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] flex flex-wrap items-end gap-3">
+          <form onSubmit={recordKindling} aria-label="Record litter birth" aria-describedby="litter-birth-count-help" className="p-4 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] flex flex-wrap items-end gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+              <label htmlFor="litter-birth-date" className="block text-xs font-semibold text-[#1B4332] mb-1">
                 {isCavy ? 'Birth Date' : 'Kindle Date'}
               </label>
               <input
+                id="litter-birth-date"
                 type="date"
+                required
                 value={kindleDate}
                 onChange={(e) => setKindleDate(e.target.value)}
                 className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#1B4332] mb-1">Born Alive</label>
+              <label htmlFor="litter-birth-alive" className="block text-xs font-semibold text-[#1B4332] mb-1">Born Alive</label>
               <input
                 type="number"
                 min="0"
                 max="20"
+                id="litter-birth-alive"
+                required
+                step="1"
                 value={bornAlive}
                 onChange={(e) => setBornAlive(e.target.value)}
                 className="w-20 px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#1B4332] mb-1">Born Dead</label>
+              <label htmlFor="litter-birth-dead" className="block text-xs font-semibold text-[#1B4332] mb-1">Born Dead</label>
               <input
                 type="number"
                 min="0"
                 max="20"
+                id="litter-birth-dead"
+                required
+                step="1"
                 value={bornDead}
                 onChange={(e) => setBornDead(e.target.value)}
                 className="w-20 px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-sm"
@@ -896,10 +914,14 @@ export function LitterDetailPage() {
             </div>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+              disabled={!kindleDate || !/^\d+$/.test(bornAlive) || !/^\d+$/.test(bornDead) || Number(bornAlive) > 20 || Number(bornDead) > 20}
+              className="disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
             >
               Record Kindling & Generate Kits
             </button>
+            <p id="litter-birth-count-help" className="w-full text-xs text-stone-700">
+              Enter both observed counts before recording the birth. Enter 0 if none were observed.
+            </p>
           </form>
         )}
       </div>
@@ -1466,12 +1488,12 @@ export function LitterDetailPage() {
               )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Alive</label>
-                  <input type="number" min="0" value={litterForm.bornAlive} onChange={(e) => setLitterForm({ ...litterForm, bornAlive: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                  <label htmlFor="edit-litter-born-alive" className="block text-[11px] font-semibold text-stone-600 mb-1">Born Alive</label>
+                  <input id="edit-litter-born-alive" type="number" min="0" required={Boolean(litterForm.kindleDate)} value={litterForm.bornAlive} onChange={(e) => setLitterForm({ ...litterForm, bornAlive: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Dead</label>
-                  <input type="number" min="0" value={litterForm.bornDead} onChange={(e) => setLitterForm({ ...litterForm, bornDead: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                  <label htmlFor="edit-litter-born-dead" className="block text-[11px] font-semibold text-stone-600 mb-1">Born Dead</label>
+                  <input id="edit-litter-born-dead" type="number" min="0" required={Boolean(litterForm.kindleDate)} value={litterForm.bornDead} onChange={(e) => setLitterForm({ ...litterForm, bornDead: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">Foster In</label>
