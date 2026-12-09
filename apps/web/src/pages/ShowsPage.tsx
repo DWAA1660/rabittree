@@ -1402,7 +1402,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
       {/* TAB 3: MY SHOW RESULTS & ARBA GRAND CHAMPION LEGS */}
       {tab === 'results' && (
-        <div className="space-y-6">
+        <div className="@container/show-results space-y-6">
           {/* Grand Champion Leg Tracker */}
           {data.gcTracker.length > 0 && (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1432,7 +1432,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
             </div>
           )}
 
-          <div className="grid lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 gap-6 @[53rem]/show-results:grid-cols-[minmax(24rem,1fr)_minmax(0,2fr)]">
             <form onSubmit={handleSubmitResult} aria-label="Show result" aria-busy={resultSaving} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit min-w-0">
               {resultNotice && <p role={resultNotice.error ? 'alert' : 'status'} className="text-sm">{resultNotice.message}</p>}
               <fieldset disabled={resultSaving} className="min-w-0 space-y-3">
@@ -1446,84 +1446,105 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   </button>
                 )}
               </div>
-              <select
-                required
-                value={form.rabbitId}
-                onChange={(e) => setForm({ ...form, rabbitId: e.target.value })}
-                className="w-full min-w-0 max-w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-              >
-                {rabbits.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} {r.tattoo ? `(${r.tattoo})` : ''}
-                  </option>
-                ))}
-              </select>
-              <input
-                required
-                placeholder="Show Name (e.g. ARBA Convention Open)"
-                value={form.showName}
-                onChange={(e) => setForm({ ...form, showName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="date"
+              <label className="block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                <span>Rabbit or guinea pig</span>
+                <select
                   required
-                  value={form.showDate}
-                  onChange={(e) => setForm({ ...form, showDate: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-                <input
-                  placeholder="Judge Name"
-                  value={form.judge}
-                  onChange={(e) => setForm({ ...form, judge: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={form.rabbitClass}
-                  onChange={(e) => setForm({ ...form, rabbitClass: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                  value={form.rabbitId}
+                  onChange={(e) => setForm({ ...form, rabbitId: e.target.value })}
+                  className="w-full min-w-0 max-w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-[#1C241E]"
                 >
-                  <option>Senior Buck</option>
-                  <option>Senior Doe</option>
-                  <option>6/8 Buck</option>
-                  <option>6/8 Doe</option>
-                  <option>Junior Buck</option>
-                  <option>Junior Doe</option>
-                </select>
-                <select
-                  value={form.placement}
-                  onChange={(e) => setForm({ ...form, placement: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                >
-                  {SHOW_PLACEMENTS.map((p) => (
-                    <option key={p}>{p}</option>
+                  {rabbits.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} {r.tattoo ? `(${r.tattoo})` : ''}
+                    </option>
                   ))}
                 </select>
+              </label>
+              <label className="block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                <span>Show name</span>
+                <input
+                  required
+                  placeholder="Show Name (e.g. ARBA Convention Open)"
+                  value={form.showName}
+                  onChange={(e) => setForm({ ...form, showName: e.target.value })}
+                  className="w-full min-w-0 rounded-xl border border-stone-300 px-3 py-2 text-sm text-[#1C241E]"
+                />
+              </label>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+                <label className="block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                  <span>Show date</span>
+                  <input
+                    type="date"
+                    required
+                    value={form.showDate}
+                    onChange={(e) => setForm({ ...form, showDate: e.target.value })}
+                    className="w-full min-w-0 max-w-full rounded-xl border border-stone-300 px-3 py-2 text-sm text-[#1C241E]"
+                  />
+                </label>
+                <label className="block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                  <span>Judge</span>
+                  <input
+                    placeholder="Judge Name"
+                    value={form.judge}
+                    onChange={(e) => setForm({ ...form, judge: e.target.value })}
+                    className="w-full min-w-0 rounded-xl border border-stone-300 px-3 py-2 text-sm text-[#1C241E]"
+                  />
+                </label>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Rabbits in Class</label>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] items-start gap-2">
+                <label className="block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                  <span>Rabbit class</span>
+                  <select
+                    value={form.rabbitClass}
+                    onChange={(e) => setForm({ ...form, rabbitClass: e.target.value })}
+                    className="w-full min-w-0 max-w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-[#1C241E]"
+                  >
+                    <option>Senior Buck</option>
+                    <option>Senior Doe</option>
+                    <option>6/8 Buck</option>
+                    <option>6/8 Doe</option>
+                    <option>Junior Buck</option>
+                    <option>Junior Doe</option>
+                  </select>
+                </label>
+                <label className="@container block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                  <span>Placement</span>
+                  <select
+                    value={form.placement}
+                    onChange={(e) => setForm({ ...form, placement: e.target.value })}
+                    className="w-full min-w-0 max-w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-[#1C241E]"
+                  >
+                    {SHOW_PLACEMENTS.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                  <span aria-hidden="true" data-selected-placement className="block [overflow-wrap:anywhere] @[18rem]:hidden">
+                    {form.placement}
+                  </span>
+                </label>
+              </div>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2">
+                <label className="block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                  <span>Rabbits in Class</span>
                   <input
                     type="number"
                     min="1"
                     value={form.rabbitsInClass}
                     onChange={(e) => setForm({ ...form, rabbitsInClass: Number(e.target.value) })}
-                    className="w-full px-3 py-1.5 rounded-xl border border-stone-300 text-sm"
+                    className="w-full min-w-0 rounded-xl border border-stone-300 px-3 py-1.5 text-sm text-[#1C241E]"
                   />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Exhibitors</label>
+                </label>
+                <label className="block min-w-0 space-y-1 text-xs font-semibold text-stone-600">
+                  <span>Exhibitors</span>
                   <input
                     type="number"
                     min="1"
                     value={form.exhibitorsInClass}
                     onChange={(e) => setForm({ ...form, exhibitorsInClass: Number(e.target.value) })}
-                    className="w-full px-3 py-1.5 rounded-xl border border-stone-300 text-sm"
+                    className="w-full min-w-0 rounded-xl border border-stone-300 px-3 py-1.5 text-sm text-[#1C241E]"
                   />
-                </div>
+                </label>
               </div>
               <label className="flex items-center gap-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 p-2.5 rounded-xl cursor-pointer">
                 <input
@@ -1550,7 +1571,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
               </fieldset>
             </form>
 
-            <div className="min-w-0 lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+            <div className="min-w-0 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
               {data.records.length === 0 ? (
                 <div className="p-10 text-center text-stone-500 text-sm">No show records logged yet.</div>
               ) : (
