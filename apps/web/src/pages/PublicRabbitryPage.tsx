@@ -289,12 +289,12 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
   return (
     <div className="min-h-screen bg-[#F6F5F0]">
       {/* Top Bar */}
-      <nav className="bg-white/90 backdrop-blur-xs border-b border-[#E5E2D8] sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 h-12 flex items-center justify-between text-xs">
+      <nav className="bg-white/90 backdrop-blur-xs border-b border-[#E5E2D8] sticky top-0 z-30 [@media(max-height:420px)]:static">
+        <div className="max-w-5xl mx-auto flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 text-xs">
           <Link to={user ? '/community' : '/'} className="font-extrabold text-[#1B4332] flex items-center gap-1.5">
             🐇 RabbitTree
           </Link>
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-2">
             <Link to="/marketplace" className="font-semibold text-stone-600 hover:text-[#1B4332]">
               Marketplace
             </Link>
@@ -328,16 +328,16 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
 
           {/* Profile Avatar, Bio, Stats, & Actions */}
           <div className="px-6 pb-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14 mb-4">
-              <div className="flex items-end gap-4">
-                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full ring-4 ring-white bg-[#EDF6F0] overflow-hidden shadow-md flex items-center justify-center shrink-0">
+            <div className="flex flex-col flex-wrap sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14 mb-4">
+              <div className="flex min-w-0 max-w-full flex-wrap items-end gap-4 sm:flex-[1_1_18rem]">
+                <div className="aspect-square w-24 max-w-full sm:w-28 rounded-full ring-4 ring-white bg-[#EDF6F0] overflow-hidden shadow-md flex items-center justify-center shrink-0">
                   {rabbitry.avatarUrl ? (
                     <img src={apiUrl(rabbitry.avatarUrl)} alt={rabbitry.name} className="w-full h-full object-cover" />
                   ) : (
                     <span className="text-2xl sm:text-3xl font-extrabold text-[#1B4332]">{initials}</span>
                   )}
                 </div>
-                <div className="pb-1 min-w-0">
+                <div className="min-w-0 max-w-full flex-[1_1_7rem] pb-1 [overflow-wrap:anywhere]">
                   <div className="flex flex-wrap items-center gap-2">
                     <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1C241E] leading-tight">{rabbitry.name}</h1>
                     {rabbitry.rabbitreeNumber && (
@@ -358,28 +358,30 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
               </div>
 
               {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={event => { qrOpener.current = event.currentTarget; setShowQrModal(true); }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700 cursor-pointer"
+                  className="inline-flex min-w-0 max-w-full items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700 cursor-pointer"
                   title="Show scannable RabbitTree QR code"
                 >
-                  <QrCode className="w-3.5 h-3.5 text-[#1B4332]" /> QR Code
+                  <QrCode aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-[#1B4332]" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">QR Code</span>
                 </button>
                 {isOwner ? (
                   <Link
                     to="/settings"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700"
+                    className="inline-flex min-w-0 max-w-full items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700"
                   >
-                    <Pencil className="w-3.5 h-3.5" /> Edit Profile &amp; Photos
+                    <Pencil aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">Edit Profile &amp; Photos</span>
                   </Link>
                 ) : (
                   <>
                     {user && (
                       <button
                         onClick={handleToggleConnect}
-                        className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                        className={`inline-flex min-w-0 max-w-full items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
                           isFollowing
                             ? 'bg-[#EDF6F0] text-[#1B4332] border border-[#B7E4C7]'
                             : 'bg-stone-900 hover:bg-stone-800 text-white'
@@ -387,11 +389,13 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                       >
                         {isFollowing ? (
                           <>
-                            <UserCheck className="w-3.5 h-3.5" /> Connected
+                            <UserCheck aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                            <span className="min-w-0 [overflow-wrap:anywhere]">Connected</span>
                           </>
                         ) : (
                           <>
-                            <UserPlus className="w-3.5 h-3.5" /> Connect
+                            <UserPlus aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                            <span className="min-w-0 [overflow-wrap:anywhere]">Connect</span>
                           </>
                         )}
                       </button>
@@ -400,9 +404,10 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                       type="button"
                       ref={profileMessageButton}
                       onClick={event => openMessageModal(event.currentTarget)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer shadow-xs"
+                      className="inline-flex min-w-0 max-w-full items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer shadow-xs"
                     >
-                      <MessageSquare className="w-3.5 h-3.5" /> Message Rabbitry
+                      <MessageSquare aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">Message Rabbitry</span>
                     </button>
                   </>
                 )}
@@ -437,8 +442,9 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                 </span>
               )}
               {rabbitry.email && (
-                <a href={`mailto:${rabbitry.email}`} className="inline-flex items-center gap-1 hover:text-[#1B4332] hover:underline">
-                  <Mail className="w-3.5 h-3.5 text-stone-400" /> {rabbitry.email}
+                <a href={`mailto:${rabbitry.email}`} className="inline-flex min-w-0 max-w-full items-start gap-1 hover:text-[#1B4332] hover:underline">
+                  <Mail aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-stone-400" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{rabbitry.email}</span>
                 </a>
               )}
               {rabbitry.phone && (

@@ -1,7 +1,7 @@
 import { exportFile } from '../lib/fileExport';
 import { localDateKey } from '@rabbittree/shared';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { DollarSign, Download, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
@@ -84,6 +84,9 @@ function PanelStatus({ label, panel }: {
 
 export function FinancesPage() {
   const { settings } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedStart = searchParams.get('start') || '';
+  const dashboardStart = searchParams.get('dashboard') === 'month' && /^\d{4}-(0[1-9]|1[0-2])-01$/.test(requestedStart) ? requestedStart : '';
   const { hash } = useLocation();
   const [tab, setTab] = useState<'ledger' | 'roi' | 'contacts'>('ledger');
   const [profitabilityPeriod, setProfitabilityPeriod] = useState<ProfitabilityPeriod>({ start: '', end: '' });
@@ -113,7 +116,21 @@ export function FinancesPage() {
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
 
-  const [ledgerFilters, setLedgerFilters] = useState<LedgerFilters>(NO_LEDGER_FILTERS);
+  const [ledgerFilters, setLedgerFilters] = useState<LedgerFilters>(() => ({ ...NO_LEDGER_FILTERS, start: dashboardStart }));
+  useEffect(() => {
+    if (dashboardStart) setLedgerFilters({ ...NO_LEDGER_FILTERS, start: dashboardStart });
+  }, [dashboardStart]);
+  function clearLedgerFilters() {
+    setLedgerFilters(NO_LEDGER_FILTERS);
+    setExportError('');
+    setExportStatus('');
+    if (dashboardStart) setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('dashboard');
+      next.delete('start');
+      return next;
+    }, { replace: true });
+  }
   const [exportError, setExportError] = useState('');
   const [exportStatus, setExportStatus] = useState('');
   const dateRangeInvalid = Boolean(ledgerFilters.start && ledgerFilters.end && ledgerFilters.start > ledgerFilters.end);
@@ -327,6 +344,11 @@ export function FinancesPage() {
         </div>
       )}
 
+      {dashboardStart && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: net income for transactions from {dashboardStart} onward.</span>
+        <button type="button" onClick={clearLedgerFilters} className="workspace-button">Clear dashboard finance filter</button>
+      </div>}
+
       {/* Tabs */}
       <div className="flex flex-wrap gap-1.5">
         <button
@@ -358,12 +380,12 @@ export function FinancesPage() {
       {/* Ledger Tab */}
       {tab === 'ledger' && (
         <div className="grid lg:grid-cols-3 gap-6">
-          <form onSubmit={handleAddTx} aria-label="Ledger entry" className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+          <form onSubmit={handleAddTx} aria-label="Ledger entry" className="min-w-0 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
             <PanelStatus label="animals for linking" panel={rabbitPanel} />
             <PanelStatus label="contacts for linking" panel={contactsPanel} />
             {txSaveError && <p role="alert" className="text-sm text-rose-800">{txSaveError}</p>}
             {txSaving && <p role="status" className="text-sm text-stone-600">Saving ledger entry…</p>}
-            <fieldset disabled={txSaving} className="space-y-3">
+            <fieldset disabled={txSaving} className="min-w-0 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
                 <DollarSign className="w-4 h-4 text-[#1B4332]" /> {editingTxId ? 'Edit Transaction' : 'Record Transaction'}
@@ -407,7 +429,7 @@ export function FinancesPage() {
                 <option key={c}>{c}</option>
               ))}
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2 [&>input]:min-w-0 [&>input]:w-full">
               <input
                 type="text"
                 required
@@ -430,8 +452,8 @@ export function FinancesPage() {
                 onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}
                 className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
-              <p id="ledger-amount-help" className="col-span-2 text-xs text-stone-600">Use up to 2 decimal places, without thousands separators.</p>
-              {amountError && <p id="ledger-amount-error" role="alert" className="col-span-2 text-xs text-rose-800">{amountError}</p>}
+              <p id="ledger-amount-help" className="col-span-full text-xs text-stone-600">Use up to 2 decimal places, without thousands separators.</p>
+              {amountError && <p id="ledger-amount-error" role="alert" className="col-span-full text-xs text-rose-800">{amountError}</p>}
             </div>
             <input
               placeholder="Description (e.g. 50lb pellets, kit sale)"
@@ -479,7 +501,7 @@ export function FinancesPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 id="finance-ledger-filters" className="font-semibold text-[#1C241E]">Filter ledger</h2>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => { setLedgerFilters(NO_LEDGER_FILTERS); setExportError(''); setExportStatus(''); }} className="workspace-button">Clear filters</button>
+                  <button type="button" onClick={clearLedgerFilters} className="workspace-button">Clear filters</button>
                   <button type="button" onClick={() => void exportLedger()} disabled={!visibleTransactions.length || dateRangeInvalid}
                     className="workspace-button inline-flex items-center gap-1.5 disabled:opacity-50">
                     <Download aria-hidden="true" className="size-4" /> Export filtered CSV

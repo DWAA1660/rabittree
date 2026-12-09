@@ -1,4 +1,5 @@
 import { localDateKey } from '@rabbittree/shared';
+import { useSearchParams } from 'react-router-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Circle, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
 import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/shared';
@@ -56,6 +57,15 @@ function LoadNotice({ state, label, retry }: { state: LoadState; label: string; 
 
 export function TasksPage() {
   const { settings } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const dashboardDue = searchParams.get('dashboard') === 'due';
+  function clearDashboardDue() {
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('dashboard');
+      return next;
+    }, { replace: true });
+  }
   const [tasks, setTasks] = useState<Task[]>([]);
   const [chains, setChains] = useState<BreedChainTemplate[]>([]);
   const [taskLoad, setTaskLoad] = useState<LoadState>('loading');
@@ -321,7 +331,7 @@ export function TasksPage() {
   }
 
   const today = localDateKey(undefined, settings?.timeZone ?? undefined);
-  const pending = tasks.filter((t) => t.status === 'pending');
+  const pending = tasks.filter((t) => t.status === 'pending' && (!dashboardDue || t.dueDate <= today));
   const completed = tasks.filter((t) => t.status === 'completed');
   const completionDate = (task: Task) => task.completedAt && Number.isFinite(Date.parse(task.completedAt))
     ? localDateKey(new Date(task.completedAt), settings?.timeZone ?? undefined)
@@ -362,19 +372,19 @@ export function TasksPage() {
           value={newTask.title}
           onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
           placeholder="Add a barn task (e.g. Sanitize nest boxes, Trim nails Row B)..."
-          className="sm:col-span-5 px-3 py-2 rounded-xl border border-stone-300 text-sm"
+          className="min-w-0 sm:col-span-6 xl:col-span-4 px-3 py-2 rounded-xl border border-stone-300 text-sm"
         />
         <input
           type="date" required aria-label="New task due date" disabled={addingTask}
           value={newTask.dueDate}
           onChange={(e) => setNewTask({ ...newTask, dueDate: e.target.value })}
-          className="sm:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm"
+          className="min-w-0 sm:col-span-6 xl:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm"
         />
         <select
           aria-label="New task recurrence" disabled={addingTask}
           value={newTask.recurrence}
           onChange={(e) => setNewTask({ ...newTask, recurrence: e.target.value as any })}
-          className="sm:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+          className="min-w-0 sm:col-span-4 xl:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
         >
           <option value="none">One-time</option>
           <option value="daily">Daily</option>
@@ -386,7 +396,7 @@ export function TasksPage() {
           aria-label="New task priority" disabled={addingTask}
           value={newTask.priority}
           onChange={(e) => setNewTask({ ...newTask, priority: e.target.value as any })}
-          className="sm:col-span-1 px-2 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+          className="min-w-0 sm:col-span-4 xl:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
         >
           <option value="normal">Normal</option>
           <option value="high">High</option>
@@ -394,7 +404,7 @@ export function TasksPage() {
         </select>
         <button
           type="submit" disabled={addingTask}
-          className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+          className="min-w-0 sm:col-span-4 xl:col-span-2 inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
         >
           <Plus className="w-4 h-4" aria-hidden="true" /> {addingTask ? 'Adding task…' : 'Add Task'}
         </button>
@@ -440,6 +450,11 @@ export function TasksPage() {
         label={tab === 'chains' ? 'breed chain templates' : 'tasks'}
         retry={tab === 'chains' ? loadChains : loadTasks}
       />
+
+      {tab === 'pending' && dashboardDue && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: pending tasks due today or earlier.</span>
+        <button type="button" onClick={clearDashboardDue} className="workspace-button">Clear dashboard task filter</button>
+      </div>}
 
       {tab === 'completed' && (
         <fieldset className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 rounded-2xl border border-stone-200 bg-white p-4">

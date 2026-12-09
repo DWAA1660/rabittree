@@ -629,7 +629,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-12 gap-6 items-start">
+      <div className="grid min-w-0 grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Breed Groups Sidebar */}
         <aside className="hidden lg:block lg:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-3">
@@ -697,7 +697,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
         </aside>
 
         {/* Main Marketplace Listings Column */}
-        <div className="lg:col-span-9 space-y-4">
+        <div className="min-w-0 lg:col-span-9 space-y-4">
           {/* Filters Bar */}
           {/* Two-Sided Delivery & Local Pickup Town Filter */}
           <div className="bg-[#EDF6F0]/70 rounded-2xl border border-[#B7E4C7] p-3.5 space-y-2.5">
@@ -826,7 +826,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               aria-label="Species"
               value={speciesFilter}
               onChange={(e) => updateFilters({ species: e.target.value as MarketplaceFilters['species'] })}
-              className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+              className="max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="all">All Species</option>
               <option value="rabbit">🐇 Rabbits</option>
@@ -836,13 +836,13 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               aria-label="Sex"
               value={sex}
               onChange={(e) => updateFilters({ sex: e.target.value as MarketplaceFilters['sex'] })}
-              className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+              className="max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="all">All Sexes</option>
               <option value="buck">Bucks / Boars</option>
               <option value="doe">Does / Sows</option>
             </select>
-            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+            <label className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-xs font-semibold text-stone-700">
               Maximum price (listing currency)
               <input
                 type="number"
@@ -850,7 +850,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 step="0.01"
                 value={maxPrice}
                 onChange={(e) => setMaxPrice(e.target.value)}
-                className="w-24 px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
+                className="w-24 max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
               />
             </label>
             <select
@@ -861,7 +861,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 setClosestFirst(e.target.value === 'closest');
                 if (e.target.value !== 'closest') updateFilters({ sort: e.target.value as MarketplaceFilters['sort'] });
               }}
-              className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+              className="max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="closest" disabled={!hasActiveBuyerFilter}>Closest to Me</option>
               <option value="newest">Newest Listed</option>
