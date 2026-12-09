@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 test('keeps independent transfer-status filters while reviewing and updating transfer history', async ({ page, request }, info) => {
-  const email = `audit-transfer-filters-${info.project.name}@example.test`;
+  const runId = randomUUID();
+  const email = `audit-transfer-filters-${info.project.name}-${runId}@example.test`;
   const password = 'fixture-only-password';
   const account = await request.post('/api/v1/auth/register', { data: {
-    email, password, ownerName: 'Transfer QA', rabbitryName: 'Transfer fixture', seedDemo: false,
+    email, password, ownerName: 'Transfer QA', rabbitryName: `Transfer ${runId}`, seedDemo: false,
   } });
   expect(account.status()).toBe(201);
   const date = '2026-04-03T13:00:00.000Z';
@@ -20,7 +22,11 @@ test('keeps independent transfer-status filters while reviewing and updating tra
     transfer('Incoming declined', 'declined'),
   ];
   const sent = [transfer('Sent pending', 'pending'), transfer('Sent accepted', 'accepted')];
-  await page.route('**/api/v1/transfers', (route) => route.fulfill({ json: { incoming, sent } }));
+  let transferRefreshFails = false;
+  await page.route('**/api/v1/transfers', (route) =>
+    transferRefreshFails
+      ? route.fulfill({ status: 503, json: { error: 'Transfer fixture unavailable' } })
+      : route.fulfill({ json: { incoming, sent } }));
   await page.route('**/api/v1/transfers/*/decline', async (route) => {
     incoming[0].status = 'declined';
     await route.fulfill({ json: { ok: true } });
@@ -58,4 +64,16 @@ test('keeps independent transfer-status filters while reviewing and updating tra
   await incomingStatus.selectOption('cancelled');
   await expect(inbox.getByText('Incoming revoked', { exact: true })).toBeVisible();
   await expect(inbox.locator('span').filter({ hasText: /^Revoked$/ })).toBeVisible();
+
+  transferRefreshFails = true;
+  await page.getByPlaceholder('Search name, tattoo, breed, variety, cage...').fill('fixture');
+  await expect(page.getByRole('alert')).toContainText('Could not refresh pedigree transfers.');
+  await expect(inbox.getByText('Incoming revoked', { exact: true })).toBeVisible();
+  await expect(outbox.getByText('Sent accepted', { exact: true })).toBeVisible();
+
+  transferRefreshFails = false;
+  await page.getByRole('button', { name: 'Retry transfers' }).click();
+  await expect(page.getByRole('button', { name: 'Retry transfers' })).toHaveCount(0);
+  await expect(incomingStatus).toHaveValue('cancelled');
+  await expect(sentStatus).toHaveValue('accepted');
 });

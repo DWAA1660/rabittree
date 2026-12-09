@@ -130,40 +130,50 @@ export function createAuthRouter(db: DB, options: AuthRouterOptions = {}): Route
     }
 
     const email = parsed.data.email.trim().toLowerCase();
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
-    if (existing) {
-      res.status(409).json({ error: 'An account with this email already exists' });
-      return;
+    const ownerName = parsed.data.ownerName.trim();
+    const duplicate = { error: 'An account with this email already exists' };
+    try {
+      const existing = db.prepare('SELECT id FROM users WHERE email = ?');
+      if (existing.get(email)) {
+        res.status(409).json(duplicate);
+        return;
+      }
+
+      const userId = newId('usr');
+      const passwordHash = await hashPassword(parsed.data.password);
+      const now = new Date().toISOString();
+      const result = db.transaction(() => {
+        // A second registration could have finished while hashing this password.
+        if (existing.get(email)) return null;
+        db.prepare('INSERT INTO users (id, email, password_hash, owner_name, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(userId, email, passwordHash, ownerName, now);
+
+        initializeUserWorkspace(db, {
+          userId,
+          email,
+          ownerName,
+          rabbitryName: parsed.data.rabbitryName.trim(),
+          prefix: parsed.data.prefix?.trim() || '',
+          speciesMode: parsed.data.speciesMode || 'rabbits',
+        });
+        if (parsed.data.seedDemo) seedDemoRabbitry(db, userId);
+
+        const row = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(userId);
+        return {
+          token: signJwt(userId, email),
+          user: { id: userId, email, ownerName },
+          settings: mapSettings(row),
+        };
+      })();
+      if (!result) {
+        res.status(409).json(duplicate);
+        return;
+      }
+      res.status(201).json(result);
+    } catch {
+      console.error('Registration could not initialize a workspace.');
+      res.status(500).json({ error: 'Could not create your account. Please try again.' });
     }
-
-    const userId = newId('usr');
-    const passwordHash = await hashPassword(parsed.data.password);
-    const now = new Date().toISOString();
-
-    db.prepare('INSERT INTO users (id, email, password_hash, owner_name, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(userId, email, passwordHash, parsed.data.ownerName.trim(), now);
-
-    initializeUserWorkspace(db, {
-      userId,
-      email,
-      ownerName: parsed.data.ownerName.trim(),
-      rabbitryName: parsed.data.rabbitryName.trim(),
-      prefix: parsed.data.prefix?.trim() || '',
-      speciesMode: parsed.data.speciesMode || 'rabbits',
-    });
-
-    if (parsed.data.seedDemo) {
-      seedDemoRabbitry(db, userId);
-    }
-
-    const settingsRow = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(userId);
-    const token = signJwt(userId, email);
-
-    res.status(201).json({
-      token,
-      user: { id: userId, email, ownerName: parsed.data.ownerName.trim() },
-      settings: mapSettings(settingsRow),
-    });
   });
 
   router.post('/login', async (req, res) => {
