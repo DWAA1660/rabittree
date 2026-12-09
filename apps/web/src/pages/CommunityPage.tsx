@@ -193,6 +193,13 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [showBioModal, setShowBioModal] = useState(false);
+  const bioDialog = useRef<HTMLDialogElement>(null);
+  const bioTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const dialog = bioDialog.current;
+    if (showBioModal && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [showBioModal]);
   const [bioDraft, setBioDraft] = useState('');
   const [locationDraft, setLocationDraft] = useState('');
   const [savingBio, setSavingBio] = useState(false);
@@ -460,10 +467,17 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     }
   }
 
-  function openBioEditor() {
+  function openBioEditor(event: React.MouseEvent<HTMLButtonElement>) {
+    bioTrigger.current = event.currentTarget;
     setBioDraft(settings?.bio || '');
     setLocationDraft(settings?.location || '');
     setShowBioModal(true);
+  }
+
+  function closeBioEditor() {
+    bioDialog.current?.close();
+    setShowBioModal(false);
+    bioTrigger.current?.focus();
   }
 
   async function handleSaveQuickBio(e: React.FormEvent) {
@@ -476,7 +490,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
         body: JSON.stringify({ ...settings, bio: bioDraft, location: locationDraft }),
       });
       setSettings(updated);
-      setShowBioModal(false);
+      closeBioEditor();
       loadFeed();
     } finally {
       setSavingBio(false);
@@ -2056,18 +2070,24 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
 
       {/* QUICK BIO / LOCATION EDIT MODAL */}
       {showBioModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-[#1C241E]">Edit Your Social Bio</h3>
-              <button onClick={() => setShowBioModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+        <dialog
+          ref={bioDialog}
+          aria-labelledby="community-bio-title"
+          onCancel={(event) => { event.preventDefault(); closeBioEditor(); }}
+          className="m-auto max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-md overflow-auto rounded-2xl bg-white p-4 shadow-xl backdrop:bg-black/50 sm:p-6"
+        >
+          <div className="min-w-0 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <h3 id="community-bio-title" className="min-w-0 font-bold text-base text-[#1C241E]">Edit Your Social Bio</h3>
+              <button type="button" aria-label="Close bio editor" onClick={closeBioEditor} className="shrink-0 p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleSaveQuickBio} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Location (City, State)</label>
+                <label htmlFor="community-bio-location" className="block text-xs font-semibold text-stone-700 mb-1">Location (City, State)</label>
                 <input
+                  id="community-bio-location"
                   value={locationDraft}
                   onChange={(e) => setLocationDraft(e.target.value)}
                   placeholder="e.g. Lexington, KY"
@@ -2075,8 +2095,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry Bio</label>
+                <label htmlFor="community-bio-text" className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry Bio</label>
                 <textarea
+                  id="community-bio-text"
                   rows={4}
                   value={bioDraft}
                   onChange={(e) => setBioDraft(e.target.value)}
@@ -2084,14 +2105,14 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <Link to="/settings" className="text-xs font-semibold text-[#1B4332] hover:underline">
                   Full profile &amp; photo settings →
                 </Link>
-                <div className="flex gap-2">
+                <div className="flex min-w-0 flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowBioModal(false)}
+                    onClick={closeBioEditor}
                     className="px-3.5 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer"
                   >
                     Cancel
@@ -2107,7 +2128,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
               </div>
             </form>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* EDIT POST MODAL */}
