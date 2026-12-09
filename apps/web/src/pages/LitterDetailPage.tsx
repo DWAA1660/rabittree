@@ -148,6 +148,16 @@ export function LitterDetailPage() {
 
   // Litter Journal Log state
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
+  const [journalBusy, setJournalBusy] = useState<'save' | 'delete' | null>(null);
+  const journalOperation = useRef<symbol | null>(null);
+  const [journalError, setJournalError] = useState('');
+  const [journalStatus, setJournalStatus] = useState('');
+  const [deleteLogTarget, setDeleteLogTarget] = useState<LitterLog | null>(null);
+  const [deleteLogError, setDeleteLogError] = useState('');
+  const deleteLogDialog = useRef<HTMLDialogElement>(null);
+  const deleteLogTrigger = useRef<HTMLButtonElement | null>(null);
+  const journalHeading = useRef<HTMLHeadingElement>(null);
+  const logTitleInput = useRef<HTMLInputElement>(null);
   const [logForm, setLogForm] = useState({
     eventType: 'note' as LitterLogEventType,
     eventDate: localDateKey(undefined, settings?.timeZone ?? undefined),
@@ -510,22 +520,103 @@ export function LitterDetailPage() {
     }
   }
 
-  async function saveLitterLog(e: React.FormEvent) {
-    e.preventDefault();
-    if (!id || !logForm.title.trim()) return;
-    if (editingLogId) {
-      await apiFetch(`/litter-logs/${editingLogId}`, { method: 'PUT', body: JSON.stringify(logForm) });
-      setEditingLogId(null);
-    } else {
-      await apiFetch(`/litters/${id}/logs`, { method: 'POST', body: JSON.stringify(logForm) });
-    }
+  useEffect(() => {
+    const dialog = deleteLogDialog.current;
+    if (deleteLogTarget && dialog && !dialog.open) dialog.showModal();
+  }, [deleteLogTarget]);
+
+  useEffect(() => {
+    setEditingLogId(null);
+    setDeleteLogTarget(null);
+    setDeleteLogError('');
+    setJournalError('');
+    setJournalStatus('');
+    setJournalBusy(null);
     setLogForm({ eventType: 'note', eventDate: localDateKey(undefined, settings?.timeZone ?? undefined), title: '', notes: '' });
-    load();
+    return () => { journalOperation.current = null; };
+  }, [id]);
+
+  function resetLogEditor() {
+    setEditingLogId(null);
+    setJournalError('');
+    setLogForm({ eventType: 'note', eventDate: localDateKey(undefined, settings?.timeZone ?? undefined), title: '', notes: '' });
   }
 
-  async function deleteLitterLog(logId: string) {
-    await apiFetch(`/litter-logs/${logId}`, { method: 'DELETE' });
-    load();
+  async function saveLitterLog(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id || !logForm.title.trim() || journalOperation.current) return;
+    const operation = Symbol('journal save');
+    journalOperation.current = operation;
+    setJournalBusy('save');
+    setJournalError('');
+    setJournalStatus('');
+    try {
+      await apiFetch(editingLogId ? `/litter-logs/${editingLogId}` : `/litters/${id}/logs`, {
+        method: editingLogId ? 'PUT' : 'POST', body: JSON.stringify(logForm),
+      });
+      if (journalOperation.current !== operation) return;
+      resetLogEditor();
+      setJournalStatus('Observation saved.');
+      try { await load(); }
+      catch {
+        if (journalOperation.current === operation) setJournalStatus('Observation saved, but the journal could not refresh.');
+      }
+    } catch (error) {
+      if (journalOperation.current === operation) {
+        setJournalError(error instanceof Error ? `Could not save observation: ${error.message}` : 'Could not save observation. Try again.');
+      }
+    } finally {
+      if (journalOperation.current === operation) {
+        journalOperation.current = null;
+        setJournalBusy(null);
+      }
+    }
+  }
+
+  function askDeleteLitterLog(log: LitterLog, trigger: HTMLButtonElement) {
+    if (journalOperation.current) return;
+    deleteLogTrigger.current = trigger;
+    setDeleteLogError('');
+    setDeleteLogTarget(log);
+  }
+
+  function closeLogDeletion(restoreFocus = true) {
+    deleteLogDialog.current?.close();
+    setDeleteLogTarget(null);
+    setDeleteLogError('');
+    if (restoreFocus) deleteLogTrigger.current?.focus();
+    else journalHeading.current?.focus();
+  }
+
+  async function deleteLitterLog() {
+    if (!deleteLogTarget || journalOperation.current) return;
+    const logId = deleteLogTarget.id;
+    const operation = Symbol('journal deletion');
+    journalOperation.current = operation;
+    setJournalBusy('delete');
+    setDeleteLogError('');
+    setJournalStatus('');
+    try {
+      await apiFetch(`/litter-logs/${logId}`, { method: 'DELETE' });
+      if (journalOperation.current !== operation) return;
+      if (editingLogId === logId) resetLogEditor();
+      setData((current) => current ? { ...current, logs: (current.logs ?? []).filter((log) => log.id !== logId) } : current);
+      closeLogDeletion(false);
+      setJournalStatus('Observation deleted.');
+      try { await load(); }
+      catch {
+        if (journalOperation.current === operation) setJournalStatus('Observation deleted, but the journal could not refresh.');
+      }
+    } catch (error) {
+      if (journalOperation.current === operation) {
+        setDeleteLogError(error instanceof Error ? `Could not delete observation: ${error.message}` : 'Could not delete observation. Try again or cancel.');
+      }
+    } finally {
+      if (journalOperation.current === operation) {
+        journalOperation.current = null;
+        setJournalBusy(null);
+      }
+    }
   }
 
   if (!data || data.litter.id !== id) {
@@ -639,9 +730,9 @@ export function LitterDetailPage() {
       {/* Litter Summary Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold text-[#1C241E]">Litter {litter.code}</h1>
+          <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="min-w-0 max-w-full text-2xl font-bold text-[#1C241E]">Litter {litter.code}</h1>
               <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
                 {litter.status}
               </span>
@@ -1097,7 +1188,7 @@ export function LitterDetailPage() {
 
       {/* Litter Observation & Milestone Journal */}
       <div className="grid lg:grid-cols-3 gap-5">
-        <form onSubmit={saveLitterLog} className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+        <form onSubmit={saveLitterLog} aria-label="Litter observation editor" aria-busy={journalBusy === 'save'} className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
               <ClipboardList className="w-4 h-4 text-[#1B4332]" />
@@ -1106,10 +1197,8 @@ export function LitterDetailPage() {
             {editingLogId && (
               <button
                 type="button"
-                onClick={() => {
-                  setEditingLogId(null);
-                  setLogForm({ eventType: 'note', eventDate: localDateKey(undefined, settings?.timeZone ?? undefined), title: '', notes: '' });
-                }}
+                disabled={Boolean(journalBusy)}
+                onClick={resetLogEditor}
                 className="text-xs font-semibold text-stone-500 hover:underline cursor-pointer"
               >
                 Cancel
@@ -1117,6 +1206,9 @@ export function LitterDetailPage() {
             )}
           </div>
 
+          {journalError && <p role="alert" className="text-sm text-red-800">{journalError}</p>}
+          {journalStatus && <p role="status" className="text-sm text-stone-700">{journalStatus}</p>}
+          <fieldset disabled={Boolean(journalBusy)} className="min-w-0 space-y-3">
           <div className="flex flex-wrap gap-1">
             {LITTER_EVENT_PRESETS.slice(0, 6).map((pr) => (
               <button
@@ -1132,6 +1224,7 @@ export function LitterDetailPage() {
 
           <div className="grid grid-cols-2 gap-2">
             <select
+              aria-label="Observation category"
               value={logForm.eventType}
               onChange={(e) => setLogForm({ ...logForm, eventType: e.target.value as LitterLogEventType })}
               className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white"
@@ -1141,7 +1234,9 @@ export function LitterDetailPage() {
               ))}
             </select>
             <input
+              aria-label="Observation date"
               type="date"
+              required
               value={logForm.eventDate}
               onChange={(e) => setLogForm({ ...logForm, eventDate: e.target.value })}
               className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs"
@@ -1149,6 +1244,8 @@ export function LitterDetailPage() {
           </div>
 
           <input
+            aria-label="Observation title"
+            ref={logTitleInput}
             required
             placeholder="Milestone / Observation (e.g. Eyes opened cleanly)"
             value={logForm.title}
@@ -1156,6 +1253,7 @@ export function LitterDetailPage() {
             className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
           />
           <textarea
+            aria-label="Observation notes"
             rows={2}
             placeholder="Details, foster adjustments, nest condition..."
             value={logForm.notes}
@@ -1166,12 +1264,13 @@ export function LitterDetailPage() {
             type="submit"
             className="w-full py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
           >
-            {editingLogId ? 'Update Entry' : 'Save Litter Entry'}
+            {journalBusy === 'save' ? 'Saving observation…' : editingLogId ? 'Update Entry' : 'Save Litter Entry'}
           </button>
+          </fieldset>
         </form>
 
         <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
-          <h2 className="font-bold text-base text-[#1C241E]">Litter Observation Journal ({logs.length})</h2>
+          <h2 ref={journalHeading} tabIndex={-1} className="font-bold text-base text-[#1C241E]">Litter Observation Journal ({logs.length})</h2>
           {logs.length === 0 ? (
             <p className="text-sm text-stone-500 py-6 text-center">
               No journal notes yet. Log fur pulling, eyes opening, nest checks, fostering, or weaning observations.
@@ -1199,8 +1298,14 @@ export function LitterDetailPage() {
                     </div>
                   ) : <div className="no-print flex items-center gap-1">
                     <button
+                      type="button"
+                      disabled={Boolean(journalBusy)}
+                      aria-label={`Edit observation: ${lg.title}`}
                       onClick={() => {
+                        setJournalError('');
+                        setJournalStatus('');
                         setEditingLogId(lg.id);
+                        logTitleInput.current?.focus();
                         setLogForm({ eventType: lg.eventType, eventDate: lg.eventDate, title: lg.title, notes: lg.notes });
                       }}
                       className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer"
@@ -1209,7 +1314,10 @@ export function LitterDetailPage() {
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
-                      onClick={() => deleteLitterLog(lg.id)}
+                      type="button"
+                      disabled={Boolean(journalBusy)}
+                      aria-label={`Delete observation: ${lg.title}`}
+                      onClick={(event) => askDeleteLitterLog(lg, event.currentTarget)}
                       className="p-1 text-stone-300 hover:text-red-500 cursor-pointer"
                       title="Delete entry"
                     >
@@ -1222,6 +1330,31 @@ export function LitterDetailPage() {
           )}
         </div>
       </div>
+
+      <dialog ref={deleteLogDialog} aria-labelledby="delete-observation-title" aria-describedby="delete-observation-description"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (journalBusy !== 'delete') closeLogDeletion();
+        }}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        {deleteLogTarget && (
+          <>
+            <h2 id="delete-observation-title" className="font-bold text-lg">Delete observation?</h2>
+            <p id="delete-observation-description" className="mt-2 break-words text-sm">
+              Delete <strong>{deleteLogTarget.title}</strong> from {deleteLogTarget.eventDate}
+              {' · '}{LITTER_EVENT_PRESETS.find((entry) => entry.type === deleteLogTarget.eventType)?.label || deleteLogTarget.eventType.replace(/_/g, ' ')}.
+              This cannot be undone.
+            </p>
+            {deleteLogError && <p role="alert" className="mt-2 text-sm text-red-800">{deleteLogError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={journalBusy === 'delete'} className="workspace-button min-h-11"
+                onClick={() => closeLogDeletion()}>Cancel</button>
+              <button type="button" disabled={journalBusy === 'delete'} className="workspace-button min-h-11"
+                onClick={() => void deleteLitterLog()}>{journalBusy === 'delete' ? 'Deleting…' : 'Delete observation'}</button>
+            </div>
+          </>
+        )}
+      </dialog>
 
       {/* Edit Litter Modal */}
       {showEditLitter && litterForm && (

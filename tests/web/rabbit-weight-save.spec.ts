@@ -16,6 +16,11 @@ test('weight drafts survive rejected saves and late acknowledgements cannot chan
   }
   const first = await newRabbit('Alder weight fixture');
   const second = await newRabbit('Birch weight fixture');
+  const initial = await request.post(`/api/v1/rabbits/${first}/weights`, {
+    headers, data: { weightGrams: 1000, recordedAt: '2027-07-30', notes: 'Existing measurement' },
+  });
+  expect(initial.status()).toBe(201);
+
   let releaseFailed!: () => void;
   let releaseLate!: () => void;
   const failedHold = new Promise<void>((resolve) => { releaseFailed = resolve; });
@@ -41,7 +46,7 @@ test('weight drafts survive rejected saves and late acknowledgements cannot chan
   await signIn.getByRole('button', { name: 'Sign In' }).click();
   await expect(page.getByRole('heading', { name: 'Rabbitry overview' })).toBeVisible();
   await page.goto(`/rabbits/${first}`);
-  await page.getByRole('button', { name: 'Weights (0)', exact: true }).click();
+  await page.getByRole('button', { name: 'Weights (1)', exact: true }).click();
   const form = page.getByRole('form', { name: 'Weight log form' });
   const pounds = form.getByLabel('Pounds', { exact: true });
   const ounces = form.getByLabel('Ounces', { exact: true });
@@ -59,9 +64,13 @@ test('weight drafts survive rejected saves and late acknowledgements cannot chan
     });
     await expect.poll(() => writes).toBe(1);
     await expect(form.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Edit weight recorded 2027-07-30' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Delete weight recorded 2027-07-30' })).toBeDisabled();
   } finally {
     releaseFailed();
   }
+  await expect(page.getByRole('button', { name: 'Edit weight recorded 2027-07-30' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Delete weight recorded 2027-07-30' })).toBeEnabled();
   await expect(form.getByRole('alert')).toContainText('offline outbox');
   await expect(pounds).toHaveValue('3');
   await expect(ounces).toHaveValue('12.5');
@@ -88,7 +97,7 @@ test('weight drafts survive rejected saves and late acknowledgements cannot chan
   await expect.poll(async () => {
     const record = await request.get(`/api/v1/rabbits/${first}`, { headers });
     return (await record.json()).weights.length;
-  }).toBe(1);
+  }).toBe(2);
   await expect(notes).toHaveValue('Birch draft');
   await expect(pounds).toHaveValue('4');
   await expect(form.getByText('Weight saved.')).toHaveCount(0);
