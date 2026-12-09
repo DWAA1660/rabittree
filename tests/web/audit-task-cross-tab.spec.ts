@@ -26,13 +26,16 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
   const listTask = tasks.getByRole('button', { name: 'Complete Complete from Tasks', exact: true });
   await expect(listTask).toBeVisible();
 
+  const earlier = await request.get('/api/v1/dashboard', { headers });
+  expect(earlier.ok()).toBeTruthy();
+  const snapshot = await earlier.text();
   await page.bringToFront();
   try {
-    await page.evaluate(() => {
-      // Model an active tab in headless Chromium and hold a real response
-      // after fetch, even if the app aborts its request while processing it.
+    await page.evaluate((body) => {
+      // Model an active tab in headless Chromium and deliver the captured
+      // server snapshot late, even if the app aborts the obsolete request.
       Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-      const testWindow = window as Window & { releaseTaskAudit?: () => void; capturedTaskAudit?: boolean };
+      const testWindow = window as Window & { releaseTaskAudit?: () => void; capturedTaskAudit?: boolean; deliveredTaskAudit?: boolean };
       const originalFetch = window.fetch.bind(window);
       let intercept = true;
       const gate = new Promise<void>(resolve => { testWindow.releaseTaskAudit = resolve; });
@@ -40,13 +43,13 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
         const url = new URL(input instanceof Request ? input.url : String(input), location.href);
         if (!intercept || url.pathname !== '/api/v1/dashboard') return originalFetch(input, options);
         intercept = false;
-        const response = await originalFetch(input, { ...options, signal: undefined });
         testWindow.capturedTaskAudit = true;
         await gate;
-        return response;
+        testWindow.deliveredTaskAudit = true;
+        return new Response(body, { headers: { 'Content-Type': 'application/json' } });
       };
       window.dispatchEvent(new Event('focus'));
-    });
+    }, snapshot);
     await expect.poll(() => page.evaluate(() =>
       (window as Window & { capturedTaskAudit?: boolean }).capturedTaskAudit,
     ), { message: 'capture a dashboard response before completing the task' }).toBeTruthy();
@@ -62,6 +65,10 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
       (window as Window & { releaseTaskAudit?: () => void }).releaseTaskAudit?.(),
     );
   }
+  await expect.poll(() => page.evaluate(() =>
+    (window as Window & { deliveredTaskAudit?: boolean }).deliveredTaskAudit,
+  )).toBeTruthy();
+  await expect(dashboardTask).toHaveCount(0);
   const taskOnOverview = page.getByRole('button', { name: 'Complete Complete from Overview', exact: true });
   await taskOnOverview.click();
   await expect(taskOnOverview).toHaveCount(0);
