@@ -1,0 +1,47 @@
+name: Diagnostic Android calendar handoff
+on:
+  pull_request:
+    paths: ['.github/workflows/diagnostic-calendar-share.yml', 'tests/diagnostics/calendar-share/**']
+permissions:
+  contents: read
+jobs:
+  android-share:
+    if: github.head_ref == 'diagnostic/calendar-share-282'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      VITE_API_BASE_URL: https://rabbit-fixture.invalid
+      VITE_PUBLIC_URL: https://rabbit-fixture.invalid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: bash scripts/native-build.sh android
+      - name: Build independent receiver fixture
+        run: bash tests/diagnostics/calendar-share/receiver.sh
+      - name: Enable emulator acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Verify RabbitTree hands exact iCalendar bytes to another Android app
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        timeout-minutes: 12
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-port: 5554
+          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: node tests/diagnostics/calendar-share/proof.mjs
