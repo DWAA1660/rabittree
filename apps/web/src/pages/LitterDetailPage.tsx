@@ -67,8 +67,8 @@ export function LitterDetailPage() {
   const { user, settings } = useAuth();
   const [data, setData] = useState<LitterDetailPayload | null>(null);
   const [kindleDate, setKindleDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
-  const [bornAlive, setBornAlive] = useState('6');
-  const [bornDead, setBornDead] = useState('0');
+  const [bornAlive, setBornAlive] = useState('');
+  const [bornDead, setBornDead] = useState('');
   const [weightKitId, setWeightKitId] = useState<string | null>(null);
   const [kitWeightLbs, setKitWeightLbs] = useState('');
   const [kitWeightOz, setKitWeightOz] = useState('');
@@ -173,12 +173,13 @@ export function LitterDetailPage() {
     if (sequence !== loadSequence.current) return;
     setData(res);
     if (res.litter.kindleDate) setKindleDate(res.litter.kindleDate);
-    if (res.litter.bornAlive) setBornAlive(String(res.litter.bornAlive));
-    if (res.litter.bornDead) setBornDead(String(res.litter.bornDead));
   }
 
   useEffect(() => {
     setFosterNotice(null);
+    setBornAlive('');
+    setBornDead('');
+    setKindleDate(localDateKey(undefined, settings?.timeZone ?? undefined));
     setAddingKit(false);
     setSavingKit(false);
     setEditingKit(null);
@@ -212,6 +213,11 @@ export function LitterDetailPage() {
 
   function recordKindling(e: React.FormEvent) {
     e.preventDefault();
+    if (!kindleDate || !/^\d+$/.test(bornAlive) || !/^\d+$/.test(bornDead) ||
+      Number(bornAlive) > 20 || Number(bornDead) > 20) {
+      setDateError('Enter a birth date and both observed counts; use 0 when none were observed.');
+      return;
+    }
     void saveDateAction({
       kindleDate,
       bornAlive: Number(bornAlive),
@@ -436,8 +442,8 @@ export function LitterDetailPage() {
       kindleDate: l.kindleDate || '',
       weanDate: l.weanDate || '',
       cage: l.cage,
-      bornAlive: l.bornAlive,
-      bornDead: l.bornDead,
+      bornAlive: l.kindleDate || l.bornAlive > 0 || l.bornDead > 0 ? String(l.bornAlive) : '',
+      bornDead: l.kindleDate || l.bornAlive > 0 || l.bornDead > 0 ? String(l.bornDead) : '',
       fosteredIn: l.fosteredIn,
       fosteredOut: l.fosteredOut,
       status: l.status,
@@ -457,8 +463,8 @@ export function LitterDetailPage() {
         body: JSON.stringify({
           ...litterForm,
           fallOffs: Number(litterForm.fallOffs),
-          bornAlive: Number(litterForm.bornAlive),
-          bornDead: Number(litterForm.bornDead),
+          bornAlive: litterForm.bornAlive === '' ? undefined : Number(litterForm.bornAlive),
+          bornDead: litterForm.bornDead === '' ? undefined : Number(litterForm.bornDead),
           fosteredIn: Number(litterForm.fosteredIn) === data?.litter.fosteredIn ? undefined : Number(litterForm.fosteredIn),
           fosteredOut: Number(litterForm.fosteredOut) === data?.litter.fosteredOut ? undefined : Number(litterForm.fosteredOut),
           palpationDate: litterForm.palpationDate || null,
@@ -810,7 +816,11 @@ export function LitterDetailPage() {
           </div>
           <div className="p-3 rounded-xl bg-stone-50">
             <div className="text-stone-500">{isCavy ? 'Pups Alive / Dead' : 'Born Alive / Dead'}</div>
-            <div className="font-bold text-sm mt-0.5">{litter.bornAlive} / {litter.bornDead}</div>
+            <div className="font-bold text-sm mt-0.5">
+              {litter.kindleDate || litter.bornAlive > 0 || litter.bornDead > 0
+                ? `${litter.bornAlive} / ${litter.bornDead}`
+                : 'Counts not recorded'}
+            </div>
           </div>
         </div>
 
@@ -850,35 +860,43 @@ export function LitterDetailPage() {
 
         {/* Kindling / Birth Recorder if not yet born */}
         {!litter.kindleDate && (
-          <form onSubmit={recordKindling} className="p-4 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] flex flex-wrap items-end gap-3">
+          <form onSubmit={recordKindling} aria-label="Record litter birth" aria-describedby="litter-birth-count-help" className="p-4 rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] flex flex-wrap items-end gap-3">
             <div>
-              <label className="block text-xs font-semibold text-[#1B4332] mb-1">
+              <label htmlFor="litter-birth-date" className="block text-xs font-semibold text-[#1B4332] mb-1">
                 {isCavy ? 'Birth Date' : 'Kindle Date'}
               </label>
               <input
+                id="litter-birth-date"
                 type="date"
+                required
                 value={kindleDate}
                 onChange={(e) => setKindleDate(e.target.value)}
                 className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#1B4332] mb-1">Born Alive</label>
+              <label htmlFor="litter-birth-alive" className="block text-xs font-semibold text-[#1B4332] mb-1">Born Alive</label>
               <input
                 type="number"
                 min="0"
                 max="20"
+                id="litter-birth-alive"
+                required
+                step="1"
                 value={bornAlive}
                 onChange={(e) => setBornAlive(e.target.value)}
                 className="w-20 px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-[#1B4332] mb-1">Born Dead</label>
+              <label htmlFor="litter-birth-dead" className="block text-xs font-semibold text-[#1B4332] mb-1">Born Dead</label>
               <input
                 type="number"
                 min="0"
                 max="20"
+                id="litter-birth-dead"
+                required
+                step="1"
                 value={bornDead}
                 onChange={(e) => setBornDead(e.target.value)}
                 className="w-20 px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-sm"
@@ -886,10 +904,14 @@ export function LitterDetailPage() {
             </div>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
+              disabled={!kindleDate || !/^\d+$/.test(bornAlive) || !/^\d+$/.test(bornDead) || Number(bornAlive) > 20 || Number(bornDead) > 20}
+              className="disabled:opacity-60 disabled:cursor-not-allowed px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
             >
               Record Kindling & Generate Kits
             </button>
+            <p id="litter-birth-count-help" className="w-full text-xs text-stone-700">
+              Enter both observed counts before recording the birth. Enter 0 if none were observed.
+            </p>
           </form>
         )}
       </div>
@@ -1429,12 +1451,12 @@ export function LitterDetailPage() {
               )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Alive</label>
-                  <input type="number" min="0" value={litterForm.bornAlive} onChange={(e) => setLitterForm({ ...litterForm, bornAlive: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                  <label htmlFor="edit-litter-born-alive" className="block text-[11px] font-semibold text-stone-600 mb-1">Born Alive</label>
+                  <input id="edit-litter-born-alive" type="number" min="0" required={Boolean(litterForm.kindleDate)} value={litterForm.bornAlive} onChange={(e) => setLitterForm({ ...litterForm, bornAlive: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">Born Dead</label>
-                  <input type="number" min="0" value={litterForm.bornDead} onChange={(e) => setLitterForm({ ...litterForm, bornDead: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
+                  <label htmlFor="edit-litter-born-dead" className="block text-[11px] font-semibold text-stone-600 mb-1">Born Dead</label>
+                  <input id="edit-litter-born-dead" type="number" min="0" required={Boolean(litterForm.kindleDate)} value={litterForm.bornDead} onChange={(e) => setLitterForm({ ...litterForm, bornDead: e.target.value })} className="w-full px-2 py-1.5 rounded-xl border border-stone-300 text-sm" />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-600 mb-1">Foster In</label>
@@ -1459,25 +1481,25 @@ export function LitterDetailPage() {
       {/* Edit Kit Modal */}
       {editingKit && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div role="dialog" aria-modal="true" aria-label="Edit kit" className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-3">
-            <div className="flex items-center justify-between">
+          <div role="dialog" aria-modal="true" aria-label="Edit kit" className="bg-white rounded-2xl flex h-auto max-h-full min-h-0 w-full max-w-md flex-col overflow-hidden shadow-xl">
+            <div className="flex shrink-0 items-center justify-between px-4 pt-3 pb-2">
               <h3 className="font-bold text-base">Edit Kit</h3>
               <button type="button" disabled={savingKit} aria-label="Close Edit Kit" onClick={() => setEditingKit(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={saveEditKit}>
+            <form id="edit-kit-form" onSubmit={saveEditKit} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">
               {editKitError && <p role="alert" className="mb-2 text-sm text-red-800">{editKitError}</p>}
-              <fieldset disabled={savingKit} className="space-y-3">
+              <fieldset disabled={savingKit} className="min-w-0 space-y-3">
               <div className="grid grid-cols-2 gap-2">
-                <input placeholder="Kit Name" value={editingKit.name} onChange={(e) => setEditingKit({ ...editingKit, name: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                <input placeholder="Tattoo" value={editingKit.tattoo} onChange={(e) => setEditingKit({ ...editingKit, tattoo: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+                <input placeholder="Kit Name" value={editingKit.name} onChange={(e) => setEditingKit({ ...editingKit, name: e.target.value })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <input placeholder="Tattoo" value={editingKit.tattoo} onChange={(e) => setEditingKit({ ...editingKit, tattoo: e.target.value })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <select value={editingKit.sex} onChange={(e) => setEditingKit({ ...editingKit, sex: e.target.value as any })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                <select value={editingKit.sex} onChange={(e) => setEditingKit({ ...editingKit, sex: e.target.value as any })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
                   <option value="unknown">Unknown</option>
                   <option value="buck">Buck</option>
                   <option value="doe">Doe</option>
                 </select>
-                <select value={editingKit.status} onChange={(e) => setEditingKit({ ...editingKit, status: e.target.value as any })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                <select value={editingKit.status} onChange={(e) => setEditingKit({ ...editingKit, status: e.target.value as any })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
                   <option value="growing">Growing</option>
                   <option value="kept">Kept</option>
                   <option value="for_sale">For Sale</option>
@@ -1494,12 +1516,12 @@ export function LitterDetailPage() {
                 onChange={({ variety, genotype }) => setEditingKit({ ...editingKit, variety, genotype })}
               />
               <textarea rows={2} placeholder="Notes" value={editingKit.notes} onChange={(e) => setEditingKit({ ...editingKit, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setEditingKit(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingKit ? 'Saving kit…' : 'Save Kit'}</button>
-              </div>
               </fieldset>
             </form>
+            <div className="flex shrink-0 justify-end gap-2 px-4 pt-2 pb-3">
+                <button type="button" disabled={savingKit} onClick={() => setEditingKit(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" form="edit-kit-form" disabled={savingKit} className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingKit ? 'Saving kit…' : 'Save Kit'}</button>
+            </div>
           </div>
         </div>
       )}

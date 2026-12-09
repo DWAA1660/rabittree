@@ -308,19 +308,19 @@ export function FinancesPage() {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Income</div>
-            <div className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1 truncate">
+            <div className="text-base sm:text-xl lg:text-2xl font-bold tabular-nums text-emerald-700 mt-1 [overflow-wrap:anywhere]">
               {formatCurrency(summary.incomeCents, settings?.currency)}
             </div>
           </div>
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Expenses</div>
-            <div className="text-xl sm:text-2xl font-bold text-red-600 mt-1 truncate">
+            <div className="text-base sm:text-xl lg:text-2xl font-bold tabular-nums text-red-600 mt-1 [overflow-wrap:anywhere]">
               {formatCurrency(summary.expenseCents, settings?.currency)}
             </div>
           </div>
           <div className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Net Profit</div>
-            <div className={`text-xl sm:text-2xl font-bold mt-1 truncate ${summary.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+            <div className={`text-base sm:text-xl lg:text-2xl font-bold tabular-nums mt-1 [overflow-wrap:anywhere] ${summary.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
               {formatCurrency(summary.netCents, settings?.currency)}
             </div>
           </div>
@@ -531,10 +531,10 @@ export function FinancesPage() {
             {exportStatus && <p role="status" className="px-4 py-2 text-sm text-stone-700">{exportStatus}</p>}
             {!ledgerPanel.loading && !ledgerPanel.error && !visibleTransactions.length && !dateRangeInvalid && <p className="px-4 py-3 text-sm text-stone-600">No ledger entries match the current filters.</p>}
             {visibleTransactions.map((t) => (
-              <div id={`expense-${t.id}`} key={t.id} className="p-4 flex items-start justify-between gap-3 target:bg-stone-100">
+              <div id={`expense-${t.id}`} key={t.id} className="p-4 grid min-w-0 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,auto)] md:items-start md:gap-3 target:bg-stone-100">
                 <div className="min-w-0">
-                  <div className="font-semibold text-sm text-[#1C241E]">{t.description || t.category}</div>
-                  <div className="text-xs text-stone-500 flex flex-wrap gap-2 mt-0.5">
+                  <div className="font-semibold text-sm text-[#1C241E] [overflow-wrap:anywhere]">{t.description || t.category}</div>
+                  <div className="text-xs text-stone-500 flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 mt-0.5 [&>span]:min-w-0 [&>span]:max-w-full [&>span]:[overflow-wrap:anywhere]">
                     <span>{t.date}</span>
                     <span>• {t.category}</span>
                     {t.rabbitName && <span>• 🐇 {t.rabbitName}</span>}
@@ -557,8 +557,8 @@ export function FinancesPage() {
                     </details>
                   )}
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <span className={`font-bold text-sm ${t.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className={`min-w-0 flex-1 font-bold tabular-nums text-sm [overflow-wrap:anywhere] ${t.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>
                     {t.type === 'income' ? '+' : '-'}
                     {formatCurrency(t.amountCents, settings?.currency)}
                   </span>
@@ -567,7 +567,7 @@ export function FinancesPage() {
                     disabled={txSaving}
                     aria-label="Edit transaction"
                     onClick={() => startEditTx(t)}
-                    className="text-stone-400 hover:text-[#1B4332] cursor-pointer"
+                    className="shrink-0 text-stone-400 hover:text-[#1B4332] cursor-pointer"
                     title="Edit transaction"
                   >
                     <Pencil className="w-4 h-4" />
@@ -578,7 +578,8 @@ export function FinancesPage() {
                       void ledgerPanel.reload();
                       void roiPanel.reload();
                     }}
-                    className="text-stone-300 hover:text-red-500 cursor-pointer"
+                    className="shrink-0 text-stone-300 hover:text-red-500 cursor-pointer"
+                    aria-label="Delete transaction"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

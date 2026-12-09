@@ -1382,7 +1382,7 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   <div className="inline-flex bg-stone-100 rounded-xl p-0.5 text-xs font-bold">
                     <button
                       type="button"
@@ -1420,7 +1420,7 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
                     <button
                       type="button"
                       onClick={applySubjectBreedToAll}
-                      className="px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                      className="min-h-11 min-w-0 max-w-full px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer [overflow-wrap:anywhere]"
                     >
                       Fill &ldquo;{draft.breed}&rdquo; to Empty Breeds
                     </button>
