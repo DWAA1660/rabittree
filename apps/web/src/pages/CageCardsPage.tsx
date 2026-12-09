@@ -494,7 +494,7 @@ export function CageCardsPage() {
               type="button"
               aria-pressed={selectedIds.has(r.id)}
               onClick={() => toggleId(r.id)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+              className={`min-w-0 max-w-full [overflow-wrap:anywhere] text-left px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                 selectedIds.has(r.id)
                   ? 'bg-[#1B4332] text-white'
                   : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
