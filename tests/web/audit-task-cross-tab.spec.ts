@@ -35,7 +35,8 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
     if (intercepted) { await route.continue(); return; }
     intercepted = true;
     try {
-      const response = await route.fetch();
+      // Snapshot via the independent API fixture, not the browser request that may be aborted.
+      const response = await request.get(route.request().url(), { headers });
       captured();
       await waitForRelease;
       await route.fulfill({ response });
