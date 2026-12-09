@@ -16,7 +16,7 @@ test('keeps public show links and participant records after cancellation', async
   const guest = await register(request, `guest-${info.project.name}`);
   const title = `Public fixture show ${info.project.name}`;
   const created = await request.post('/api/v1/shows/upcoming', { headers: host.headers,
-    data: { title, startDate: '2027-09-01', city: 'Fixture Town', publiclyListed: true, forceCreate: true },
+    data: { title, startDate: '2027-09-01', city: 'Fixture Town', publiclyListed: true, forceCreate: true, iAmGoing: false },
   });
   expect(created.status()).toBe(201);
   const show = await created.json();
@@ -65,7 +65,7 @@ test('will not delete a private event after participant records exist', async ({
   const host = await register(request, 'private-host');
   const guest = await register(request, 'private-guest');
   const out = await request.post('/api/v1/shows/upcoming', { headers: host.headers,
-    data: { title: 'Private fixture show', city: 'Fixture Town', startDate: '2027-09-30', publiclyListed: false, forceCreate: true },
+    data: { title: 'Private fixture show', city: 'Fixture Town', startDate: '2027-09-30', publiclyListed: false, forceCreate: true, iAmGoing: false },
   });
   expect(out.status()).toBe(201);
   const show = await out.json();
@@ -76,4 +76,10 @@ test('will not delete a private event after participant records exist', async ({
   const preview = await request.get(`${base}/removal-preview`, { headers: host.headers });
   expect(await preview.json()).toMatchObject({ publiclyListed: false, rsvpCount: 1, canDelete: false });
   expect((await request.delete(base, { headers: host.headers })).status()).toBe(409);
+
+  const emptyShow = await request.post('/api/v1/shows/upcoming', { headers: host.headers,
+    data: { title: 'Empty private fixture', city: 'Fixture Town', startDate: '2027-10-01', publiclyListed: false, forceCreate: true, iAmGoing: false },
+  });
+  expect(emptyShow.status()).toBe(201);
+  expect((await request.delete(`/api/v1/shows/upcoming/${(await emptyShow.json()).id}`, { headers: host.headers })).status()).toBe(200);
 });
