@@ -14,6 +14,8 @@ import {
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { BreederProfitabilityReport } from '../components/BreederProfitabilityReport';
+import type { ProfitabilityPeriod } from '../lib/breederProfitability';
 import { filterLedgerRows, ledgerCsv, ledgerTotals, NO_LEDGER_FILTERS, type LedgerFilters } from '../lib/ledgerReport';
 
 type LedgerTransaction = Transaction & {
@@ -76,6 +78,7 @@ export function FinancesPage() {
   const { settings } = useAuth();
   const { hash } = useLocation();
   const [tab, setTab] = useState<'ledger' | 'roi' | 'contacts'>('ledger');
+  const [profitabilityPeriod, setProfitabilityPeriod] = useState<ProfitabilityPeriod>({ start: '', end: '' });
   const ledgerPanel = usePanel<LedgerTransaction[]>('/finances/transactions', []);
   const roiPanel = usePanel<FinanceSummary | null>('/finances/summary', null);
   const contactsPanel = usePanel<Contact[]>('/contacts', []);
@@ -555,7 +558,7 @@ export function FinancesPage() {
       )}
 
       {/* Charts & Per-Breeder ROI Tab */}
-      {tab === 'roi' && <PanelStatus label="charts and breeder ROI" panel={roiPanel} />}
+      {tab === 'roi' && <PanelStatus label="monthly cash-flow chart" panel={roiPanel} />}
       {tab === 'roi' && summary && (
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
@@ -575,33 +578,25 @@ export function FinancesPage() {
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-            <h2 className="font-bold text-base mb-3">Per-Breeder Profitability Breakdown</h2>
-            {summary.byBreeder.length === 0 ? (
-              <p className="text-sm text-stone-500">Link transactions to rabbits to see breeder ROI here.</p>
-            ) : (
-              <div className="divide-y divide-stone-100">
-                {summary.byBreeder.map((b) => {
-                  const net = b.incomeCents - b.expenseCents;
-                  return (
-                    <div key={b.rabbitId} className="py-3 flex items-center justify-between text-sm">
-                      <Link to={`/rabbits/${b.rabbitId}`} className="font-semibold text-[#1B4332] hover:underline">
-                        {b.rabbitName} {b.tattoo ? `(${b.tattoo})` : ''}
-                      </Link>
-                      <div className="flex gap-4 text-xs">
-                        <span className="text-emerald-700">+{formatCurrency(b.incomeCents, settings?.currency)}</span>
-                        <span className="text-red-600">-{formatCurrency(b.expenseCents, settings?.currency)}</span>
-                        <span className={`font-bold ${net >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                          Net: {formatCurrency(net, settings?.currency)}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
+      )}
+      {tab === 'roi' && (
+        <>
+          <PanelStatus label="ledger rows for profitability" panel={ledgerPanel} />
+          <BreederProfitabilityReport
+            transactions={transactions}
+            currency={currency}
+            period={profitabilityPeriod}
+            setPeriod={setProfitabilityPeriod}
+            available={transactions.length > 0 || (!ledgerPanel.loading && !ledgerPanel.error)}
+            openLedger={() => {
+              setLedgerFilters({ ...NO_LEDGER_FILTERS, ...profitabilityPeriod });
+              setExportError('');
+              setExportStatus('');
+              setTab('ledger');
+            }}
+          />
+        </>
       )}
 
       {/* Contacts CRM Tab */}
