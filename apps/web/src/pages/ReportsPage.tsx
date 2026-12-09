@@ -156,33 +156,33 @@ export function ReportsPage() {
 
       {/* Top Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Litters</div>
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500">Total Litters</div>
           <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{report.overview.totalLitters}</div>
-          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">Avg {report.overview.avgLitterSize} alive / litter</div>
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5">Avg {report.overview.avgLitterSize} alive / litter</div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Kits Born</div>
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500">Total Kits Born</div>
           <div className="text-xl sm:text-2xl font-bold text-[#1C241E] mt-1">{report.overview.totalKitsBornAlive}</div>
-          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">{report.overview.totalKitsBornDead} stillborn</div>
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5">{report.overview.totalKitsBornDead} stillborn</div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Meat Harvested</div>
-          <div className="text-xl sm:text-2xl font-bold text-[#1B4332] mt-1 truncate">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500">Meat Harvested</div>
+          <div className="text-xl sm:text-2xl font-bold text-[#1B4332] mt-1">
             {report.harvest.totalDressedGrams > 0
               ? formatWeight(report.harvest.totalDressedGrams, settings?.weightUnit)
               : `${report.harvest.butcheredCount} fryers`}
           </div>
-          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5">
             {report.harvest.butcheredCount} processed ({report.harvest.weighedHarvestCount} weighed)
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
-          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Avg Dress-Out %</div>
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0 [overflow-wrap:anywhere]">
+          <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500">Avg Dress-Out %</div>
           <div className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1">
             {report.harvest.avgDressOutPercent !== null ? `${report.harvest.avgDressOutPercent}%` : '—'}
           </div>
-          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">Target: 55%–62%</div>
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5">Target: 55%–62%</div>
         </div>
       </div>
 
@@ -272,14 +272,14 @@ export function ReportsPage() {
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {report.herdByBreed.map((h) => (
-              <div key={h.breed} className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between">
-                <div>
+              <div key={h.breed} className="p-3.5 min-w-0 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between gap-3">
+                <div className="min-w-0 [overflow-wrap:anywhere]">
                   <div className="font-bold text-sm text-[#1C241E]">{h.breed}</div>
                   <div className="text-xs text-stone-500">
                     {h.bucks} Bucks • {h.does} Does • {h.forSale} For Sale
                   </div>
                 </div>
-                <span className="text-xl font-extrabold text-[#1B4332]">{h.active}</span>
+                <span className="shrink-0 text-xl font-extrabold tabular-nums text-[#1B4332]">{h.active}</span>
               </div>
             ))}
           </div>

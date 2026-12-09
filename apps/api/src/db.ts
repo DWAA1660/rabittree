@@ -13,6 +13,7 @@ export interface StatementWrapper {
 export interface DB {
   exec: (sql: string) => void;
   prepare: (sql: string) => StatementWrapper;
+  registerTextFunction: (name: string, transform: (value: string | null) => string) => void;
   transaction: <T>(fn: () => T) => () => T;
   close: () => void;
 }
@@ -55,6 +56,9 @@ export function createDatabase(dbPath: string): DB {
           };
         },
       };
+    },
+    registerTextFunction(name, transform) {
+      raw.function(name, { deterministic: true }, (value) => transform(typeof value === 'string' ? value : null));
     },
     transaction<T>(fn: () => T): () => T {
       return () => {
@@ -762,6 +766,7 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('public_inquiries', 'rabbit_id', 'TEXT');
   ensureColumn('route_reservations', 'pickup_city', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('pickup_handoffs', 'task_id', 'TEXT REFERENCES tasks(id) ON DELETE SET NULL');
+  ensureColumn('pickup_handoffs', 'route_reservation_id', 'TEXT REFERENCES route_reservations(id) ON DELETE SET NULL');
   ensureColumn('rabbitry_settings', 'time_zone', 'TEXT');
   ensureColumn('transactions', 'health_record_id', 'TEXT REFERENCES health_records(id) ON DELETE SET NULL');
   ensureColumn('transactions', 'health_expense_history', "TEXT NOT NULL DEFAULT '[]'");

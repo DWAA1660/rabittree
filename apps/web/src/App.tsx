@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider, useLocation, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
 import { NativeIncomingLinks } from './components/NativeIncomingLinks';
@@ -64,13 +64,20 @@ function AuthRoute() {
   return <AuthPage />;
 }
 
-export function App() {
+function RoutedShell() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <NativeIncomingLinks />
-        <Suspense fallback={<div className="workspace-loading" role="status">Loading RabbitTree…</div>}>
-        <Routes>
+    <>
+      <NativeIncomingLinks />
+      <Suspense fallback={<div className="workspace-loading" role="status">Loading RabbitTree…</div>}>
+        <Outlet />
+      </Suspense>
+    </>
+  );
+}
+
+// Data-router navigation blockers cover both Links and in-app browser history.
+const router = createBrowserRouter(createRoutesFromElements(
+        <Route element={<RoutedShell />}>
           {/* Public Showcase, Help Center, Auth & Shared Links */}
           <Route path="/home" element={<HomePage />} />
           <Route path="/help" element={<HelpCenterPage />} />
@@ -106,9 +113,13 @@ export function App() {
           </Route>
 
           <Route path="*" element={<NotFoundPage />} />
-        </Routes>
-        </Suspense>
-      </BrowserRouter>
+        </Route>
+));
+
+export function App() {
+  return (
+    <AuthProvider>
+      <RouterProvider router={router} />
     </AuthProvider>
   );
 }
