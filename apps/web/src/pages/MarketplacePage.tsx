@@ -1,12 +1,11 @@
 import { discardSellerListingDraft, readSellerListingDraft, writeSellerListingDraft, type SellerListingDraft } from '../lib/sellerListingDraft';
 import { saveMarketplaceSearch } from '../lib/savedMarketplaceSearches';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
   Camera,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   GitFork,
@@ -40,9 +39,12 @@ import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
 import { MarketplaceMessageModal, type MarketplaceMessageTarget } from '../components/MarketplaceMessageModal';
+import { MarketplaceListingActions, type ListingActionResult } from '../components/MarketplaceListingActions';
+
+type ComparableListing = MarketplaceListing & { closestComparisonMiles?: number | null };
 
 interface MarketplaceResponse {
-  listings: MarketplaceListing[];
+  listings: ComparableListing[];
   breeds: Array<{ breed: string; count: number }>;
 }
 
@@ -163,6 +165,21 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   // Quick List / Edit Sale Listing Modal
   const [showListModal, setShowListModal] = useState(false);
+  const editorDialogId = useId();
+  const editorDialog = useRef<HTMLDialogElement>(null);
+  const editorTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (!showListModal || !editorDialog.current) return;
+    const dialog = editorDialog.current;
+    const trigger = editorTrigger.current;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-listing-editor-close]')?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [showListModal]);
+
   const [listRabbitId, setListRabbitId] = useState('');
   const [listPriceDollars, setListPriceDollars] = useState('');
   const [listRouteMeetMiles, setListRouteMeetMiles] = useState('50');
@@ -188,6 +205,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const listingScope = useRef('');
   listingScope.current = showListModal && userId && draftOwner === userId ? `${userId}:${listRabbitId}` : '';
   const [cardPhotoIdx, setCardPhotoIdx] = useState<Record<string, number>>({});
+  const [listingUndo, setListingUndo] = useState<{ userId?: string; id: string; label: string; result: ListingActionResult } | null>(null);
+  const [listingUndoStatus, setListingUndoStatus] = useState<{ userId: string | undefined; text: string } | null>(null);
+  const [listingUndoError, setListingUndoError] = useState('');
+  const [undoInProgress, setUndoInProgress] = useState(false);
+  const undoBusy = useRef(false);
 
   useEffect(() => {
     if (showListModal && draftOwner !== userId) setShowListModal(false);
@@ -449,7 +471,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     if (!photoBusy.current && !listingBusy.current) setShowListModal(false);
   }
 
-  function openNewListingModal() {
+  function openNewListingModal(trigger: HTMLButtonElement) {
+    editorTrigger.current = trigger;
     setHerdRequestedFor(userId);
     if (startListingEditor()) return;
     const first = myRabbits[0];
@@ -463,7 +486,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     setShowListModal(true);
   }
 
-  function openEditListing(r: MarketplaceListing) {
+  function openEditListing(r: MarketplaceListing, trigger: HTMLButtonElement) {
+    editorTrigger.current = trigger;
     setHerdRequestedFor(userId);
     if (startListingEditor(r.id)) return;
     setListError('');
@@ -535,12 +559,25 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     }
   }
 
-  async function markSoldOrUnlist(id: string, nextStatus: 'sold' | 'active') {
-    await apiFetch(`/rabbits/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ status: nextStatus, isPublicForSale: false }),
-    });
-    refreshListingState();
+  async function undoListingChange() {
+    if (!listingUndo || listingUndo.userId !== userId || undoBusy.current) return;
+    undoBusy.current = true;
+    setUndoInProgress(true);
+    setListingUndoError('');
+    try {
+      const response = await apiFetch<ListingActionResult>(`/rabbits/${listingUndo.id}/listing-status`, {
+        method: 'POST', body: JSON.stringify({ action: 'undo', undo: listingUndo.result.undo }),
+      });
+      if (!response.discoverable) throw new Error('Restoring the public listing was not confirmed.');
+      setListingUndo(null);
+      setListingUndoStatus({ userId, text: `${listingUndo.label} is back on Marketplace.` });
+      refreshListingState();
+    } catch (error) {
+      setListingUndoError(error instanceof Error ? error.message : 'Could not undo the listing change.');
+    } finally {
+      undoBusy.current = false;
+      setUndoInProgress(false);
+    }
   }
 
   const knownBreeds = new Set(ALL_BREEDS);
@@ -549,6 +586,14 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   const content = (
     <div className="space-y-6">
+      {listingUndo?.userId === userId && listingUndo && (
+        <div className="rounded-xl border border-stone-200 bg-white p-3 text-sm">
+          <p role="status">{listingUndo.label} is no longer public. Herd status: {listingUndo.result.status}.</p>
+          {listingUndoError && <p role="alert" className="text-amber-900">{listingUndoError}</p>}
+          <button type="button" disabled={undoInProgress} className="workspace-button mt-2" onClick={() => void undoListingChange()}>Undo listing change</button>
+        </div>
+      )}
+      {listingUndoStatus?.userId === userId && listingUndoStatus && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm">{listingUndoStatus.text}</p>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -567,7 +612,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 <Truck size={16} /> Find transport
               </Link>
               <button
-                onClick={openNewListingModal}
+                onClick={event => openNewListingModal(event.currentTarget)}
                 className="workspace-button workspace-button-primary"
               >
                 <Plus size={16} /> List an animal
@@ -810,6 +855,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             </label>
             <select
               aria-label="Sort listings"
+              aria-describedby="marketplace-distance-explanation"
               value={sort}
               onChange={(e) => {
                 setClosestFirst(e.target.value === 'closest');
@@ -817,7 +863,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               }}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
-              {hasActiveBuyerFilter && <option value="closest">Closest to Me</option>}
+              <option value="closest" disabled={!hasActiveBuyerFilter}>Closest to Me</option>
               <option value="newest">Newest Listed</option>
               <option value="routes_desc">{hasActiveBuyerFilter ? 'Most Matching Routes' : 'Most Seller Route Options'}</option>
               <option value="price_asc">Price: Low to High</option>
@@ -914,7 +960,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 )}
                 {user && (
                   <button
-                    onClick={openNewListingModal}
+                    onClick={event => openNewListingModal(event.currentTarget)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
                   >
                     <Plus className="w-4 h-4" /> List One of Your Rabbits
@@ -923,6 +969,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               </div>
             </div>
           )}
+          <p id="marketplace-distance-explanation" className="text-xs text-stone-600">
+            {!hasActiveBuyerFilter ? 'Choose a verified pickup town to compare distances. No device location is required.'
+              : sort === 'closest' ? 'Nearest first by comparable pickup or route distance. Listings with unknown distance appear last.'
+              : 'Closest to Me compares available pickup and route distances for your selected town.'}
+          </p>
           {searchStatus !== 'loading' && visibleListings.length > 0 && (
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {visibleListings.map((r, index) => {
@@ -937,54 +988,48 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-xs flex flex-col justify-between"
                   >
                     <div>
-                      <div className="h-48 bg-stone-100 relative flex items-center justify-center overflow-hidden group/photo">
+                      <div className="h-48 bg-stone-100 relative flex items-center justify-center overflow-hidden">
                         {(() => {
-                          const gallery = r.photos && r.photos.length > 0 ? r.photos : r.photoUrl ? [r.photoUrl] : [];
-                          const idx = Math.min(cardPhotoIdx[r.id] || 0, Math.max(0, gallery.length - 1));
+                          const gallery = r.photos?.length ? r.photos : r.photoUrl ? [r.photoUrl] : [];
+                          const idx = Math.min(cardPhotoIdx[r.id] ?? 0, Math.max(0, gallery.length - 1));
                           const activeUrl = gallery[idx];
+                          const galleryLabel = `Photos for ${actionDetail}`;
+                          const position = `Photo ${idx + 1} of ${gallery.length} for ${displayName}, listing ${index + 1}`;
+                          const changePhoto = (delta: number) => setCardPhotoIdx((previous) => {
+                            const current = Math.min(previous[r.id] ?? 0, gallery.length - 1);
+                            return { ...previous, [r.id]: (current + delta + gallery.length) % gallery.length };
+                          });
+                          if (!activeUrl) return <span className="text-5xl" aria-hidden="true">{r.species === 'cavy' ? '🐹' : '🐇'}</span>;
+                          if (gallery.length === 1) return <img src={apiUrl(activeUrl)} alt={`Listing photo for ${displayName}`} className="h-full w-full object-cover" />;
                           return (
-                            <>
-                              {activeUrl ? (
-                                <img src={apiUrl(activeUrl)} alt={r.name} className="w-full h-full object-cover" />
-                              ) : (
-                                <span className="text-5xl">{r.species === 'cavy' ? '🐹' : '🐇'}</span>
-                              )}
-                              {gallery.length > 1 && (
-                                <>
-                                  <button
-                                    type="button"
-                                    aria-label="Previous photo"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      setCardPhotoIdx((prev) => ({
-                                        ...prev,
-                                        [r.id]: (idx - 1 + gallery.length) % gallery.length,
-                                      }));
-                                    }}
-                                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center cursor-pointer"
-                                  >
-                                    <ChevronLeft className="w-4 h-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label="Next photo"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      setCardPhotoIdx((prev) => ({
-                                        ...prev,
-                                        [r.id]: (idx + 1) % gallery.length,
-                                      }));
-                                    }}
-                                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center cursor-pointer"
-                                  >
-                                    <ChevronRight className="w-4 h-4" />
-                                  </button>
-                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-bold">
-                                    {idx + 1} / {gallery.length}
-                                  </span>
-                                </>
-                              )}
-                            </>
+                            <div aria-label={galleryLabel} role="group" className="h-full w-full" onKeyDown={(event) => {
+                              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                              event.preventDefault();
+                              changePhoto(event.key === 'ArrowLeft' ? -1 : 1);
+                            }}>
+                              <img src={apiUrl(activeUrl)} alt={`Listing photo of ${displayName}`} className="h-full w-full object-cover" />
+                              <button
+                                type="button"
+                                aria-label={`Previous photo for ${actionDetail}`}
+                                onClick={() => changePhoto(-1)}
+                                className="absolute left-2 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                              >
+                                <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Next photo for ${actionDetail}`}
+                                onClick={() => changePhoto(1)}
+                                className="absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                              >
+                                <ChevronRight className="h-5 w-5" aria-hidden="true" />
+                              </button>
+                              <span aria-hidden="true" className="absolute bottom-2 right-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-bold text-white">
+                                {idx + 1} / {gallery.length}
+                              </span>
+                              <span role="status" aria-atomic="true" className="sr-only">{position}</span>
+                            </div>
                           );
                         })()}
                         <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-[#1B4332] text-white font-extrabold text-xs shadow">
@@ -1057,6 +1102,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                           </div>
                         )}
 
+                        {resultBuyerMatch && r.closestComparisonMiles == null && (
+                          <p className="text-xs text-stone-600">Distance unknown: no comparable pickup or route distance is available.</p>
+                        )}
+
                         {/* Available Delivery Routes Badge & Seller Meet Distance */}
                         {r.availableRoutesCount > 0 ? (
                           <button
@@ -1108,7 +1157,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             {isMine && (
                               <button
                                 type="button"
-                                onClick={() => openEditListing(r)}
+                                onClick={event => openEditListing(r, event.currentTarget)}
                                 className="text-[10px] font-bold text-[#1B4332] hover:underline shrink-0 cursor-pointer"
                               >
                                 Adjust / Pin
@@ -1138,19 +1187,18 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       {isMine ? (
                         <>
                           <button
-                            onClick={() => openEditListing(r)}
+                            onClick={event => openEditListing(r, event.currentTarget)}
                             className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
                             title="Edit price or notes"
                           >
                             <Pencil className="w-3.5 h-3.5" /> Edit
                           </button>
-                          <button
-                            onClick={() => markSoldOrUnlist(r.id, 'sold')}
-                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
-                            title="Mark Sold"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Sold
-                          </button>
+                          <MarketplaceListingActions id={r.id} label={displayName} onChanged={(result) => {
+                            setListingUndo({ userId, id: r.id, label: displayName, result });
+                            setListingUndoStatus(null);
+                            setListingUndoError('');
+                            refreshListingState();
+                          }} />
                         </>
                       ) : user ? inquirySent ? (
                         <Link
@@ -1204,11 +1252,32 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
       {/* List / Edit Sale Listing Modal */}
       {showListModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
+        <dialog
+          ref={editorDialog}
+          aria-labelledby={editorDialogId}
+          onCancel={event => { event.preventDefault(); closeListingEditor(); }}
+          onKeyDown={event => {
+            if (event.key !== 'Tab') return;
+            const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+              'button, input, select, textarea, a[href], summary'
+            )).filter(element => !element.matches(':disabled') && element.tabIndex >= 0 && element.getClientRects().length > 0);
+            const first = controls[0];
+            const last = controls[controls.length - 1];
+            if (!first || !last) return;
+            if (event.shiftKey && document.activeElement === first) {
+              event.preventDefault();
+              last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault();
+              first.focus();
+            }
+          }}
+          className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-xl backdrop:bg-black/50 sm:p-6"
+        >
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-base text-[#1C241E]">List Rabbit on For-Sale Marketplace</h2>
-              <button type="button" aria-label="Close listing editor" disabled={uploadingSalePhotos || savingListing} onClick={closeListingEditor} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <h2 id={editorDialogId} className="font-bold text-base text-[#1C241E]">List Rabbit on For-Sale Marketplace</h2>
+              <button type="button" aria-label="Close listing editor" data-listing-editor-close disabled={uploadingSalePhotos || savingListing} onClick={closeListingEditor} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1451,7 +1520,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               </div>
             </form>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* Available Delivery Routes Modal */}
