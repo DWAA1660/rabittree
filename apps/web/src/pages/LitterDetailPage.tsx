@@ -1301,25 +1301,25 @@ export function LitterDetailPage() {
       {/* Edit Kit Modal */}
       {editingKit && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div role="dialog" aria-modal="true" aria-label="Edit kit" className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-3">
-            <div className="flex items-center justify-between">
+          <div role="dialog" aria-modal="true" aria-label="Edit kit" className="bg-white rounded-2xl flex h-auto max-h-full min-h-0 w-full max-w-md flex-col overflow-hidden shadow-xl">
+            <div className="flex shrink-0 items-center justify-between px-4 pt-3 pb-2">
               <h3 className="font-bold text-base">Edit Kit</h3>
               <button type="button" disabled={savingKit} aria-label="Close Edit Kit" onClick={() => setEditingKit(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={saveEditKit}>
+            <form id="edit-kit-form" onSubmit={saveEditKit} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-1">
               {editKitError && <p role="alert" className="mb-2 text-sm text-red-800">{editKitError}</p>}
-              <fieldset disabled={savingKit} className="space-y-3">
+              <fieldset disabled={savingKit} className="min-w-0 space-y-3">
               <div className="grid grid-cols-2 gap-2">
-                <input placeholder="Kit Name" value={editingKit.name} onChange={(e) => setEditingKit({ ...editingKit, name: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                <input placeholder="Tattoo" value={editingKit.tattoo} onChange={(e) => setEditingKit({ ...editingKit, tattoo: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
+                <input placeholder="Kit Name" value={editingKit.name} onChange={(e) => setEditingKit({ ...editingKit, name: e.target.value })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <input placeholder="Tattoo" value={editingKit.tattoo} onChange={(e) => setEditingKit({ ...editingKit, tattoo: e.target.value })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <select value={editingKit.sex} onChange={(e) => setEditingKit({ ...editingKit, sex: e.target.value as any })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                <select value={editingKit.sex} onChange={(e) => setEditingKit({ ...editingKit, sex: e.target.value as any })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
                   <option value="unknown">Unknown</option>
                   <option value="buck">Buck</option>
                   <option value="doe">Doe</option>
                 </select>
-                <select value={editingKit.status} onChange={(e) => setEditingKit({ ...editingKit, status: e.target.value as any })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+                <select value={editingKit.status} onChange={(e) => setEditingKit({ ...editingKit, status: e.target.value as any })} className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
                   <option value="growing">Growing</option>
                   <option value="kept">Kept</option>
                   <option value="for_sale">For Sale</option>
@@ -1336,12 +1336,12 @@ export function LitterDetailPage() {
                 onChange={({ variety, genotype }) => setEditingKit({ ...editingKit, variety, genotype })}
               />
               <textarea rows={2} placeholder="Notes" value={editingKit.notes} onChange={(e) => setEditingKit({ ...editingKit, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setEditingKit(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingKit ? 'Saving kit…' : 'Save Kit'}</button>
-              </div>
               </fieldset>
             </form>
+            <div className="flex shrink-0 justify-end gap-2 px-4 pt-2 pb-3">
+                <button type="button" disabled={savingKit} onClick={() => setEditingKit(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" form="edit-kit-form" disabled={savingKit} className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingKit ? 'Saving kit…' : 'Save Kit'}</button>
+            </div>
           </div>
         </div>
       )}
