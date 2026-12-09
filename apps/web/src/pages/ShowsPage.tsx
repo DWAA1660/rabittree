@@ -1151,7 +1151,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
             ) : (
               <div className="grid lg:grid-cols-12 gap-5">
                 {/* Left: Show Selector */}
-                <div className="lg:col-span-4 space-y-2">
+                <div className="min-w-0 lg:col-span-4 space-y-2">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500">
                     Select Show
                   </div>
@@ -1171,12 +1171,12 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div className="font-bold text-xs text-[#1C241E] leading-snug">{sh.title}</div>
+                            <div className="min-w-0 [overflow-wrap:anywhere] font-bold text-xs text-[#1C241E] leading-snug">{sh.title}</div>
                             <span className="px-2 py-0.5 rounded-full bg-[#1B4332] text-white text-[10px] font-bold shrink-0">
                               {entryListState === 'ready' ? count : '—'}
                             </span>
                           </div>
-                          <div className="text-[11px] text-stone-500 mt-1">
+                          <div className="[overflow-wrap:anywhere] text-[11px] text-stone-500 mt-1">
                             {sh.startDate} • {sh.city}
                             {sh.distanceMiles !== null ? ` (${sh.distanceMiles} mi)` : ''}
                           </div>
@@ -1187,7 +1187,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 </div>
 
                 {/* Right: Selected Show's Animals + Picker */}
-                <div className="lg:col-span-8 space-y-4">
+                <div className="min-w-0 lg:col-span-8 space-y-4">
                   {(() => {
                     const activeShow = upcomingShows.find((s) => s.id === selectedEntryShowId);
                     if (!activeShow) return null;
@@ -1210,7 +1210,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                         {/* Current Show Entry List */}
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
-                            <div className="text-xs font-bold text-[#1C241E]">
+                            <div className="min-w-0 [overflow-wrap:anywhere] text-xs font-bold text-[#1C241E]">
                               Entered for {activeShow.title}{entryListState === 'ready' ? ` (${showEntries.length})` : ''}
                             </div>
                           </div>
@@ -1227,9 +1227,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                 return (
                                 <div
                                   key={entry.id}
-                                  className="p-3 rounded-xl border border-[#DCE8E0] bg-[#FAFDFB] flex flex-col sm:flex-row sm:items-center gap-2.5"
+                                  className="p-3 rounded-xl border border-[#DCE8E0] bg-[#FAFDFB] min-w-0 flex flex-col gap-2.5"
                                 >
-                                  <div className="flex-1 min-w-0">
+                                  <div className="min-w-0 [overflow-wrap:anywhere]">
                                     <div className="font-bold text-xs text-[#1C241E]">
                                       {entry.species === 'cavy' ? '🐹 ' : '🐇 '}
                                       {entry.prefix ? `${entry.prefix} ` : ''}{entry.rabbitName}
@@ -1243,12 +1243,12 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                       {entry.breed || '—'} • {entry.variety || '—'} • {formatSexLabel(entry.sex, entry.species)} • {formatWeight(entry.weightGrams, settings?.weightUnit)}
                                     </div>
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                     <select
                                       aria-label={`Class for ${entry.rabbitName}`}
                                       value={draft?.entryClass ?? entry.entryClass}
                                       onChange={(e) => changeEntryDraft(entry, { entryClass: e.target.value })}
-                                      className="px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
+                                      className="min-w-0 max-w-full px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
                                     >
                                       <option value="">Class...</option>
                                       <option value="Senior Buck">Senior Buck</option>
@@ -1268,7 +1268,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                       value={draft?.notes ?? entry.notes}
                                       maxLength={300}
                                       onChange={(e) => changeEntryDraft(entry, { notes: e.target.value })}
-                                      className="w-36 px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
+                                      className="w-36 min-w-0 max-w-full px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
                                     />
                                     <button type="button" className="workspace-button"
                                       disabled={!changed || rowState === 'saving' || entryListState !== 'ready'}
