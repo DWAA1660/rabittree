@@ -40,6 +40,7 @@ test('dashboard statistics open the exact filtered list and let users clear it',
   const herd = stats.getByRole('link', { name: /^Active herd/ });
   await expect(herd.locator('.overview-stat-value')).toHaveText('2');
   await herd.click();
+  await expect(page.getByRole('button', { name: 'Clear dashboard herd filter' })).toBeVisible();
   await expect(page.getByText('Metric active animal', { exact: true })).toBeVisible();
   await expect(page.getByText('Metric junior animal', { exact: true })).toBeVisible();
   await expect(page.getByText('Metric sold animal', { exact: true })).toHaveCount(0);
@@ -61,6 +62,7 @@ test('dashboard statistics open the exact filtered list and let users clear it',
   const tasks = stats.getByRole('link', { name: /^Tasks due/ });
   await expect(tasks.locator('.overview-stat-value')).toHaveText('1');
   await tasks.click();
+  await expect(page.getByRole('button', { name: 'Clear dashboard task filter' })).toBeVisible();
   await expect(page.getByText('Metric overdue task', { exact: true })).toBeVisible();
   await expect(page.getByText('Metric future task', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear dashboard task filter' }).click();
@@ -68,6 +70,7 @@ test('dashboard statistics open the exact filtered list and let users clear it',
 
   await page.goto('/');
   await stats.getByRole('link', { name: /^Net income this month/ }).click();
+  await expect(page.getByRole('button', { name: 'Clear dashboard finance filter' })).toBeVisible();
   await expect(page.getByText('Metric current income', { exact: true })).toBeVisible();
   await expect(page.getByText('Metric current expense', { exact: true })).toBeVisible();
   await expect(page.getByText('Metric old income', { exact: true })).toHaveCount(0);
