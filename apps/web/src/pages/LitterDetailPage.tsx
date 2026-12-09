@@ -516,6 +516,15 @@ export function LitterDetailPage() {
         if (failed) throw new Error(failed);
         setKitNote({ error: false, text: 'Kit update queued. The list shows its last confirmed details.' });
       } else {
+        if (!result || result.id !== editingKit.id) {
+          throw new Error('The server did not confirm the saved kit.');
+        }
+        // Reopening the editor before the full refresh must not read the old row.
+        // Keep detail-only weight history; the update response does not include it.
+        setData((current) => current && current.litter.id === id && result.litterId === id ? {
+          ...current,
+          kits: current.kits.map((kit) => kit.id === result.id ? { ...kit, ...result } : kit),
+        } : current);
         setKitNote({ error: false, text: 'Kit updated.' });
         void load().catch(() => {});
       }

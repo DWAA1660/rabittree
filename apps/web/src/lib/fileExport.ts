@@ -10,7 +10,7 @@ const WRITE_PART_BYTES = 768 * 1024;
 
 export async function exportFile(blob: Blob, filename: string): Promise<FileExportResult> {
   if (!blob.size) throw new Error('The export is empty. Refresh the page and try again.');
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\.(json|csv|pdf)$/i.test(filename)) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\.(json|csv|pdf|ics)$/i.test(filename)) {
     throw new Error('The export filename is invalid. Refresh the app and try again.');
   }
 
