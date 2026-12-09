@@ -740,6 +740,7 @@ export function runMigrations(db: DB, dbPath?: string): void {
     }
   };
   ensureColumn('barn_cages', 'sanitation_interval_days', 'INTEGER NOT NULL DEFAULT 14');
+  ensureColumn('inventory_items', 'archived_at', 'TEXT');
   ensureColumn('kits', 'biological_litter_id', 'TEXT REFERENCES litters(id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_kits_biological_litter ON kits(biological_litter_id)');
   ensureColumn('rabbitry_settings', 'avatar_url', 'TEXT');
