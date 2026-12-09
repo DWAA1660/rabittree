@@ -47,11 +47,22 @@ function ResourceNotice({ phase, subject, stale, reload }: {
 export function LittersPage() {
   const { settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [statusFilter, setStatusFilter] = useState('all');
-  const litterList = useLitterResource<Litter>(`/litters?status=${statusFilter}`);
+  const requestedStatus = searchParams.get('status');
+  const statusFilter = requestedStatus && ['active', 'bred', 'palpated', 'kindled', 'weaned', 'missed', 'archived'].includes(requestedStatus) ? requestedStatus : 'all';
+  function setStatusFilter(status: string) {
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (status === 'all') next.delete('status');
+      else next.set('status', status);
+      return next;
+    });
+  }
+  const litterList = useLitterResource<Litter>(`/litters?status=${statusFilter === 'active' ? 'all' : statusFilter}`);
   const herd = useLitterResource<Rabbit>('/rabbits');
   const templates = useLitterResource<BreedChainTemplate>('/breed-chains');
-  const { items: litters } = litterList;
+  const litters = statusFilter === 'active'
+    ? litterList.items.filter(litter => ['bred', 'palpated', 'kindled'].includes(litter.status))
+    : litterList.items;
   const { items: rabbits } = herd;
   const { items: chains } = templates;
   const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
@@ -83,7 +94,11 @@ export function LittersPage() {
     if (saveInFlight.current) return;
     setSaveError('');
     setShowNew(false);
-    setSearchParams({});
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('new');
+      return next;
+    });
   }
 
   async function handleCreate(e: React.FormEvent) {
@@ -179,8 +194,12 @@ export function LittersPage() {
         </div>
       )}
 
+      {statusFilter === 'active' && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: bred, palpated, or kindled litters.</span>
+        <button type="button" onClick={() => setStatusFilter('all')} className="workspace-button">Clear dashboard litters filter</button>
+      </div>}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {['all', 'bred', 'palpated', 'kindled', 'weaned', 'missed', 'archived'].map((st) => (
+        {['all', 'active', 'bred', 'palpated', 'kindled', 'weaned', 'missed', 'archived'].map((st) => (
           <button
             key={st}
             onClick={() => setStatusFilter(st)}
