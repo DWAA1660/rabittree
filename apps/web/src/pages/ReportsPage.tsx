@@ -192,10 +192,12 @@ export function ReportsPage() {
           <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
             <Trophy className="w-4 h-4 text-amber-600" /> Doe &amp; Buck Production Leaderboard
           </div>
-          <div className="no-print inline-flex bg-stone-100 rounded-xl p-0.5 text-xs font-bold">
+          <div role="group" aria-label="Filter breeder leaderboard" className="no-print inline-flex min-w-0 max-w-full flex-wrap bg-stone-100 rounded-xl p-0.5 text-xs font-bold">
             {(['all', 'doe', 'buck'] as const).map((s) => (
               <button
                 key={s}
+                type="button"
+                aria-pressed={sexFilter === s}
                 onClick={() => setSexFilter(s)}
                 className={`px-3 py-1 rounded-lg capitalize cursor-pointer ${
                   sexFilter === s ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
