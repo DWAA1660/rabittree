@@ -442,7 +442,7 @@ export function HealthPage() {
               const withdrawalActive = clearDate && clearDate >= today;
               return (
                 <div key={h.id} className="p-4 flex items-start justify-between gap-3">
-                  <div className="space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-sm text-[#1C241E]">{h.title}</span>
                       <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
@@ -515,7 +515,7 @@ export function HealthPage() {
         {deleteTarget && (
           <>
             <h2 id="health-delete-title" className="font-bold text-lg">Delete health record?</h2>
-            <div id="health-delete-impact" className="mt-2 space-y-2 text-sm text-stone-700">
+            <div id="health-delete-impact" className="mt-2 space-y-2 text-sm text-stone-700 [overflow-wrap:anywhere]">
               <p><strong>{deleteTarget.title}</strong> for <strong>{deleteTarget.rabbitName || 'this animal'}</strong> on {deleteTarget.date}.</p>
               <p>Pending linked follow-up reminders will be removed{deleteTarget.pendingFollowUpCount ? ` (${deleteTarget.pendingFollowUpCount})` : ''}. Completed tasks stay in your history.</p>
               <p>{deleteTarget.expenseId ? 'The linked expense and its audit history will stay in Finances.' : 'Expenses in Finances won’t be removed.'}</p>

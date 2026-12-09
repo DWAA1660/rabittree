@@ -42,23 +42,43 @@ export async function androidSmoke(serial, apk, run = command, wait = sleep) {
     assert.match(launch, /^Status: ok$/m, 'Android did not report a successful launch.');
 
     const uiFile = '/data/local/tmp/rabbittree-launch-smoke.xml';
+    const observations = {
+      dumpFailed: 0, readFailed: 0, noHierarchy: 0, systemUi: 0, otherSurface: 0,
+      appWithoutWebView: 0, webViewWithoutHeading: 0,
+    };
     try {
       for (let attempt = 0; attempt < 8; attempt += 1) {
         // Remove each snapshot before dumping so a failed dump cannot reuse stale UI.
         await adb('shell', 'rm', '-f', uiFile);
+        let tree;
+        let dumped = false;
         try {
           await adb('shell', 'uiautomator', 'dump', uiFile);
-          const tree = await adb('shell', 'cat', uiFile);
+          dumped = true;
+          tree = await adb('shell', 'cat', uiFile);
+        } catch {
+          // Never log shell errors or raw UI data: they may contain paths or text.
+          observations[dumped ? 'readFailed' : 'dumpFailed'] += 1;
+        }
+        if (tree !== undefined) {
+          const appVisible = tree.includes('package="' + app + '"');
           const heading = /\b(?:text|content-desc)="Everything your rabbitry needs\."/;
-          if (tree.includes('package="' + app + '"') && heading.test(tree)) {
+          if (appVisible && heading.test(tree)) {
             return { platform: 'android-emulator', os, checks: ['installed', 'launched', 'signed-out landing page rendered'] };
           }
-        } catch {
-          // Android may be between its splash screen and WebView accessibility.
+          if (appVisible) {
+            observations[tree.includes('class="android.webkit.WebView"') ? 'webViewWithoutHeading' : 'appWithoutWebView'] += 1;
+          } else if (tree.includes('package="com.android.systemui"')) {
+            observations.systemUi += 1;
+          } else {
+            observations[/<node[\s/>]/.test(tree) ? 'otherSurface' : 'noHierarchy'] += 1;
+          }
         }
         if (attempt < 7) await wait(1500);
       }
-      throw new Error('RabbitTree launcher opened but the signed-out landing page was not accessible. Ensure the emulator is unlocked.');
+      // Only report fixed category names and counts, not a screen dump or app logs.
+      const summary = Object.entries(observations).map(([name, count]) => name + '=' + count).join(', ');
+      throw new Error('RabbitTree launcher opened but the signed-out landing page was not accessible. UI observations: ' + summary);
     } finally {
       await adb('shell', 'rm', '-f', uiFile);
     }
@@ -111,15 +131,32 @@ export async function iosSmoke(udid, appPath, run = command, wait = sleep, progr
   // Match the previously successful 120-second install/launch budgets. A
   // fresh simulator can still be busy after boot and Settings report their PID.
   const sim = simWithTimeout(120_000);
-  const inspectSim = simWithTimeout(30_000);
+  async function inspectSim(label, ...args) {
+    progress('Inspecting ' + label + ' (30s limit)');
+    try {
+      return await simWithTimeout(30_000)(...args);
+    } catch (error) {
+      if (!error?.killed) {
+        throw new Error('iOS Simulator ' + label + ' failed: ' + describeSimulatorFailure(error), { cause: error });
+      }
+      // These inventory queries are read-only. Retry a timeout once without
+      // repeating installation, launch, or a failed validation.
+      progress('iOS Simulator ' + label + ' timed out; retrying once (60s limit)');
+      try {
+        return await simWithTimeout(60_000)(...args);
+      } catch (retryError) {
+        throw new Error('iOS Simulator ' + label + ' retry failed: ' + describeSimulatorFailure(retryError), { cause: retryError });
+      }
+    }
+  }
   const cleanupSim = simWithTimeout(35_000);
-  const { devices } = JSON.parse(await inspectSim('list', 'devices', 'booted', '--json'));
+  const { devices } = JSON.parse(await inspectSim('booted device inventory', 'list', 'devices', 'booted', '--json'));
   const runtime = Object.entries(devices).find(([, members]) => members.some(
     (device) => device.udid.toLowerCase() === udid.toLowerCase() && device.state === 'Booted' && device.isAvailable,
   ))?.[0];
   assert.ok(runtime?.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-'), 'Boot the selected iOS Simulator first.');
   const version = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').replaceAll('-', '.');
-  assert.ok(!iosAppInstalled(await inspectSim('listapps', udid)), 'Use a clean simulator; RabbitTree is already installed.');
+  assert.ok(!iosAppInstalled(await inspectSim('installed app inventory', 'listapps', udid)), 'Use a clean simulator; RabbitTree is already installed.');
   const plist = ['plutil', '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(appPath, 'Info.plist')];
   assert.equal(await (run === command ? boundedCommand(10_000, ...plist) : run(...plist)), app,
     'This is not the RabbitTree simulator app.');
@@ -177,8 +214,16 @@ export async function iosDedicatedSmoke(appPath, run = command, check, progress 
   let result;
   let primary;
   try {
+    // The successful hosted iOS 18.5 fixture used an explicit boot request
+    // followed by bootstatus. Bound and report the two stages separately.
+    progress('Starting dedicated simulator (60s request limit)');
+    await step('boot request', 60_000, 'boot', udid);
+    progress('Waiting for simulator boot readiness (165s limit)');
     await step('boot readiness', 165_000, 'bootstatus', udid, '-b');
-    const settings = await step('system app readiness (Settings)', 45_000, 'launch', udid, 'com.apple.Preferences');
+    // bootstatus completion can precede the first successful foreground launch.
+    // Give Settings the same bounded launch budget as the packaged application.
+    progress('Simulator boot completed; launching Settings (120s limit)');
+    const settings = await step('system app readiness (Settings)', 120_000, 'launch', udid, 'com.apple.Preferences');
     assert.match(settings, /^com\.apple\.Preferences:\s+[1-9]\d*$/, 'Settings did not report a Simulator process ID.');
     progress('Simulator boot and system app launch confirmed');
     result = check ? await check(udid, appPath) : await iosSmoke(udid, appPath, run, sleep, progress);

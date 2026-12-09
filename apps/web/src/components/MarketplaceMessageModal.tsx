@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, MapPin, MessageSquare, Send, Truck, X } from 'lucide-react';
 import { formatCurrency, formatSexLabel, type DirectMessage, type Species, type Sex } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { followDialogViewport } from '../lib/dialogViewport';
 import { triggerNotificationsRefresh } from './NotificationsMenu';
 
 export interface MarketplaceMessageTarget {
@@ -35,6 +36,27 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
   const [sent, setSent] = useState(false);
   const [queued, setQueued] = useState(false);
   const [error, setError] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const headingId = useId();
+  const messageId = useId();
+
+  useEffect(() => {
+    const modal = dialog.current;
+    if (!modal) return;
+    if (!modal.open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      modal.showModal();
+    }
+    return followDialogViewport(modal);
+  }, []);
+
+  function dismiss() {
+    dialog.current?.close();
+    onClose();
+    if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+  }
+
 
   const quickChips = [
     `Hi! Is ${target.rabbitName} still available?`,
@@ -79,20 +101,28 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
   const chatUrl = `/community?tab=messages&message=${encodeURIComponent(target.sellerUserId)}&rabbit=${encodeURIComponent(target.rabbitId)}`;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-xl border border-[#E5E2D8] space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-2">
-            <MessageSquare className="w-4 h-4 text-[#1B4332]" /> Message {target.sellerName}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-stone-100 text-stone-500 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <dialog
+      ref={dialog}
+      aria-labelledby={headingId}
+      onCancel={(event) => { event.preventDefault(); dismiss(); }}
+      className="fixed inset-0 m-auto w-auto max-w-md overflow-x-hidden overflow-y-auto overscroll-contain scroll-pt-14 rounded-2xl border border-[#E5E2D8] bg-white shadow-xl backdrop:bg-black/50 [max-height:calc(100dvh_-_max(8px,env(safe-area-inset-top))_-_max(8px,env(safe-area-inset-bottom)))] data-[visible-viewport=true]:bottom-auto data-[visible-viewport=true]:top-[calc(var(--dialog-visible-top)_+_max(6px,env(safe-area-inset-top)))] data-[visible-viewport=true]:max-h-[calc(var(--dialog-visible-height)_-_max(6px,env(safe-area-inset-top))_-_8px)]"
+      style={{ width: 'calc(100% - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)))' }}
+    >
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-stone-200 bg-white px-3 py-1 sm:px-5">
+        <h2 id={headingId} className="flex min-w-0 items-center gap-2 text-base font-bold text-[#1C241E] [overflow-wrap:anywhere]">
+          <MessageSquare aria-hidden="true" className="size-4 shrink-0 text-[#1B4332]" /> Message {target.sellerName}
+        </h2>
+        <button
+          type="button"
+          autoFocus
+          aria-label="Close message"
+          onClick={dismiss}
+          className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-stone-600 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-[#1B4332]"
+        >
+          <X aria-hidden="true" className="size-5" />
+        </button>
+      </div>
+      <div className="space-y-4 p-3 sm:p-5">
 
         {/* Attached Rabbit Listing Card (Facebook Marketplace style!) */}
         <div className="rounded-2xl border border-[#B7E4C7] bg-[#EDF6F0]/55 p-3 flex items-center gap-3">
@@ -131,7 +161,7 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
         {queued ? (
           <div role="status" className="space-y-3 text-sm text-stone-700">
             <p>Your inquiry is queued offline. It won’t appear as a conversation until it reaches the server.</p>
-            <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold">
+            <button type="button" onClick={dismiss} className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold">
               Keep Browsing
             </button>
           </div>
@@ -147,7 +177,7 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
             <div className="flex flex-wrap justify-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={dismiss}
                 className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
               >
                 Keep Browsing
@@ -191,8 +221,9 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Your Message</label>
+              <label htmlFor={messageId} className="block text-xs font-semibold text-stone-700 mb-1">Your Message</label>
               <textarea
+                id={messageId}
                 required
                 rows={3}
                 value={body}
@@ -202,7 +233,7 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
               />
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <Link
                 to={chatUrl}
                 onClick={onClose}
@@ -210,10 +241,10 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
               >
                 Open full chat →
               </Link>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={dismiss}
                   className="px-3.5 py-2 rounded-xl border border-stone-300 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
@@ -230,6 +261,6 @@ export function MarketplaceMessageModal({ target, onClose, onSent }: Marketplace
           </form>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }
