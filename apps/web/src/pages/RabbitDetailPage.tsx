@@ -1074,6 +1074,7 @@ function RabbitProfile({ id }: { id?: string }) {
                     className="col-span-2 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
                   >
                     {pelletSaving ? 'Saving…' : 'Log'}
+                  </button>
                 </div>
                 <input
                   placeholder="Optional note (e.g. finished all, left 1/4, switched to 18% protein)..."
