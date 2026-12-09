@@ -1,4 +1,5 @@
 import { publicShowPath } from '../lib/publicShow';
+import { UpcomingShowRemovalAction } from '../components/UpcomingShowRemovalAction';
 import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -510,12 +511,6 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
     win.document.close();
   }
 
-  async function handleDeleteUpcoming(id: string) {
-    if (!confirm('Delete this upcoming show listing?')) return;
-    await apiFetch(`/shows/upcoming/${id}`, { method: 'DELETE' });
-    loadUpcoming();
-  }
-
   async function handleRsvp(showId: string, nextStatus: 'going' | 'interested' | 'none') {
     const updated = await apiFetch<UpcomingShow>(`/shows/upcoming/${showId}/rsvp`, {
       method: 'POST',
@@ -849,14 +844,11 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteUpcoming(sh.id)}
-                              className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                              title="Delete upcoming show"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <UpcomingShowRemovalAction showId={sh.id} title={sh.title} onRemoved={(cancelled) => {
+                              setUpcomingShows((previous) => cancelled
+                                ? previous.map((item) => item.id === sh.id ? { ...item, cancelled: true } : item)
+                                : previous.filter((item) => item.id !== sh.id));
+                            }} />
                           </div>
                         )}
                       </div>
