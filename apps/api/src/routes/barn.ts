@@ -445,7 +445,7 @@ export function createBarnRouter(db: DB): Router {
       return;
     }
     res.json({ ok: true });
-  }
+  });
 
   // --- PRODUCTION & HARVEST ANALYTICS REPORTS ---
   router.get('/reports/production', (req: AuthRequest, res) => {
