@@ -157,10 +157,10 @@ export function DashboardPage() {
   const net = kpis ? kpis.totalIncomeCents - kpis.totalExpenseCents : 0;
   const netMonth = kpis ? kpis.monthIncomeCents - kpis.monthExpenseCents : 0;
   const stats = kpis ? [
-    { to: '/rabbits', label: 'Active herd', value: kpis.activeRabbits, detail: kpis.forSaleCount ? `${kpis.forSaleCount} listed for sale` : `${kpis.activeBucks} male · ${kpis.activeDoes} female`, icon: Rabbit, color: 'sage' },
-    { to: '/litters', label: 'Active litters', value: kpis.activeLitters, detail: `${kpis.growingKits} growing ${kpis.growingKits === 1 ? terms.offspringSingular.toLowerCase() : terms.offspringPlural.toLowerCase()}`, icon: Baby, color: 'wheat' },
-    { to: '/tasks', label: 'Tasks due', value: kpis.overdueTasks + kpis.dueTodayTasks, detail: `${kpis.dueTodayTasks} today · ${kpis.overdueTasks} overdue`, icon: ClipboardList, color: 'violet' },
-    { to: '/finances', label: 'Net income', value: formatCurrency(net, settings?.currency), detail: `${formatCurrency(netMonth, settings?.currency)} this month`, icon: DollarSign, color: 'blue' },
+    { to: '/rabbits?dashboard=active-herd', label: 'Active herd', value: kpis.activeRabbits, detail: kpis.forSaleCount ? `${kpis.forSaleCount} listed for sale` : `${kpis.activeBucks} male · ${kpis.activeDoes} female`, icon: Rabbit, color: 'sage' },
+    { to: '/litters?status=active', label: 'Active litters', value: kpis.activeLitters, detail: `${kpis.growingKits} growing ${kpis.growingKits === 1 ? terms.offspringSingular.toLowerCase() : terms.offspringPlural.toLowerCase()}`, icon: Baby, color: 'wheat' },
+    { to: '/tasks?dashboard=due', label: 'Tasks due', value: kpis.overdueTasks + kpis.dueTodayTasks, detail: `${kpis.dueTodayTasks} today · ${kpis.overdueTasks} overdue`, icon: ClipboardList, color: 'violet' },
+    { to: '/finances?dashboard=month&start=' + today.slice(0, 7) + '-01', label: 'Net income this month', value: formatCurrency(netMonth, settings?.currency), detail: `${formatCurrency(net, settings?.currency)} all time`, icon: DollarSign, color: 'blue' },
   ] : [];
 
   return (
