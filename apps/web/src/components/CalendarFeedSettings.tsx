@@ -96,22 +96,22 @@ export function CalendarFeedSettings() {
   return (
     <section aria-label="Calendar feed" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+        <div className="flex min-w-0 flex-[1_1_16rem] items-start gap-3">
           <Calendar aria-hidden="true" className="w-5 h-5 shrink-0 mt-0.5" />
-          <div className="min-w-0 text-xs">
+          <div className="min-w-0 text-xs [overflow-wrap:anywhere]">
             <h2 className="text-sm font-bold">External Calendar Sync (.ics Feed)</h2>
             <p className="mt-1">Subscribe by URL in Apple Calendar, Google Calendar, or Outlook to see your pending tasks. Anyone with this link can view the feed. Treat it as private.</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => void copy()} className="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-3 py-2 text-xs font-semibold text-white">
-            <Copy aria-hidden="true" className="w-3.5 h-3.5" /> Copy iCal URL
+        <div className="flex min-w-0 max-w-full flex-wrap gap-2 [overflow-wrap:anywhere]">
+          <button type="button" onClick={() => void copy()} className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-xl bg-[#1B4332] px-3 py-2 text-xs font-semibold text-white">
+            <Copy aria-hidden="true" className="w-3.5 h-3.5 shrink-0" /> <span className="min-w-0">Copy iCal URL</span>
           </button>
-          <button type="button" onClick={() => setShowUrl(value => !value)} className="rounded-xl border border-emerald-900 px-3 py-2 text-xs font-semibold">
+          <button type="button" onClick={() => setShowUrl(value => !value)} className="min-w-0 max-w-full rounded-xl border border-emerald-900 px-3 py-2 text-xs font-semibold">
             {showUrl ? 'Hide calendar URL' : 'Show calendar URL'}
           </button>
           <button ref={trigger} type="button" onClick={() => { setError(''); setConfirming(true); }}
-            className="rounded-xl border border-emerald-900 px-3 py-2 text-xs font-semibold">Replace calendar link</button>
+            className="min-w-0 max-w-full rounded-xl border border-emerald-900 px-3 py-2 text-xs font-semibold">Replace calendar link</button>
         </div>
       </div>
       {notice && <p role="status" className="mt-2 text-sm">{notice}</p>}
