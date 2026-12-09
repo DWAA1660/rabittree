@@ -121,12 +121,12 @@ export function createRabbitsRouter(db: DB): Router {
 
   // Paging is opt-in; older clients and unrelated tools keep the existing list contract.
   // Encode decimal runs by significant length, then digits, so TAG2 sorts before TAG10.
-  db.function('herd_natural_key', { deterministic: true }, (value: string | null) =>
+  db.registerTextFunction('herd_natural_key', (value) =>
     (value ?? '').trim().normalize('NFKC').toLowerCase().replace(/[0-9]+/g, (run) => {
       const digits = run.replace(/^0+(?=\d)/, '');
       return `0${String(digits.length).padStart(6, '0')}:${digits}`;
     }));
-  db.function('herd_search_fold', { deterministic: true }, (value: string | null) =>
+  db.registerTextFunction('herd_search_fold', (value) =>
     (value ?? '').normalize('NFKC').toLowerCase());
 
   router.get('/rabbits/herd-page', (req: AuthRequest, res) => {
