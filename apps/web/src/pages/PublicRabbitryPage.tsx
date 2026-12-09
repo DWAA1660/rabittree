@@ -30,7 +30,7 @@ import {
   type SpeciesMode,
   type WeightUnit,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 import { RabbitTreeQrCard } from '../components/RabbitTreeQrCard';
@@ -128,6 +128,10 @@ function ProfileDialog({ labelId, onClose, opener, wide, children }: {
 
 export function PublicRabbitryPage() {
   const { slug, rtNumber } = useParams();
+  return <PublicRabbitryContent key={rtNumber ? `rt:${rtNumber}` : `r:${slug}`} slug={slug} rtNumber={rtNumber} />;
+}
+
+function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: string }) {
   const { user } = useAuth();
   const messageTitleId = useId();
   const qrTitleId = useId();
@@ -155,6 +159,21 @@ export function PublicRabbitryPage() {
   const [sendingMsg, setSendingMsg] = useState(false);
   const [msgSentSuccess, setMsgSentSuccess] = useState(false);
   const [msgError, setMsgError] = useState('');
+  const [inquiryReceipt, setInquiryReceipt] = useState<{ listing: string; reply: string; message: string } | null>(null);
+  const [uncertainInquiry, setUncertainInquiry] = useState(false);
+  const sendLock = useRef(false);
+
+  function dismissMessage() {
+    if (sendLock.current) return;
+    setShowMessageModal(false);
+    if (!uncertainInquiry) {
+      setInquiryReceipt(null);
+      setMsgBody('');
+      setGuestName('');
+      setGuestEmail('');
+      setGuestPhone('');
+    }
+  }
 
   useEffect(() => {
     const endpoint = rtNumber
@@ -185,6 +204,12 @@ export function PublicRabbitryPage() {
 
   function openMessageModal(opener: HTMLElement | null, prefill?: string, rabbit?: PublicForSaleRabbit | null) {
     messageOpener.current = opener;
+    if (sendLock.current) return;
+    if (uncertainInquiry) {
+      setShowMessageModal(true);
+      return;
+    }
+    setInquiryReceipt(null);
     setMsgSentSuccess(false);
     setMsgError('');
     setMsgRabbit(rabbit || null);
@@ -194,11 +219,13 @@ export function PublicRabbitryPage() {
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!data || !msgBody.trim()) return;
+    if (!data || !msgBody.trim() || sendLock.current || uncertainInquiry) return;
+    const guest = !user || user.id === data.rabbitry.userId;
+    sendLock.current = true;
     setSendingMsg(true);
     setMsgError('');
     try {
-      if (user && user.id !== data.rabbitry.userId) {
+      if (!guest) {
         // Signed-in breeder -> instant Direct Message with attached rabbit listing!
         await apiFetch('/community/messages', {
           method: 'POST',
@@ -209,23 +236,40 @@ export function PublicRabbitryPage() {
           }),
         });
       } else {
-        // Guest visitor -> Public Inquiry to breeder's Messages inbox with attached rabbit listing!
-        await apiFetch(`/public/rabbitry/${data.rabbitry.slug}/inquire`, {
-          method: 'POST',
-          body: JSON.stringify({
-            senderName: guestName.trim(),
-            senderEmail: guestEmail.trim(),
-            senderPhone: guestPhone.trim(),
-            rabbitId: msgRabbit?.id || null,
-            body: msgBody.trim(),
-          }),
+        const email = guestEmail.trim();
+        const phone = guestPhone.trim();
+        const message = msgBody.trim();
+        const result = await apiFetch<{ ok: boolean; id: string }>(
+          `/public/rabbitry/${encodeURIComponent(data.rabbitry.slug)}/inquire`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ senderName: guestName.trim(), senderEmail: email, senderPhone: phone,
+              rabbitId: msgRabbit?.id || null, body: message }),
+          },
+        );
+        if (result?.ok !== true || !result.id) throw new Error('The inquiry receipt was missing.');
+        setInquiryReceipt({
+          listing: msgRabbit ? [msgRabbit.prefix, msgRabbit.name].filter(Boolean).join(' ') : 'General rabbitry inquiry',
+          reply: [email ? `Email: ${email}` : '', phone ? `Phone: ${phone}` : ''].filter(Boolean).join(' · ') ||
+            'No reply contact was included.',
+          message,
         });
+        setGuestName('');
+        setGuestEmail('');
+        setGuestPhone('');
       }
       setMsgSentSuccess(true);
       setMsgBody('');
-    } catch (err: any) {
-      setMsgError(err.message || 'Could not send message');
+    } catch (err) {
+      const definitelyRejected = err instanceof ApiError && [400, 404, 422, 429].includes(err.status);
+      if (guest && !definitelyRejected) {
+        setUncertainInquiry(true);
+        setMsgError('Delivery could not be confirmed. The breeder may already have your inquiry. Check for a reply before sending another.');
+      } else {
+        setMsgError(err instanceof Error ? err.message : 'Could not send message.');
+      }
     } finally {
+      sendLock.current = false;
       setSendingMsg(false);
     }
   }
@@ -604,7 +648,7 @@ export function PublicRabbitryPage() {
 
       {/* MESSAGE PUBLIC PROFILE MODAL (Works for both Signed-In Breeders & Guests!) */}
       {showMessageModal && (
-        <ProfileDialog labelId={messageTitleId} opener={messageOpener.current} onClose={() => setShowMessageModal(false)}>
+        <ProfileDialog labelId={messageTitleId} opener={messageOpener.current} onClose={dismissMessage}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-full bg-[#EDF6F0] overflow-hidden flex items-center justify-center shrink-0">
@@ -621,7 +665,7 @@ export function PublicRabbitryPage() {
                   </p>
                 </div>
               </div>
-              <button type="button" aria-label="Close message" onClick={() => setShowMessageModal(false)} className="shrink-0 p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <button type="button" aria-label="Close message" onClick={dismissMessage} disabled={sendingMsg} className="shrink-0 p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -629,12 +673,19 @@ export function PublicRabbitryPage() {
             {msgSentSuccess ? (
               <div className="rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] p-5 text-center space-y-3">
                 <CheckCircle2 className="w-8 h-8 text-[#1B4332] mx-auto" />
-                <div className="font-bold text-sm text-[#1C241E]">Message Sent!</div>
+                <div role="status" className="font-bold text-sm text-[#1C241E]">{inquiryReceipt ? 'Inquiry sent' : 'Message Sent!'}</div>
                 <p className="text-xs text-stone-600">
                   Your message has been delivered to <strong>{rabbitry.name}</strong>.
                 </p>
+                {inquiryReceipt && (
+                  <dl aria-label="Your inquiry receipt" className="space-y-2 rounded-lg bg-white p-3 text-left text-xs">
+                    <div><dt className="font-semibold">Listing</dt><dd>{inquiryReceipt.listing}</dd></div>
+                    <div><dt className="font-semibold">Reply contact</dt><dd className="break-words">{inquiryReceipt.reply}</dd></div>
+                    <div><dt className="font-semibold">Your message</dt><dd className="whitespace-pre-wrap break-words">{inquiryReceipt.message}</dd></div>
+                  </dl>
+                )}
                 <div className="flex justify-center gap-2 pt-1">
-                  {user && (
+                  {user && !inquiryReceipt && (
                     <Link
                       to={`/community?tab=messages&message=${rabbitry.userId}`}
                       className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold"
@@ -643,7 +694,7 @@ export function PublicRabbitryPage() {
                     </Link>
                   )}
                   <button
-                    onClick={() => setShowMessageModal(false)}
+                    onClick={dismissMessage} disabled={sendingMsg}
                     className="px-4 py-2 rounded-xl border border-stone-300 bg-white text-xs font-semibold cursor-pointer"
                   >
                     Done
@@ -653,12 +704,12 @@ export function PublicRabbitryPage() {
             ) : (
               <form onSubmit={handleSendMessage} className="space-y-3">
                 {msgError && (
-                  <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
                     {msgError}
                   </div>
                 )}
 
-                {!user && (
+                {(!user || isOwner) && (
                   <>
                     <div>
                       <label htmlFor={`${messageTitleId}-name`} className="block text-xs font-semibold text-stone-700 mb-1">Your Name *</label>
@@ -666,6 +717,9 @@ export function PublicRabbitryPage() {
                         id={`${messageTitleId}-name`}
                         data-profile-dialog-focus
                         required
+                        aria-label="Your name"
+                        maxLength={120}
+                        readOnly={sendingMsg || uncertainInquiry}
                         value={guestName}
                         onChange={(e) => setGuestName(e.target.value)}
                         placeholder="Jane Doe"
@@ -678,6 +732,9 @@ export function PublicRabbitryPage() {
                         <input
                           id={`${messageTitleId}-email`}
                           type="email"
+                          aria-label="Email"
+                          maxLength={160}
+                          readOnly={sendingMsg || uncertainInquiry}
                           value={guestEmail}
                           onChange={(e) => setGuestEmail(e.target.value)}
                           placeholder="you@email.com"
@@ -688,6 +745,9 @@ export function PublicRabbitryPage() {
                         <label htmlFor={`${messageTitleId}-phone`} className="block text-xs font-semibold text-stone-700 mb-1">Phone</label>
                         <input
                           id={`${messageTitleId}-phone`}
+                          aria-label="Phone"
+                          maxLength={40}
+                          readOnly={sendingMsg || uncertainInquiry}
                           value={guestPhone}
                           onChange={(e) => setGuestPhone(e.target.value)}
                           placeholder="555-0199"
@@ -702,9 +762,12 @@ export function PublicRabbitryPage() {
                   <label htmlFor={`${messageTitleId}-body`} className="block text-xs font-semibold text-stone-700 mb-1">Message *</label>
                   <textarea
                     id={`${messageTitleId}-body`}
-                    data-profile-dialog-focus={user ? "" : undefined}
+                    data-profile-dialog-focus={user && !isOwner ? "" : undefined}
                     required
                     rows={4}
+                    aria-label="Message"
+                    maxLength={!user || isOwner ? 2000 : undefined}
+                    readOnly={sendingMsg || uncertainInquiry}
                     value={msgBody}
                     onChange={(e) => setMsgBody(e.target.value)}
                     placeholder={`Write your message to ${rabbitry.name}...`}
@@ -715,18 +778,26 @@ export function PublicRabbitryPage() {
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setShowMessageModal(false)}
+                    onClick={dismissMessage} disabled={sendingMsg}
                     className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    disabled={sendingMsg || !msgBody.trim()}
+                    disabled={sendingMsg || uncertainInquiry || !msgBody.trim()}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" /> {sendingMsg ? 'Sending...' : 'Send Message'}
                   </button>
+                  {uncertainInquiry && <button type="button" className="workspace-button" onClick={() => {
+                    setUncertainInquiry(false);
+                    setMsgError('');
+                    setMsgBody('');
+                    setGuestName('');
+                    setGuestEmail('');
+                    setGuestPhone('');
+                  }}>Discard draft and start a different inquiry</button>}
                 </div>
               </form>
             )}

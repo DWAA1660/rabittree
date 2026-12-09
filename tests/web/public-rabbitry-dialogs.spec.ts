@@ -20,9 +20,11 @@ test('public profile dialogs contain keyboard focus and restore their triggers w
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Message Keyboard fixture' });
   const close = dialog.getByRole('button', { name: 'Close message' });
-  const field = dialog.getByRole('textbox', { name: 'Your Name *' });
+  const field = dialog.getByRole('textbox', { name: 'Your name', exact: true });
   await expect(field).toBeFocused();
-  for (const label of ['Email', 'Phone', 'Message *']) await expect(dialog.getByRole('textbox', { name: label })).toBeVisible();
+  expect(await field.evaluate((element: HTMLInputElement) =>
+    Array.from(element.labels ?? [], label => label.textContent?.trim()))).toContain('Your Name *');
+  for (const label of ['Email', 'Phone', 'Message']) await expect(dialog.getByRole('textbox', { name: label })).toBeVisible();
   await page.keyboard.press('Shift+Tab');
   await expect(close).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -35,7 +37,7 @@ test('public profile dialogs contain keyboard focus and restore their triggers w
 
   const waitlist = page.getByRole('button', { name: 'Send Waitlist Inquiry' });
   await waitlist.click();
-  await expect(dialog.getByRole('textbox', { name: 'Message *' })).toHaveValue(/waitlist/);
+  await expect(dialog.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(/waitlist/);
   await close.click();
   await expect(waitlist).toBeFocused();
 

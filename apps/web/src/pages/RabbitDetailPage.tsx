@@ -1,3 +1,4 @@
+import { EditAnimalParentChoice } from '../components/EditAnimalParentChoice';
 import { localDateKey } from '@rabbittree/shared';
 import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
@@ -1543,36 +1544,14 @@ function RabbitProfile({ id }: { id?: string }) {
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Sire (Father)</label>
-                  <select
-                    value={editForm.sireId}
-                    onChange={(e) => setEditForm({ ...editForm, sireId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">— Unknown / Add later on pedigree —</option>
-                    {allRabbits.filter((r) => r.sex === 'buck' && r.id !== rabbit.id).map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.prefix ? `${b.prefix} ` : ''}{b.name} {b.tattoo ? `(${b.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Dam (Mother)</label>
-                  <select
-                    value={editForm.damId}
-                    onChange={(e) => setEditForm({ ...editForm, damId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">— Unknown / Add later on pedigree —</option>
-                    {allRabbits.filter((r) => r.sex === 'doe' && r.id !== rabbit.id).map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.prefix ? `${d.prefix} ` : ''}{d.name} {d.tattoo ? `(${d.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <EditAnimalParentChoice label="Sire (Father)" value={editForm.sireId}
+                  originalId={rabbit.sireId} originalName={rabbit.sireName}
+                  choices={allRabbits.filter((r) => r.id !== rabbit.id && (r.sex === 'buck' || r.id === editForm.sireId || r.id === rabbit.sireId))}
+                  onChange={(sireId) => setEditForm({ ...editForm, sireId })} />
+                <EditAnimalParentChoice label="Dam (Mother)" value={editForm.damId}
+                  originalId={rabbit.damId} originalName={rabbit.damName}
+                  choices={allRabbits.filter((r) => r.id !== rabbit.id && (r.sex === 'doe' || r.id === editForm.damId || r.id === rabbit.damId))}
+                  onChange={(damId) => setEditForm({ ...editForm, damId })} />
               </div>
 
               <div>
