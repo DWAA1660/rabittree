@@ -27,6 +27,9 @@ async function boundedCommand(timeout, tool, ...args) {
 export async function androidSmoke(serial, apk, run = command, wait = sleep) {
   assert.match(serial, /^emulator-\d+$/, 'Use an explicit Android emulator serial; physical devices are not supported.');
   const adb = (...args) => run('adb', '-s', serial, ...args);
+  const limitedAdb = (timeout, ...args) => run === command
+    ? boundedCommand(timeout, 'adb', '-s', serial, ...args)
+    : adb(...args);
   assert.equal(await adb('get-state'), 'device', 'The selected Android emulator is not ready.');
   assert.equal(await adb('shell', 'getprop', 'sys.boot_completed'), '1', 'Wait for Android to finish booting.');
   const packages = await adb('shell', 'pm', 'list', 'packages', app);
@@ -46,6 +49,7 @@ export async function androidSmoke(serial, apk, run = command, wait = sleep) {
       dumpFailed: 0, readFailed: 0, noHierarchy: 0, systemUi: 0, otherSurface: 0,
       appWithoutWebView: 0, webViewWithoutHeading: 0,
     };
+    let launcherReacquired = false;
     try {
       for (let attempt = 0; attempt < 8; attempt += 1) {
         // Remove each snapshot before dumping so a failed dump cannot reuse stale UI.
@@ -64,7 +68,10 @@ export async function androidSmoke(serial, apk, run = command, wait = sleep) {
           const appVisible = tree.includes('package="' + app + '"');
           const heading = /\b(?:text|content-desc)="Everything your rabbitry needs\."/;
           if (appVisible && heading.test(tree)) {
-            return { platform: 'android-emulator', os, checks: ['installed', 'launched', 'signed-out landing page rendered'] };
+            return {
+              platform: 'android-emulator', os, checks: ['installed', 'launched', 'signed-out landing page rendered'],
+              ...(launcherReacquired ? { launcherReacquired } : {}),
+            };
           }
           if (appVisible) {
             observations[tree.includes('class="android.webkit.WebView"') ? 'webViewWithoutHeading' : 'appWithoutWebView'] += 1;
@@ -74,11 +81,41 @@ export async function androidSmoke(serial, apk, run = command, wait = sleep) {
             observations[/<node[\s/>]/.test(tree) ? 'otherSurface' : 'noHierarchy'] += 1;
           }
         }
+        // Re-focus at most once, and only after three fresh foreign-surface
+        // dumps, if RabbitTree is still alive and the emulator Home is foreground.
+        // An app crash, a blank WebView, and ambiguous diagnostics are not retries.
+        if (attempt === 2 && observations.otherSurface === 3) {
+          let launcherConfirmed = false;
+          try {
+            const pid = await limitedAdb(5_000, 'shell', 'pidof', app);
+            if (/^[1-9]\d*(?:\s+[1-9]\d*)*$/.test(pid)) {
+              const activities = await limitedAdb(5_000, 'shell', 'dumpsys', 'activity', 'activities');
+              const resumed = [...activities.matchAll(/^\s*topResumedActivity=ActivityRecord\{[^{}\r\n]*\bu0\s+([a-zA-Z0-9_.$]+)\/[^\s}]+[^\r\n]*$/gm)];
+              launcherConfirmed = resumed.length === 1 &&
+                ['com.android.launcher3', 'com.google.android.apps.nexuslauncher'].includes(resumed[0][1]);
+            }
+          } catch {
+            // The usual eight observations still run; an unknown state never triggers launch.
+          }
+          if (launcherConfirmed) {
+            let returned;
+            try {
+              returned = await limitedAdb(15_000, 'shell', 'am', 'start', '-W', '-n', activity);
+            } catch {
+              throw new Error('Could not bring RabbitTree back from the Android emulator launcher.');
+            }
+            if (!/^Status: ok$/m.test(returned)) {
+              throw new Error('Android did not report success bringing RabbitTree back from the emulator launcher.');
+            }
+            launcherReacquired = true;
+          }
+        }
         if (attempt < 7) await wait(1500);
       }
       // Only report fixed category names and counts, not a screen dump or app logs.
       const summary = Object.entries(observations).map(([name, count]) => name + '=' + count).join(', ');
-      throw new Error('RabbitTree launcher opened but the signed-out landing page was not accessible. UI observations: ' + summary);
+      throw new Error('RabbitTree launcher opened but the signed-out landing page was not accessible. UI observations: ' +
+        summary + ', launcherReacquired=' + launcherReacquired);
     } finally {
       await adb('shell', 'rm', '-f', uiFile);
     }
@@ -223,7 +260,18 @@ export async function iosDedicatedSmoke(appPath, run = command, check, progress 
     // bootstatus completion can precede the first successful foreground launch.
     // Give Settings the same bounded launch budget as the packaged application.
     progress('Simulator boot completed; launching Settings (120s limit)');
-    const settings = await step('system app readiness (Settings)', 120_000, 'launch', udid, 'com.apple.Preferences');
+    const settingsCommand = ['launch', udid, 'com.apple.Preferences'];
+    let settings;
+    try {
+      settings = await step('system app readiness (Settings)', 120_000, ...settingsCommand);
+    } catch (error) {
+      if (!error.cause?.killed) throw error;
+      // The first client may time out during simulator startup. Ask the same
+      // dedicated simulator once more, without forcing an already running app
+      // to terminate. A valid PID is still required from simctl.
+      progress('iOS Simulator Settings launch timed out; retrying once (45s limit)');
+      settings = await step('system app readiness (Settings) retry', 45_000, ...settingsCommand);
+    }
     assert.match(settings, /^com\.apple\.Preferences:\s+[1-9]\d*$/, 'Settings did not report a Simulator process ID.');
     progress('Simulator boot and system app launch confirmed');
     result = check ? await check(udid, appPath) : await iosSmoke(udid, appPath, run, sleep, progress);

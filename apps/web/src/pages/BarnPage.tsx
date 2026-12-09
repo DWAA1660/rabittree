@@ -78,6 +78,12 @@ export function BarnPage() {
   const [tab, setTab] = useState<'cages' | 'inventory'>('cages');
   const [cages, setCages] = useState<BarnCage[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [archivedInventory, setArchivedInventory] = useState<InventoryItem[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [archivedLoad, setArchivedLoad] = useState<LoadState>('loading');
+  const archiveRequest = useRef(0);
+  const inventoryRemoval = useRef<string | null>(null);
+  const [inventoryRemoving, setInventoryRemoving] = useState<string | null>(null);
   const [cagesLoad, setCagesLoad] = useState<LoadState>('loading');
   const [inventoryLoad, setInventoryLoad] = useState<LoadState>('loading');
   const cageRequest = useRef(0);
@@ -181,6 +187,26 @@ export function BarnPage() {
     void loadInventory();
     return () => { cageRequest.current++; inventoryRequest.current++; };
   }, []);
+
+  async function loadArchivedInventory() {
+    const request = ++archiveRequest.current;
+    setArchivedLoad('loading');
+    try {
+      const rows = await apiFetch<InventoryItem[]>('/barn/inventory?includeArchived=true');
+      if (!Array.isArray(rows)) throw new Error('Expected inventory');
+      if (request !== archiveRequest.current) return;
+      setArchivedInventory(rows.filter((item) => item.archivedAt));
+      setArchivedLoad('ready');
+    } catch {
+      if (request === archiveRequest.current) setArchivedLoad('error');
+    }
+  }
+
+  useEffect(() => {
+    if (!showArchived) return;
+    void loadArchivedInventory();
+    return () => { archiveRequest.current++; };
+  }, [showArchived]);
 
   function openEditCage(c: BarnCage) {
     setEditingCageId(c.id);
@@ -376,15 +402,49 @@ export function BarnPage() {
     }
   }
 
-  async function deleteInventory(id: string) {
-    if (!confirm('Delete this supply item?')) return;
-    await apiFetch(`/barn/inventory/${id}`, { method: 'DELETE' });
-    void loadInventory();
+  async function manageInventory(item: InventoryItem, action: 'delete' | 'archive' | 'restore') {
+    if (inventoryRemoval.current) return;
+    if (action === 'delete' && !confirm(`Permanently delete "${item.name}"? It has no recorded quantity adjustments. To keep the item for reference, choose Archive instead.`)) return;
+    if (action === 'archive' && !confirm(`Archive "${item.name}"? It will leave active inventory, but its details and quantity history will be retained.`)) return;
+    inventoryRemoval.current = item.id;
+    setInventoryRemoving(item.id);
+    setInventoryError('');
+    setInventoryNotice('');
+    try {
+      // Do not queue removal or archive/restore for later replay.
+      const signal = new AbortController().signal;
+      if (action === 'delete') {
+        await apiFetch(`/barn/inventory/${item.id}`, { method: 'DELETE', signal });
+        setInventory((items) => items.filter((entry) => entry.id !== item.id));
+        setArchivedInventory((items) => items.filter((entry) => entry.id !== item.id));
+      } else {
+        const archived = action === 'archive';
+        const result = await apiFetch<InventoryItem>(`/barn/inventory/${item.id}/archive`, {
+          method: 'POST', body: JSON.stringify({ archived }), signal,
+        });
+        if (archived) {
+          setInventory((items) => items.filter((entry) => entry.id !== item.id));
+          setArchivedInventory((items) => [...items.filter((entry) => entry.id !== item.id), result]);
+        } else {
+          setArchivedInventory((items) => items.filter((entry) => entry.id !== item.id));
+          applyInventoryItem(result);
+        }
+      }
+      setInventoryNotice(action === 'archive' ? `${item.name} archived. Quantity history retained.`
+        : action === 'restore' ? `${item.name} restored to active inventory.` : `${item.name} permanently deleted.`);
+    } catch (error) {
+      setInventoryError(error instanceof Error ? error.message : 'Could not update this supply item.');
+      if (showArchived) void loadArchivedInventory();
+      else void loadInventory();
+    } finally {
+      inventoryRemoval.current = null;
+      setInventoryRemoving(null);
+    }
   }
 
   const occupiedCount = cages.filter((c) => (c.occupants || []).length > 0).length;
   const lowStockItems = inventory.filter((i) => i.quantity <= i.reorderLevel);
-  const visibleInventory = lowStockOnly ? lowStockItems : inventory;
+  const visibleInventory = showArchived ? archivedInventory : lowStockOnly ? lowStockItems : inventory;
   const restockText = lowStockItems.map((i) =>
     `${i.name}: ${i.quantity} ${i.unit} on hand (reorder at ${i.reorderLevel} ${i.unit})`).join('\n');
 
@@ -547,9 +607,9 @@ export function BarnPage() {
                   <button type="button" aria-expanded={expanded} aria-controls={contentsId}
                     onClick={() => toggleSection(sectionName)}
                     className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left hover:bg-stone-100">
-                    {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                    <span className="break-words">{sectionName}</span>
-                    <span className="font-normal text-stone-600">({list.length})</span>
+                    {expanded ? <ChevronDown size={16} className="shrink-0" aria-hidden="true" /> : <ChevronRight size={16} className="shrink-0" aria-hidden="true" />}
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{sectionName}</span>
+                    <span className="shrink-0 font-normal text-stone-600">({list.length})</span>
                   </button>
                 </h2>
                 <div id={contentsId} hidden={!expanded}>
@@ -664,8 +724,8 @@ export function BarnPage() {
       {cageDelete && (
         <dialog ref={cageDeleteDialog} aria-labelledby={cageDeleteTitle}
           onCancel={(event) => { event.preventDefault(); closeCageDeletion(); }}
-          className="m-auto w-[min(90vw,32rem)] max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl backdrop:bg-black/40">
-          <div className="space-y-3">
+          className="m-auto w-[min(90vw,32rem)] max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-3 sm:p-5 shadow-xl backdrop:bg-black/40">
+          <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
             <h2 id={cageDeleteTitle} className="text-lg font-bold">Remove cage {cageDelete.impact?.code || cageDelete.code} from the map?</h2>
             {cageDelete.loading && <p role="status">Checking current cage assignments…</p>}
             {cageDelete.error && <p role="alert" className="text-sm text-red-700">{cageDelete.error}</p>}
@@ -696,11 +756,15 @@ export function BarnPage() {
       {tab === 'inventory' && inventoryNotice && <p role="status" className="text-sm text-stone-700">{inventoryNotice}</p>}
       {tab === 'inventory' && (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {inventoryLoad === 'error' && <p role="alert" className="col-span-full text-sm text-red-700">Could not load inventory.{' '}
-            <button type="button" className="font-semibold underline" onClick={() => void loadInventory()}>Retry inventory</button>
+          <div className="col-span-full flex flex-wrap gap-2">
+            <button type="button" aria-pressed={!showArchived} className="workspace-button" onClick={() => setShowArchived(false)}>Active supplies</button>
+            <button type="button" aria-pressed={showArchived} className="workspace-button" onClick={() => setShowArchived(true)}>Archived supplies</button>
+          </div>
+          {(showArchived ? archivedLoad : inventoryLoad) === 'error' && <p role="alert" className="col-span-full text-sm text-red-700">{showArchived ? 'Could not load archived supplies.' : 'Could not load inventory.'}{' '}
+            <button type="button" className="font-semibold underline" onClick={() => void (showArchived ? loadArchivedInventory() : loadInventory())}>Retry inventory</button>
           </p>}
-          {inventoryLoad === 'loading' && <p role="status" className="col-span-full text-sm text-stone-600">Loading inventory…</p>}
-          {(inventory.length > 0 || inventoryLoad === 'ready') && <section aria-label="Inventory filters" className="col-span-full space-y-2">
+          {(showArchived ? archivedLoad : inventoryLoad) === 'loading' && <p role="status" className="col-span-full text-sm text-stone-600">{showArchived ? 'Loading archived supplies…' : 'Loading inventory…'}</p>}
+          {!showArchived && (inventory.length > 0 || inventoryLoad === 'ready') && <section aria-label="Inventory filters" className="col-span-full space-y-2">
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={lowStockOnly} onChange={(event) => setLowStockOnly(event.target.checked)} /> Low stock only
@@ -718,15 +782,16 @@ export function BarnPage() {
               {restockNotice && <p role="status" className="text-sm text-stone-700">{restockNotice}</p>}
             </div>}
           </section>}
-          {inventory.length === 0 ? (
+          {!showArchived && inventory.length === 0 ? (
             inventoryLoad === 'ready' && <div className="sm:col-span-2 lg:col-span-3 bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
               No feed or supplies tracked yet. Click <strong>+ Add Supply Item</strong> to track pellets, hay, shavings, and medications!
             </div>
           ) : visibleInventory.length === 0 ? (
-            <p className="col-span-full text-sm text-stone-600">No supplies are at or below their reorder level.</p>
+            showArchived ? archivedLoad === 'ready' && <p className="col-span-full text-sm text-stone-600">No archived supplies yet.</p>
+              : <p className="col-span-full text-sm text-stone-600">No supplies are at or below their reorder level.</p>
           ) : (
             visibleInventory.map((item) => {
-              const isLow = item.quantity <= item.reorderLevel;
+              const isLow = !showArchived && item.quantity <= item.reorderLevel;
               const history = item.recentAdjustments || [];
               const [latest] = history;
               const canUndo = latest?.undoUntil && Date.parse(latest.undoUntil) >= inventoryNow;
@@ -739,8 +804,8 @@ export function BarnPage() {
                   }`}
                 >
                   <div className="space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 basis-32">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                             {item.category}
@@ -753,16 +818,24 @@ export function BarnPage() {
                         </div>
                         <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1 [overflow-wrap:anywhere]">{item.name}</h3>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button onClick={() => openEditInv(item)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit item">
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button onClick={() => deleteInventory(item.id)} className="p-1 text-stone-300 hover:text-red-500 cursor-pointer" title="Delete item">
+                      <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
+                        {showArchived ? <button type="button" className="workspace-button" disabled={inventoryRemoving !== null}
+                          onClick={() => void manageInventory(item, 'restore')}>Restore</button> : <>
+                          <button type="button" onClick={() => openEditInv(item)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit item">
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button type="button" className="workspace-button" disabled={inventoryRemoving !== null}
+                            onClick={() => void manageInventory(item, 'archive')}>Archive</button>
+                        </>}
+                        {history.length === 0 && <button type="button" disabled={inventoryRemoving !== null}
+                          onClick={() => void manageInventory(item, 'delete')} className="p-1 text-stone-500 hover:text-red-700 cursor-pointer" aria-label={`Permanently delete ${item.name}`}>
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </button>}
                       </div>
                     </div>
 
+                    {showArchived && <p className="text-xs text-stone-600">Archived. Quantity history is retained.</p>}
+                    {!showArchived && history.length > 0 && <p className="text-xs text-stone-600">Archive to remove this supply from active inventory without losing its history.</p>}
                     <div className="text-xs text-stone-500">
                       Reorder at: ≤ {item.reorderLevel} {item.unit}
                       {item.unitCostCents ? ` • ${formatCurrency(item.unitCostCents, settings?.currency)}/${item.unit}` : ''}
@@ -775,7 +848,7 @@ export function BarnPage() {
                     <div className="text-lg font-extrabold text-[#1C241E]">
                       {item.quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })} <span className="text-xs font-medium text-stone-500">{item.unit}</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    {!showArchived && <div className="flex items-center gap-1.5">
                       <button
                         onClick={() => changeInventoryQuantity(item, { delta: -1 })}
                         disabled={item.quantity <= 0 || inventoryBusy[item.id]}
@@ -792,9 +865,9 @@ export function BarnPage() {
                       >
                         <Plus className="w-4 h-4" />
                       </button>
-                    </div>
+                    </div>}
                   </div>
-                  {canUndo && (
+                  {!showArchived && canUndo && (
                     <button type="button" disabled={inventoryBusy[item.id]}
                       onClick={() => changeInventoryQuantity(item, { undoAdjustmentId: latest.id })}
                       className="w-fit rounded-lg border border-stone-300 px-2 py-1 text-xs font-semibold">

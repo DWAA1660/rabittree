@@ -1022,9 +1022,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
             <form onSubmit={handlePublishPost} className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
               <fieldset disabled={posting} className="min-w-0 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+                <div className="flex min-w-0 max-w-full items-start gap-2.5">
                   <Avatar url={settings?.avatarUrl} name={settings?.name || 'RT'} size="sm" />
-                  <div className="font-bold text-sm text-[#1C241E]">
+                  <div className="min-w-0 font-bold text-sm text-[#1C241E] [overflow-wrap:anywhere]">
                     Post as <span className="text-[#1B4332]">{settings?.name || 'Your Rabbitry'}</span>
                   </div>
                 </div>
@@ -1440,12 +1440,12 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                                   </Link>
                                   <span className="text-[10px] text-stone-400 shrink-0">{timeAgo(c.createdAt)}</span>
                                 </div>
-                                <p className="text-stone-700 mt-0.5">{c.body}</p>
+                                <p className="text-stone-700 mt-0.5 [overflow-wrap:anywhere]">{c.body}</p>
                               </div>
                             </div>
                           ))}
 
-                          <form onSubmit={(e) => handleAddComment(e, post.id)} aria-busy={Boolean(commentSaving[post.id])} className="flex items-center gap-2 pt-1">
+                          <form onSubmit={(e) => handleAddComment(e, post.id)} aria-busy={Boolean(commentSaving[post.id])} className="flex flex-wrap items-center gap-2 pt-1">
                             <Avatar url={settings?.avatarUrl} name={settings?.name || 'RT'} size="xs" />
                             <input
                               value={commentDrafts[post.id] || ''}
@@ -1456,12 +1456,12 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                               aria-label="Write a comment"
                               readOnly={Boolean(commentSaving[post.id])}
                               aria-describedby={commentErrors[post.id] ? `comment-error-${post.id}` : undefined}
-                              className="flex-1 px-3 py-1.5 rounded-xl border border-stone-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                              className="min-w-0 flex-[1_1_7rem] px-3 py-1.5 rounded-xl border border-stone-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
                             />
                             <button
                               type="submit"
                               disabled={Boolean(commentSaving[post.id])}
-                              className="px-3 py-1.5 rounded-xl bg-stone-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                              className="min-w-0 max-w-full px-3 py-1.5 rounded-xl bg-stone-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 [overflow-wrap:anywhere]"
                             >
                               {commentSaving[post.id] ? 'Posting…' : 'Reply'}
                             </button>

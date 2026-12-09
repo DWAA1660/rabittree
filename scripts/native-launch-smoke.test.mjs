@@ -83,6 +83,77 @@ test('Android failure reports only sanitized observations from fresh attempts', 
   assert.deepEqual(calls.slice(-2), [clean, 'adb uninstall com.rabbittree.app']);
 });
 
+
+const androidLaunch = 'adb shell am start -W -n com.rabbittree.app/.MainActivity';
+const androidDump = 'adb shell uiautomator dump /data/local/tmp/rabbittree-launch-smoke.xml';
+const androidRead = 'adb shell cat /data/local/tmp/rabbittree-launch-smoke.xml';
+const androidPid = 'adb shell pidof com.rabbittree.app';
+const androidActivities = 'adb shell dumpsys activity activities';
+const androidHome = '<node package="com.google.android.apps.nexuslauncher" />';
+const androidHomeResumed =
+  '    topResumedActivity=ActivityRecord{ffffffff u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t42}';
+
+test('Android can re-focus a still-running app once after the emulator Home took focus', async () => {
+  const { run, calls } = mock({
+    ...android, [androidPid]: '4242', [androidActivities]: androidHomeResumed,
+    [androidRead]: [...Array(3).fill(androidHome), android[androidRead]],
+  });
+  const result = await androidSmoke('emulator-5554', 'build.apk', run, async () => {});
+  assert.equal(result.launcherReacquired, true);
+  assert.deepEqual(result.checks, ['installed', 'launched', 'signed-out landing page rendered']);
+  assert.equal(calls.filter(x => x === androidLaunch).length, 2);
+  assert.equal(calls.filter(x => x === androidDump).length, 4);
+  const probe = calls.indexOf(androidPid);
+  assert.equal(calls.slice(0, probe).filter(x => x === androidDump).length, 3);
+  assert.deepEqual(calls.slice(probe, probe + 3), [androidPid, androidActivities, androidLaunch]);
+});
+
+test('Android cannot pass on a launch response when Home still obscures the landing page', async () => {
+  const { run, calls } = mock({ ...android, [androidPid]: '4242',
+    [androidActivities]: androidHomeResumed, [androidRead]: androidHome });
+  await assert.rejects(androidSmoke('emulator-5554', 'build.apk', run, async () => {}),
+    /otherSurface=8.*launcherReacquired=true/);
+  assert.equal(calls.filter(x => x === androidLaunch).length, 2);
+  assert.equal(calls.filter(x => x === androidDump).length, 8);
+  assert.equal(calls.at(-1), 'adb uninstall com.rabbittree.app');
+});
+
+test('Android leaves a missing or ambiguous foreground and PID to the normal failure gate', async () => {
+  for (const evidence of [
+    { [androidPid]: '' },
+    { [androidPid]: '0' },
+    { [androidPid]: '4242', [androidActivities]: 'fixture other foreground' },
+    { [androidPid]: '4242', [androidActivities]: androidHomeResumed + '\n' + androidHomeResumed },
+    { [androidPid]: '4242', [androidActivities]: new Error('never-log-probe-output') },
+  ]) {
+    const { run, calls } = mock({ ...android, ...evidence, [androidRead]: androidHome });
+    await assert.rejects(androidSmoke('emulator-5554', 'build.apk', run, async () => {}), (error) =>
+      /otherSurface=8.*launcherReacquired=false/.test(error.message) && !error.message.includes('never-log'));
+    assert.equal(calls.filter(x => x === androidLaunch).length, 1);
+    assert.equal(calls.filter(x => x === androidDump).length, 8);
+  }
+});
+
+test('Android does not re-focus an app whose own visible WebView has no landing heading', async () => {
+  const blank = '<node package="com.rabbittree.app" class="android.webkit.WebView"/>';
+  const { run, calls } = mock({ ...android, [androidRead]: [blank, ...Array(7).fill(androidHome)] });
+  await assert.rejects(androidSmoke('emulator-5554', 'build.apk', run, async () => {}),
+    /webViewWithoutHeading=1.*launcherReacquired=false/);
+  assert.ok(!calls.includes(androidPid));
+  assert.equal(calls.filter(x => x === androidLaunch).length, 1);
+});
+
+test('Android cannot pass on a rejected second launch and still uninstalls the fixture', async () => {
+  for (const reply of ['Status: canceled', new Error('private shell text')]) {
+    const { run, calls } = mock({ ...android, [androidPid]: '4242', [androidActivities]: androidHomeResumed,
+      [androidRead]: androidHome, [androidLaunch]: [android[androidLaunch], reply] });
+    await assert.rejects(androidSmoke('emulator-5554', 'build.apk', run, async () => {}), error =>
+      /back from the (?:Android )?emulator launcher/.test(error.message) && !error.message.includes('private shell'));
+    assert.equal(calls.filter(x => x === androidLaunch).length, 2);
+    assert.equal(calls.at(-1), 'adb uninstall com.rabbittree.app');
+  }
+});
+
 const uuid = '00000000-0000-0000-0000-000000000001';
 const inventory = 'xcrun listapps ' + uuid;
 const launch = 'xcrun launch ' + uuid + ' com.rabbittree.app';
@@ -212,21 +283,22 @@ test('CI launches a system app before RabbitTree and deletes only its fresh simu
   assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
 });
 
-test('a system app timeout skips the RabbitTree check and still disposes the fresh simulator', async () => {
+test('two system app timeouts skip the RabbitTree check and still dispose the fresh simulator', async () => {
   const { run, calls } = dedicatedSimulator({
-    ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: Object.assign(new Error('timeout'), { killed: true }),
+    ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: Array.from({ length: 2 }, () => Object.assign(new Error('timeout'), { killed: true })),
     ['xcrun shutdown ' + freshUdid]: new Error('already shut down'),
   });
   const progress = [];
   await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched before readiness'),
-    (message) => progress.push(message)), /system app readiness \(Settings\) failed: command timed out/);
+    (message) => progress.push(message)), /system app readiness \(Settings\) retry failed: command timed out/);
   assert.deepEqual(progress, [
     'Starting dedicated simulator (60s request limit)',
     'Waiting for simulator boot readiness (165s limit)',
     'Simulator boot completed; launching Settings (120s limit)',
+    'iOS Simulator Settings launch timed out; retrying once (45s limit)',
     'Dedicated simulator deleted',
   ]);
-  assert.equal(calls.filter(key => key === 'xcrun launch ' + freshUdid + ' com.apple.Preferences').length, 1);
+  assert.equal(calls.filter(key => key === 'xcrun launch ' + freshUdid + ' com.apple.Preferences').length, 2);
   assert.equal(calls.at(-1), 'xcrun delete ' + freshUdid);
 });
 
@@ -287,4 +359,37 @@ test('iOS does not retry non-timeout inspection errors or invalid inventories', 
   const wrong = mock({ ...ios, [booted]: JSON.stringify({ devices: {} }) });
   await assert.rejects(iosSmoke(uuid, 'App.app', wrong.run, noWait), /Boot the selected iOS Simulator first/);
   assert.deepEqual(wrong.calls, [booted]);
+});
+
+test('Settings timeout requires a positive PID on the one retry before checking RabbitTree', async () => {
+  const key = 'xcrun launch ' + freshUdid + ' com.apple.Preferences';
+  const timeout = Object.assign(new Error('timeout'), { killed: true });
+  const steps = [];
+  const { run, calls } = dedicatedSimulator({ [key]: [timeout, 'com.apple.Preferences: 125'] });
+  const result = await iosDedicatedSmoke('/test/App.app', run, async (udid, path) => {
+    assert.equal(udid, freshUdid);
+    assert.equal(path, '/test/App.app');
+    assert.equal(calls.at(-1), key);
+    assert.equal(calls.filter(call => call === key).length, 2);
+    return { fixture: true };
+  }, message => steps.push(message));
+  assert.deepEqual(result, { fixture: true });
+  assert.ok(steps.indexOf('iOS Simulator Settings launch timed out; retrying once (45s limit)') <
+    steps.indexOf('Simulator boot and system app launch confirmed'));
+  assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
+
+  const invalid = dedicatedSimulator({ [key]: [timeout, 'com.apple.Preferences: 0'] });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', invalid.run, () => assert.fail('Missing valid Settings PID')),
+    /Settings did not report a Simulator process ID/);
+  assert.equal(invalid.calls.filter(call => call === key).length, 2);
+  assert.equal(invalid.calls.at(-1), 'xcrun delete ' + freshUdid);
+});
+
+test('a non-timeout Settings failure is not retried', async () => {
+  const key = 'xcrun launch ' + freshUdid + ' com.apple.Preferences';
+  const { run, calls } = dedicatedSimulator({ [key]: Object.assign(new Error('refused'), { code: 2 }) });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched after failure')),
+    /system app readiness \(Settings\) failed: exit code 2/);
+  assert.equal(calls.filter(call => call === key).length, 1);
+  assert.equal(calls.at(-1), 'xcrun delete ' + freshUdid);
 });

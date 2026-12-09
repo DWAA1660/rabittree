@@ -849,6 +849,7 @@ export interface InventoryItem {
   unitCostCents: number | null;
   supplier: string;
   lastRestockedAt: string | null;
+  archivedAt?: string | null;
   recentAdjustments?: InventoryAdjustment[];
   notes: string;
   createdAt: string;
