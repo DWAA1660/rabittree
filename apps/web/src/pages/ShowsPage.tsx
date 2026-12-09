@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   Compass,
   ExternalLink,
   Lock,
@@ -38,6 +39,8 @@ import {
   type UpcomingShowType,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { exportFile } from '../lib/fileExport';
+import { showEntryCsv } from '../lib/showEntryCsv';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 
@@ -81,6 +84,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const entryListRequest = useRef(0);
   const [selectedEntryShowId, setSelectedEntryShowId] = useState<string>('');
   const [entrySearch, setEntrySearch] = useState('');
+  const exportLock = useRef(false);
+  const [exporting, setExporting] = useState(false);
+  const [entryExportResult, setEntryExportResult] = useState<{ error: boolean; text: string } | null>(null);
 
   // Past results & GC tracker state
   const [data, setData] = useState<ShowsResponse>({ records: [], gcTracker: [] });
@@ -438,6 +444,26 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
       method: 'PUT',
       body: JSON.stringify(patch),
     });
+  }
+
+  async function exportShowEntries(show: UpcomingShow) {
+    if (entryListState !== 'ready' || exportLock.current) return;
+    exportLock.current = true;
+    setExporting(true);
+    setEntryExportResult(null);
+    try {
+      const slug = show.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'show';
+      const csv = showEntryCsv(myEntries, show.id, settings?.weightUnit);
+      const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' });
+      const outcome = await exportFile(blob, `rabbittree-${slug}-${show.startDate}-entries.csv`);
+      setEntryExportResult({ error: false, text: outcome === 'canceled' ? 'Export canceled.' :
+        outcome === 'shared' ? 'Show entries shared through your device.' : 'Show entry CSV download started.' });
+    } catch (error) {
+      setEntryExportResult({ error: true, text: error instanceof Error ? error.message : 'Could not export the show entries. Try again.' });
+    } finally {
+      exportLock.current = false;
+      setExporting(false);
+    }
   }
 
   function printShowEntryList(show: UpcomingShow, entries: ShowEntryItem[]) {
@@ -1059,6 +1085,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 const activeShow = upcomingShows.find((s) => s.id === selectedEntryShowId);
                 const showEntries = myEntries.filter((e) => e.showId === selectedEntryShowId);
                 return activeShow && entryListState === 'ready' ? (
+                  <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => printShowEntryList(activeShow, showEntries)}
@@ -1066,10 +1093,16 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   >
                     <Printer className="w-4 h-4" /> Print Show List ({showEntries.length})
                   </button>
+                  <button type="button" className="workspace-button" disabled={exporting || !showEntries.length}
+                    onClick={() => void exportShowEntries(activeShow)}>
+                    <Download aria-hidden="true" className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Show Entries CSV'}
+                  </button>
+                  </div>
                 ) : null;
               })()}
             </div>
 
+            {entryExportResult && <p role={entryExportResult.error ? 'alert' : 'status'} className="text-sm text-stone-700">{entryExportResult.text}</p>}
             {entryListState === 'loading' && <p role="status" className="text-sm text-stone-600">Loading show entries…</p>}
             {entryListState === 'error' && (
               <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm">
