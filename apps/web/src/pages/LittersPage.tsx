@@ -6,6 +6,17 @@ import { addDays, getSpeciesTerms, type BreedChainTemplate, type Litter, type Ra
 import { ApiError, apiFetch, discardOfflineWrite, getOfflineQueue, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
+function parentAvailable(animal: Rabbit | undefined) {
+  return Boolean(animal && ['active', 'junior', 'for_sale'].includes(animal.status));
+}
+
+function parentChoiceLabel(animal: Rabbit) {
+  const name = [animal.prefix, animal.name].filter(Boolean).join(' ');
+  const tattoo = animal.tattoo ? ` (${animal.tattoo})` : '';
+  const status = animal.status.replaceAll('_', ' ');
+  return `${name}${tattoo}${parentAvailable(animal) ? '' : ` · ${status} (unavailable)`}`;
+}
+
 export function LittersPage() {
   const { settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -18,6 +29,8 @@ export function LittersPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const saveInFlight = useRef(false);
+  const rememberedParents = useRef<Partial<Record<Species, { sireId: string; damId: string }>>>({});
+  const [parentNotice, setParentNotice] = useState('');
 
   const defaultSpecies: Species = settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit';
   const terms = getSpeciesTerms(settings?.speciesMode);
@@ -52,6 +65,26 @@ export function LittersPage() {
     load();
   }, [statusFilter]);
 
+  function chooseSpecies(next: Species) {
+    if (next === form.species) return;
+    rememberedParents.current[form.species] = { sireId: form.sireId, damId: form.damId };
+    const previous = rememberedParents.current[next];
+    function restore(id: string | undefined, sex: Rabbit['sex']) {
+      return id && parentAvailable(rabbits.find((animal) => animal.id === id && animal.species === next && animal.sex === sex)) ? id : '';
+    }
+    const sireId = restore(previous?.sireId, 'buck');
+    const damId = restore(previous?.damId, 'doe');
+    const matchingChain = next === 'cavy' ? chains.find((c) => c.name.toLowerCase().includes('cavy'))
+      : chains.find((c) => c.isDefault && !c.name.toLowerCase().includes('cavy')) || chains[0];
+    setForm((current) => ({ ...current, species: next, sireId, damId, chainTemplateId: matchingChain?.id ?? current.chainTemplateId }));
+    if (!sireId || !damId) {
+      setParentNotice(!sireId && !damId ? 'Choose a sire and dam for the selected species.' :
+        !sireId ? 'Choose a replacement sire for the selected species.' : 'Choose a replacement dam for the selected species.');
+    } else {
+      setParentNotice('Your previously selected parents for this species were restored.');
+    }
+  }
+
   function closeBreedingForm() {
     if (saveInFlight.current) return;
     setSaveError('');
@@ -63,6 +96,12 @@ export function LittersPage() {
     e.preventDefault();
     // Lock immediately, before React has rendered the disabled form.
     if (saveInFlight.current) return;
+    const validParent = (id: string, sex: Rabbit['sex']) =>
+      parentAvailable(rabbits.find((animal) => animal.id === id && animal.species === form.species && animal.sex === sex));
+    if (!validParent(form.sireId, 'buck') || !validParent(form.damId, 'doe')) {
+      setParentNotice('Select available parents of the matching species before recording breeding.');
+      return;
+    }
     saveInFlight.current = true;
     setSaving(true);
     setSaveError('');
@@ -263,20 +302,8 @@ export function LittersPage() {
                     key={sp.id}
                     type="button"
                     disabled={saving}
-                    onClick={() => {
-                      const nextSp = sp.id as Species;
-                      const matchingChain =
-                        nextSp === 'cavy'
-                          ? chains.find((c) => c.name.toLowerCase().includes('cavy'))
-                          : chains.find((c) => c.isDefault && !c.name.toLowerCase().includes('cavy')) || chains[0];
-                      setForm((f) => ({
-                        ...f,
-                        species: nextSp,
-                        sireId: '',
-                        damId: '',
-                        chainTemplateId: matchingChain?.id || f.chainTemplateId,
-                      }));
-                    }}
+                    aria-pressed={form.species === sp.id}
+                    onClick={() => chooseSpecies(sp.id as Species)}
                     className={`py-2 px-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
                       form.species === sp.id
                         ? 'bg-[#1B4332] text-white border-[#1B4332]'
@@ -287,42 +314,41 @@ export function LittersPage() {
                   </button>
                 ))}
               </div>
+              {parentNotice && <p role="status" className="text-sm text-stone-700">{parentNotice}</p>}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-blue-700 mb-1">
+                  <label htmlFor="breeding-sire" className="block text-xs font-semibold text-blue-700 mb-1">
                     Sire ({formTerms.maleLabel})
                   </label>
                   <select
                     required
                     disabled={saving}
+                    id="breeding-sire"
                     value={form.sireId}
-                    onChange={(e) => setForm({ ...form, sireId: e.target.value })}
+                    onChange={(e) => { setParentNotice(''); setForm({ ...form, sireId: e.target.value }); }}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                   >
                     <option value="">Select {formTerms.maleLabel.toLowerCase()}...</option>
                     {bucks.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} {b.tattoo ? `(${b.tattoo})` : ''}
-                      </option>
+                      <option key={b.id} value={b.id} disabled={!parentAvailable(b)}>{parentChoiceLabel(b)}</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-rose-700 mb-1">
+                  <label htmlFor="breeding-dam" className="block text-xs font-semibold text-rose-700 mb-1">
                     Dam ({formTerms.femaleLabel})
                   </label>
                   <select
                     required
                     disabled={saving}
+                    id="breeding-dam"
                     value={form.damId}
-                    onChange={(e) => setForm({ ...form, damId: e.target.value })}
+                    onChange={(e) => { setParentNotice(''); setForm({ ...form, damId: e.target.value }); }}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                   >
                     <option value="">Select {formTerms.femaleLabel.toLowerCase()}...</option>
                     {does.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} {d.tattoo ? `(${d.tattoo})` : ''}
-                      </option>
+                      <option key={d.id} value={d.id} disabled={!parentAvailable(d)}>{parentChoiceLabel(d)}</option>
                     ))}
                   </select>
                 </div>
