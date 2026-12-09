@@ -635,9 +635,9 @@ export function LitterDetailPage() {
       {/* Litter Summary Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold text-[#1C241E]">Litter {litter.code}</h1>
+          <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="min-w-0 max-w-full text-2xl font-bold text-[#1C241E]">Litter {litter.code}</h1>
               <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
                 {litter.status}
               </span>
