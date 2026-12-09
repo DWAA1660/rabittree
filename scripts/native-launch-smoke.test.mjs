@@ -90,7 +90,11 @@ test('iOS publishes a launch confirmation only for a positive process ID', async
   const { run, calls } = mock({ ...ios, [launch]: 'com.rabbittree.app: 0' });
   await assert.rejects(iosSmoke(uuid, 'App.app', run, noWait, (message) => steps.push(message)),
     /returned no RabbitTree process ID/);
-  assert.deepEqual(steps, ['Installing RabbitTree', 'RabbitTree installed; launching', 'RabbitTree fixture cleaned up']);
+  assert.deepEqual(steps, [
+    'Inspecting booted device inventory (30s limit)',
+    'Inspecting installed app inventory (30s limit)',
+    'Installing RabbitTree', 'RabbitTree installed; launching', 'RabbitTree fixture cleaned up',
+  ]);
   assert.equal(calls.at(-1), uninstall);
 });
 
@@ -222,4 +226,39 @@ test('a failed boot request skips readiness and RabbitTree but still deletes the
   assert.ok(!calls.includes('xcrun bootstatus ' + freshUdid + ' -b'));
   assert.ok(!calls.includes('xcrun launch ' + freshUdid + ' com.apple.Preferences'));
   assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
+});
+
+test('iOS retries timed-out inventory reads once and still requires a real app launch', async () => {
+  const booted = 'xcrun list devices booted --json';
+  const timeout = Object.assign(new Error('simulator query hung'), { killed: true });
+  const { run, calls } = mock({ ...ios, [booted]: [timeout, ios[booted]], [inventory]: [timeout, '{}'] });
+  const steps = [];
+  const result = await iosSmoke(uuid, 'App.app', run, noWait, message => steps.push(message));
+  assert.deepEqual(result.checks, ['installed', 'launched']);
+  assert.equal(calls.filter(key => key === booted).length, 2);
+  assert.equal(calls.filter(key => key === inventory).length, 2);
+  assert.equal(calls.filter(key => key === install).length, 1);
+  assert.equal(calls.filter(key => key === launch).length, 1);
+  assert.deepEqual(steps.filter(message => message.includes('retrying')), [
+    'iOS Simulator booted device inventory timed out; retrying once (60s limit)',
+    'iOS Simulator installed app inventory timed out; retrying once (60s limit)',
+  ]);
+});
+
+test('iOS rejects persistently timed-out inventory without installing or launching', async () => {
+  const timeout = Object.assign(new Error('simulator query hung'), { killed: true });
+  const { run, calls } = mock({ ...ios, [inventory]: [timeout, timeout] });
+  await assert.rejects(iosSmoke(uuid, 'App.app', run, noWait), /installed app inventory retry failed: command timed out/);
+  assert.equal(calls.filter(key => key === inventory).length, 2);
+  assert.ok(!calls.includes(install) && !calls.includes(launch));
+});
+
+test('iOS does not retry non-timeout inspection errors or invalid inventories', async () => {
+  const booted = 'xcrun list devices booted --json';
+  const refused = mock({ ...ios, [booted]: Object.assign(new Error('raw stderr'), { code: 2 }) });
+  await assert.rejects(iosSmoke(uuid, 'App.app', refused.run, noWait), /booted device inventory failed: exit code 2/);
+  assert.deepEqual(refused.calls, [booted]);
+  const wrong = mock({ ...ios, [booted]: JSON.stringify({ devices: {} }) });
+  await assert.rejects(iosSmoke(uuid, 'App.app', wrong.run, noWait), /Boot the selected iOS Simulator first/);
+  assert.deepEqual(wrong.calls, [booted]);
 });
