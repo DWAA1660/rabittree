@@ -945,54 +945,48 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     className="bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-xs flex flex-col justify-between"
                   >
                     <div>
-                      <div className="h-48 bg-stone-100 relative flex items-center justify-center overflow-hidden group/photo">
+                      <div className="h-48 bg-stone-100 relative flex items-center justify-center overflow-hidden">
                         {(() => {
-                          const gallery = r.photos && r.photos.length > 0 ? r.photos : r.photoUrl ? [r.photoUrl] : [];
-                          const idx = Math.min(cardPhotoIdx[r.id] || 0, Math.max(0, gallery.length - 1));
+                          const gallery = r.photos?.length ? r.photos : r.photoUrl ? [r.photoUrl] : [];
+                          const idx = Math.min(cardPhotoIdx[r.id] ?? 0, Math.max(0, gallery.length - 1));
                           const activeUrl = gallery[idx];
+                          const galleryLabel = `Photos for ${actionDetail}`;
+                          const position = `Photo ${idx + 1} of ${gallery.length} for ${displayName}, listing ${index + 1}`;
+                          const changePhoto = (delta: number) => setCardPhotoIdx((previous) => {
+                            const current = Math.min(previous[r.id] ?? 0, gallery.length - 1);
+                            return { ...previous, [r.id]: (current + delta + gallery.length) % gallery.length };
+                          });
+                          if (!activeUrl) return <span className="text-5xl" aria-hidden="true">{r.species === 'cavy' ? '🐹' : '🐇'}</span>;
+                          if (gallery.length === 1) return <img src={apiUrl(activeUrl)} alt={`Listing photo for ${displayName}`} className="h-full w-full object-cover" />;
                           return (
-                            <>
-                              {activeUrl ? (
-                                <img src={apiUrl(activeUrl)} alt={r.name} className="w-full h-full object-cover" />
-                              ) : (
-                                <span className="text-5xl">{r.species === 'cavy' ? '🐹' : '🐇'}</span>
-                              )}
-                              {gallery.length > 1 && (
-                                <>
-                                  <button
-                                    type="button"
-                                    aria-label="Previous photo"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      setCardPhotoIdx((prev) => ({
-                                        ...prev,
-                                        [r.id]: (idx - 1 + gallery.length) % gallery.length,
-                                      }));
-                                    }}
-                                    className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center cursor-pointer"
-                                  >
-                                    <ChevronLeft className="w-4 h-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label="Next photo"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      setCardPhotoIdx((prev) => ({
-                                        ...prev,
-                                        [r.id]: (idx + 1) % gallery.length,
-                                      }));
-                                    }}
-                                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center cursor-pointer"
-                                  >
-                                    <ChevronRight className="w-4 h-4" />
-                                  </button>
-                                  <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-bold">
-                                    {idx + 1} / {gallery.length}
-                                  </span>
-                                </>
-                              )}
-                            </>
+                            <div aria-label={galleryLabel} role="group" className="h-full w-full" onKeyDown={(event) => {
+                              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                              event.preventDefault();
+                              changePhoto(event.key === 'ArrowLeft' ? -1 : 1);
+                            }}>
+                              <img src={apiUrl(activeUrl)} alt={`Listing photo of ${displayName}`} className="h-full w-full object-cover" />
+                              <button
+                                type="button"
+                                aria-label={`Previous photo for ${actionDetail}`}
+                                onClick={() => changePhoto(-1)}
+                                className="absolute left-2 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                              >
+                                <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Next photo for ${actionDetail}`}
+                                onClick={() => changePhoto(1)}
+                                className="absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                              >
+                                <ChevronRight className="h-5 w-5" aria-hidden="true" />
+                              </button>
+                              <span aria-hidden="true" className="absolute bottom-2 right-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-bold text-white">
+                                {idx + 1} / {gallery.length}
+                              </span>
+                              <span role="status" aria-atomic="true" className="sr-only">{position}</span>
+                            </div>
                           );
                         })()}
                         <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-[#1B4332] text-white font-extrabold text-xs shadow">
