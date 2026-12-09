@@ -6,13 +6,14 @@ import {
   DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME, isPedigreeLayoutStyle, isPedigreeThemeId,
   PEDIGREE_LAYOUT_OPTIONS, PEDIGREE_THEMES, localDateKey, type RabbitrySettings, type SpeciesMode,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
+import { ApiError, apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
 import { nativeExport } from '../lib/fileExport';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { RabbitTreeQrCard } from '../components/RabbitTreeQrCard';
 
 interface BackupPreview {
+  workspaceRevision: string;
   incomingCounts: Record<string, number>;
   existingCounts: Record<string, number>;
   conflicts: Record<string, number>;
@@ -45,7 +46,7 @@ export function SettingsPage() {
   const [backupError, setBackupError] = useState('');
   const [exportMsg, setExportMsg] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
-  const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview } | null>(null);
+  const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview; stale?: boolean } | null>(null);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'empty'>('merge');
 
   useEffect(() => {
@@ -104,10 +105,14 @@ export function SettingsPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    await previewBackupFile(file);
+  }
+
+  async function previewBackupFile(file: File, refresh = false) {
     setRestoreMsg('');
     setExportMsg('');
     setBackupError('');
-    setBackupPreview(null);
+    if (!refresh) setBackupPreview(null);
     setBackupBusy(true);
     try {
       if (file.size > 50 * 1024 * 1024) throw new Error('Choose a backup file smaller than 50 MB.');
@@ -122,12 +127,12 @@ export function SettingsPage() {
   }
 
   async function handleRestoreBackup() {
-    if (!backupPreview || backupBusy || backupPreview.summary.alreadyImported) return;
+    if (!backupPreview || backupBusy || backupPreview.stale || backupPreview.summary.alreadyImported) return;
     setBackupError('');
     setBackupBusy(true);
     try {
       const res = await apiFetch<{ restoredCounts: Record<string, number>; restoredMedia: number; missingMedia: number }>(
-        `/import/json?mode=${restoreMode}`, { method: 'POST', body: backupForm(backupPreview.file) },
+        `/import/json?mode=${restoreMode}&previewRevision=${encodeURIComponent(backupPreview.summary.workspaceRevision)}`, { method: 'POST', body: backupForm(backupPreview.file) },
       );
       const count = Object.values(res.restoredCounts).reduce((sum, n) => sum + n, 0);
       setBackupPreview(null);
@@ -137,6 +142,11 @@ export function SettingsPage() {
         try { setSettings(await apiFetch<RabbitrySettings>('/settings')); } catch { /* Refresh on next load. */ }
       }
     } catch (err) {
+      const detail = err instanceof ApiError ? err.responseBody : null;
+      if (err instanceof ApiError && err.status === 409 && detail && typeof detail === 'object' &&
+        'code' in detail && detail.code === 'STALE_BACKUP_PREVIEW') {
+        setBackupPreview({ ...backupPreview, stale: true });
+      }
       setBackupError(err instanceof Error ? err.message : 'Restore could not be confirmed. Preview the backup again before retrying.');
     } finally {
       setBackupBusy(false);
@@ -590,7 +600,12 @@ export function SettingsPage() {
               </fieldset>
             )}
             <div className="flex flex-wrap gap-2">
-              {!backupPreview.summary.alreadyImported && (
+              {backupPreview.stale ? (
+                <button type="button" disabled={backupBusy} onClick={() => void previewBackupFile(backupPreview.file, true)}
+                  className="rounded-xl bg-[#1B4332] px-4 py-2 text-white">
+                  Refresh backup preview
+                </button>
+              ) : !backupPreview.summary.alreadyImported && (
                 <button type="button" disabled={backupBusy} onClick={handleRestoreBackup} className="rounded-xl bg-[#1B4332] px-4 py-2 text-white">
                   Confirm restore
                 </button>
