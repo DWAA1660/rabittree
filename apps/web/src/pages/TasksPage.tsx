@@ -1,10 +1,12 @@
 import { localDateKey } from '@rabbittree/shared';
+import { useSearchParams } from 'react-router-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Circle, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
 import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/shared';
 import { ApiError, apiFetch, discardOfflineWrite, getOfflineQueue, isOfflineQueued } from '../lib/api';
 import { CalendarFeedSettings } from '../components/CalendarFeedSettings';
 import { useAuth } from '../context/AuthContext';
+import { useTaskFocusRefresh } from '../lib/useTaskFocusRefresh';
 import { CompleteTaskModal, getTaskCompletionKind } from '../components/CompleteTaskModal';
 
 function saveFailure(error: unknown) {
@@ -55,6 +57,15 @@ function LoadNotice({ state, label, retry }: { state: LoadState; label: string; 
 
 export function TasksPage() {
   const { settings } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const dashboardDue = searchParams.get('dashboard') === 'due';
+  function clearDashboardDue() {
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('dashboard');
+      return next;
+    }, { replace: true });
+  }
   const [tasks, setTasks] = useState<Task[]>([]);
   const [chains, setChains] = useState<BreedChainTemplate[]>([]);
   const [taskLoad, setTaskLoad] = useState<LoadState>('loading');
@@ -62,6 +73,10 @@ export function TasksPage() {
   const taskRequest = useRef(0);
   const chainRequest = useRef(0);
   const [tab, setTab] = useState<'pending' | 'completed' | 'chains'>('pending');
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyCategory, setHistoryCategory] = useState('');
+  const [historyFrom, setHistoryFrom] = useState('');
+  const [historyTo, setHistoryTo] = useState('');
 
   const [newTask, setNewTask] = useState({
     title: '',
@@ -83,6 +98,32 @@ export function TasksPage() {
   const [addError, setAddError] = useState('');
   const [editError, setEditError] = useState('');
   const [taskNotice, setTaskNotice] = useState('');
+  const [removingTask, setRemovingTask] = useState<Task | null>(null);
+  const [deletingTask, setDeletingTask] = useState(false);
+  const [removeError, setRemoveError] = useState('');
+  const deleteInFlight = useRef(false);
+  const removeDialog = useRef<HTMLDialogElement>(null);
+  const removeTrigger = useRef<HTMLButtonElement | null>(null);
+  const keepTaskButton = useRef<HTMLButtonElement>(null);
+  const removeHeadingId = React.useId();
+  const removeDescriptionId = React.useId();
+  const removalOpen = removingTask !== null;
+  useEffect(() => {
+    const dialog = removeDialog.current;
+    if (removalOpen && dialog && !dialog.open) {
+      dialog.showModal();
+      keepTaskButton.current?.focus();
+    }
+    return () => dialog?.close();
+  }, [removalOpen]);
+
+  function closeRemoveTask() {
+    if (deleteInFlight.current) return;
+    removeDialog.current?.close();
+    setRemovingTask(null);
+    setRemoveError('');
+    removeTrigger.current?.focus();
+  }
   const editingTaskId = editingTask?.id;
   useEffect(() => {
     const dialog = editDialog.current;
@@ -133,6 +174,8 @@ export function TasksPage() {
       if (generation === taskRequest.current) setTaskLoad('failed');
     }
   }
+
+  useTaskFocusRefresh(() => { void loadTasks(); });
 
   async function loadChains() {
     const generation = ++chainRequest.current;
@@ -188,9 +231,25 @@ export function TasksPage() {
     void loadTasks();
   }
 
-  async function deleteTask(id: string) {
-    await apiFetch(`/tasks/${id}`, { method: 'DELETE' });
-    void loadTasks();
+  async function confirmRemoveTask() {
+    if (!removingTask || deleteInFlight.current) return;
+    deleteInFlight.current = true;
+    setDeletingTask(true);
+    setRemoveError('');
+    setTaskNotice('');
+    try {
+      // This permanent action needs a live acknowledgement, not delayed offline replay.
+      await apiFetch('/tasks/' + removingTask.id, { method: 'DELETE', signal: new AbortController().signal });
+      deleteInFlight.current = false;
+      closeRemoveTask();
+      setTaskNotice('Task removed.');
+      void loadTasks();
+    } catch (error) {
+      setRemoveError('Could not confirm task removal. Check your connection or reload the list before trying again. ' + saveFailure(error));
+    } finally {
+      deleteInFlight.current = false;
+      setDeletingTask(false);
+    }
   }
 
   async function saveEditTask(e: React.FormEvent) {
@@ -272,8 +331,25 @@ export function TasksPage() {
   }
 
   const today = localDateKey(undefined, settings?.timeZone ?? undefined);
-  const pending = tasks.filter((t) => t.status === 'pending');
+  const pending = tasks.filter((t) => t.status === 'pending' && (!dashboardDue || t.dueDate <= today));
   const completed = tasks.filter((t) => t.status === 'completed');
+  const completionDate = (task: Task) => task.completedAt && Number.isFinite(Date.parse(task.completedAt))
+    ? localDateKey(new Date(task.completedAt), settings?.timeZone ?? undefined)
+    : '';
+  const historyCategories = [...new Set(completed.map(task => task.category).filter(Boolean))];
+  if (historyCategory && !historyCategories.includes(historyCategory)) historyCategories.push(historyCategory);
+  historyCategories.sort((a, b) => a.localeCompare(b));
+  const search = historyQuery.trim().toLowerCase();
+  const invalidHistoryRange = Boolean(historyFrom && historyTo && historyFrom > historyTo);
+  const filteredHistory = invalidHistoryRange ? [] : completed.filter(task => {
+    const date = completionDate(task);
+    return (!historyCategory || task.category === historyCategory) &&
+      (!historyFrom || (date && date >= historyFrom)) &&
+      (!historyTo || (date && date <= historyTo)) &&
+      (!search || [task.title, task.notes, task.rabbitName, task.litterCode]
+        .some(value => value?.toLowerCase().includes(search)));
+  }).sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '') || a.title.localeCompare(b.title));
+  const displayedTasks = tab === 'completed' ? filteredHistory : pending;
 
   return (
     <div className="space-y-6">
@@ -296,19 +372,19 @@ export function TasksPage() {
           value={newTask.title}
           onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
           placeholder="Add a barn task (e.g. Sanitize nest boxes, Trim nails Row B)..."
-          className="sm:col-span-5 px-3 py-2 rounded-xl border border-stone-300 text-sm"
+          className="min-w-0 sm:col-span-6 xl:col-span-4 px-3 py-2 rounded-xl border border-stone-300 text-sm"
         />
         <input
           type="date" required aria-label="New task due date" disabled={addingTask}
           value={newTask.dueDate}
           onChange={(e) => setNewTask({ ...newTask, dueDate: e.target.value })}
-          className="sm:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm"
+          className="min-w-0 sm:col-span-6 xl:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm"
         />
         <select
           aria-label="New task recurrence" disabled={addingTask}
           value={newTask.recurrence}
           onChange={(e) => setNewTask({ ...newTask, recurrence: e.target.value as any })}
-          className="sm:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+          className="min-w-0 sm:col-span-4 xl:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
         >
           <option value="none">One-time</option>
           <option value="daily">Daily</option>
@@ -320,7 +396,7 @@ export function TasksPage() {
           aria-label="New task priority" disabled={addingTask}
           value={newTask.priority}
           onChange={(e) => setNewTask({ ...newTask, priority: e.target.value as any })}
-          className="sm:col-span-1 px-2 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+          className="min-w-0 sm:col-span-4 xl:col-span-2 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
         >
           <option value="normal">Normal</option>
           <option value="high">High</option>
@@ -328,7 +404,7 @@ export function TasksPage() {
         </select>
         <button
           type="submit" disabled={addingTask}
-          className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+          className="min-w-0 sm:col-span-4 xl:col-span-2 inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
         >
           <Plus className="w-4 h-4" aria-hidden="true" /> {addingTask ? 'Adding task…' : 'Add Task'}
         </button>
@@ -375,18 +451,57 @@ export function TasksPage() {
         retry={tab === 'chains' ? loadChains : loadTasks}
       />
 
+      {tab === 'pending' && dashboardDue && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: pending tasks due today or earlier.</span>
+        <button type="button" onClick={clearDashboardDue} className="workspace-button">Clear dashboard task filter</button>
+      </div>}
+
+      {tab === 'completed' && (
+        <fieldset className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 rounded-2xl border border-stone-200 bg-white p-4">
+          <legend className="px-1 text-sm font-semibold">Filter completed tasks</legend>
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-medium">Search completed tasks
+            <input type="search" value={historyQuery} onChange={e => setHistoryQuery(e.target.value)} placeholder="Title, notes, or linked record"
+              className="w-full px-2 py-2 rounded-lg border border-stone-300 text-sm" />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-medium">Completed task category
+            <select value={historyCategory} onChange={e => setHistoryCategory(e.target.value)}
+              className="w-full px-2 py-2 rounded-lg border border-stone-300 text-sm">
+              <option value="">All categories</option>
+              {historyCategories.map(category => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </label>
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-medium">Completed from
+            <input type="date" value={historyFrom} onChange={e => setHistoryFrom(e.target.value)}
+              className="w-full px-2 py-2 rounded-lg border border-stone-300 text-sm" />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-medium">Completed through
+            <input type="date" value={historyTo} onChange={e => setHistoryTo(e.target.value)}
+              className="w-full px-2 py-2 rounded-lg border border-stone-300 text-sm" />
+          </label>
+          <button type="button" onClick={() => {
+            setHistoryQuery(''); setHistoryCategory(''); setHistoryFrom(''); setHistoryTo('');
+          }} className="justify-self-start px-3 py-1.5 border rounded-lg text-sm">Reset completed filters</button>
+          {invalidHistoryRange && <p role="alert" className="sm:col-span-2 text-sm text-red-800">The end of the completion date range is before the start.</p>}
+        </fieldset>
+      )}
+
       {/* Tasks List */}
       {(tab === 'pending' || tab === 'completed') && (
         <div className="bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
-          {(tab === 'pending' ? pending : completed).length === 0 ? (
-            taskLoad === 'loaded' && <div className="p-10 text-center text-stone-500 text-sm">No tasks in this list.</div>
+          {displayedTasks.length === 0 ? (
+            taskLoad === 'loaded' && (tab !== 'completed' || !invalidHistoryRange) && <p role="status" className="p-10 text-center text-stone-500 text-sm">
+              {tab === 'completed'
+                ? completed.length ? 'No completed tasks match these filters.' : 'No completed tasks yet.'
+                : 'No tasks in this list.'}
+            </p>
           ) : (
-            (tab === 'pending' ? pending : completed).map((t) => {
+            displayedTasks.map((t) => {
               const isOverdue = t.status === 'pending' && t.dueDate < today;
               const isToday = t.dueDate === today;
               return (
                 <div key={t.id} className="p-4 flex items-center gap-3">
-                  <button onClick={() => toggleTask(t)} className="text-stone-400 hover:text-emerald-600 cursor-pointer">
+                  <button type="button" aria-label={(t.status === 'completed' ? 'Reopen ' : 'Complete ') + t.title}
+                    onClick={() => void toggleTask(t)} className="text-stone-400 hover:text-emerald-600 cursor-pointer">
                     {t.status === 'completed' ? (
                       <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                     ) : (
@@ -404,6 +519,7 @@ export function TasksPage() {
                           <Repeat className="w-3 h-3" /> {t.recurrence}
                         </span>
                       )}
+                      {tab === 'completed' && completionDate(t) && <span>Completed {completionDate(t)}</span>}
                       {t.notes && <span className="truncate">• {t.notes}</span>}
                     </div>
                   </div>
@@ -421,7 +537,10 @@ export function TasksPage() {
                   <button onClick={e => { editTrigger.current = e.currentTarget; setEditError(''); setEditingTask({ ...t }); }} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit task">
                     <Pencil className="w-4 h-4" />
                   </button>
-                  <button onClick={() => deleteTask(t.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete task">
+                  <button type="button" onClick={event => {
+                    removeTrigger.current = event.currentTarget;
+                    setRemovingTask(t);
+                  }} className="text-stone-500 hover:text-red-600 cursor-pointer" aria-label={'Remove task ' + t.title}>
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -613,6 +732,32 @@ export function TasksPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {removingTask && (
+        <dialog ref={removeDialog} aria-labelledby={removeHeadingId} aria-describedby={removeDescriptionId}
+          onCancel={event => { event.preventDefault(); closeRemoveTask(); }}
+          className="m-auto bg-white rounded-2xl w-[calc(100%-1.5rem)] max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-5 shadow-xl space-y-3 backdrop:bg-black/50">
+          <h3 id={removeHeadingId} className="font-bold text-base break-words">Remove {removingTask.title}?</h3>
+          <p id={removeDescriptionId} className="text-sm text-stone-700">
+            This permanently removes this task, due {removingTask.dueDate}, from your task list and calendar. It cannot be undone.
+          </p>
+          {removingTask.litterId && <p className="text-sm text-stone-700">
+            {removingTask.litterCode ? 'Linked litter: ' + removingTask.litterCode + '. ' : 'This task is linked to a litter. '}
+            The litter, Breed Chain template and other generated tasks are kept.
+          </p>}
+          {removingTask.rabbitId && <p className="text-sm text-stone-700">
+            The linked animal{removingTask.rabbitName ? ' (' + removingTask.rabbitName + ')' : ''} is kept.
+          </p>}
+          {removingTask.recurrence !== 'none' && <p className="text-sm text-stone-700">Other occurrences already created are kept.</p>}
+          {removeError && <p role="alert" className="text-sm text-red-800">{removeError}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button ref={keepTaskButton} type="button" disabled={deletingTask} onClick={closeRemoveTask}
+              className="px-3 py-2 rounded-xl border border-stone-300 text-sm">Keep task</button>
+            <button type="button" disabled={deletingTask} onClick={() => void confirmRemoveTask()}
+              className="px-3 py-2 rounded-xl bg-red-700 text-white text-sm">{deletingTask ? 'Removing…' : 'Remove permanently'}</button>
+          </div>
+        </dialog>
       )}
 
       {completingTask && (

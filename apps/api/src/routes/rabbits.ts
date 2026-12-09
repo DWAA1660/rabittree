@@ -120,6 +120,74 @@ export function createRabbitsRouter(db: DB): Router {
     res.json(rows.map(mapRabbit));
   });
 
+  // Paging is opt-in; older clients and unrelated tools keep the existing list contract.
+  // Encode decimal runs by significant length, then digits, so TAG2 sorts before TAG10.
+  db.registerTextFunction('herd_natural_key', (value) =>
+    (value ?? '').trim().normalize('NFKC').toLowerCase().replace(/[0-9]+/g, (run) => {
+      const digits = run.replace(/^0+(?=\d)/, '');
+      return `0${String(digits.length).padStart(6, '0')}:${digits}`;
+    }));
+  db.registerTextFunction('herd_search_fold', (value) =>
+    (value ?? '').normalize('NFKC').toLowerCase());
+
+  router.get('/rabbits/herd-page', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const { status, sex, species, q, includeExternal, sort, scope } = req.query;
+    const conditions = ['r.user_id = ?'];
+    const params: string[] = [uid];
+    const activeHerd = scope === 'active-herd';
+    if (activeHerd || includeExternal !== 'true') conditions.push("r.origin != 'external'");
+    if (activeHerd) conditions.push("r.status IN ('active', 'junior', 'for_sale')");
+    if (species === 'rabbit' || species === 'cavy') {
+      conditions.push('r.species = ?');
+      params.push(species);
+    }
+    if (sex === 'buck' || sex === 'doe') {
+      conditions.push('r.sex = ?');
+      params.push(sex);
+    }
+    if (typeof status === 'string' && ['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(status)) {
+      conditions.push('r.status = ?');
+      params.push(status);
+    }
+    if (typeof q === 'string' && q.trim()) {
+      const needle = q.slice(0, 120).trim().normalize('NFKC').toLowerCase();
+      const columns = ['name', 'prefix', 'tattoo', 'breed', 'variety', 'cage'];
+      conditions.push(`(${columns.map((key) => `instr(herd_search_fold(r.${key}), ?) > 0`).join(' OR ')})`);
+      params.push(...columns.map(() => needle));
+    }
+    const where = conditions.join(' AND ');
+    const pageSize = 48;
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM rabbits r WHERE ${where}`).get(...params) as { total: number };
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    const requested = typeof req.query.page === 'string' && /^\d+$/.test(req.query.page) ? Number(req.query.page) : 1;
+    const page = Math.max(1, Math.min(pages, Number.isSafeInteger(requested) ? requested : 1));
+    const byName = "herd_natural_key(trim(coalesce(r.prefix, '') || ' ' || coalesce(r.name, '')))";
+    const sortable = sort === 'tattoo' ? 'r.tattoo' : sort === 'cage' ? 'r.cage' : sort === 'age' ? 'r.dob' : undefined;
+    const order = sortable ? `NULLIF(trim(${sortable}), '') IS NULL, herd_natural_key(${sortable}), ` : '';
+    const rows = db.prepare(`
+      SELECT r.*,
+        s.name AS sire_name, d.name AS dam_name,
+        (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) AS legs_count
+      FROM rabbits r
+      LEFT JOIN rabbits s ON s.id = r.sire_id
+      LEFT JOIN rabbits d ON d.id = r.dam_id
+      WHERE ${where}
+      ORDER BY ${order}${byName}, r.id
+      LIMIT ? OFFSET ?
+    `).all(...params, pageSize, (page - 1) * pageSize);
+    const hasCavies = Boolean(db.prepare("SELECT 1 FROM rabbits WHERE user_id = ? AND species = 'cavy' LIMIT 1").get(uid));
+    res.json({ items: rows.map(mapRabbit), page, pages, total, hasCavies });
+  });
+
+  router.get('/rabbits/herd-parent-choices', (req: AuthRequest, res) => {
+    const choices = db.prepare(`
+      SELECT id, name, prefix, tattoo, status, sex, species FROM rabbits
+      WHERE user_id = ? AND sex IN ('buck', 'doe') ORDER BY id
+    `).all(req.userId!);
+    res.json(choices);
+  });
+
   // Lookup rabbit by QR code / tattoo / id
   router.get('/rabbits/lookup', (req: AuthRequest, res) => {
     const code = String(req.query.code || '').trim();

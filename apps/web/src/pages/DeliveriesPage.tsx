@@ -1,6 +1,8 @@
 import { followDialogViewport } from '../lib/dialogViewport';
 import { usePrintPage } from '../lib/printPage';
 import { TransportWorkSummary } from '../components/TransportWorkSummary';
+import { ReservationDecisionTimeline } from '../components/ReservationDecisionTimeline';
+import { RouteHubDialog } from '../components/RouteHubDialog';
 import { groupManagedRoutes, managedRouteGroups, requiresDriverDecision, transportView } from '../lib/transportWorkspace';
 import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
@@ -40,6 +42,9 @@ import {
   formatRouteEta,
   handoffPayment,
   parseHandoffCents,
+  reservationAvailability,
+  reservationRouteCities,
+  reservationRouteRevision,
   stopEtaOutsideRoute,
   type Contact,
   type DeliveryRoute,
@@ -51,7 +56,7 @@ import {
   type RouteReservation,
   type RouteStop,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { HandoffRemovalAction } from '../components/HandoffRemovalAction';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
@@ -355,6 +360,7 @@ export function DeliveriesPage() {
 
   // Route Hub Modal (Announcements + Rider Reservations + Individual Messages)
   const [hubData, setHubData] = useState<RouteHubPayload | null>(null);
+  const routeHubOpener = useRef<HTMLElement | null>(null);
   const [hubTab, setHubTab] = useState<'announcements' | 'riders'>('announcements');
   const [routeChatTarget, setRouteChatTarget] = useState<RouteChatTarget | null>(null);
   const [routeChatRead, setRouteChatRead] = useState<RouteChatRead | null>(null);
@@ -386,9 +392,7 @@ export function DeliveriesPage() {
   const [routeRemovalNotice, setRouteRemovalNotice] = useState('');
   const [copiedRouteId, setCopiedRouteId] = useState<string | null>(null);
   const [hubError, setHubError] = useState('');
-  const reserveCities = reservingRoute
-    ? Array.from(new Set([reservingRoute.origin, ...reservingRoute.stops.map((stop) => stop.city), reservingRoute.destination].filter(Boolean)))
-    : [];
+  const reserveCities = reservingRoute ? reservationRouteCities(reservingRoute) : [];
   const shouldLoadTrains = searchParams.get('q') || '';
 
   function copyRouteShareLink(routeId: string) {
@@ -936,6 +940,7 @@ export function DeliveriesPage() {
     view: 'announcements' | 'riders' = 'announcements',
     preferred?: { recipientId: string; name: string },
   ) {
+    if (!currentHubRoute.current) routeHubOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const revision = ++hubRevision.current;
     const data = await apiFetch<RouteHubPayload>(`/deliveries/routes/${routeId}/hub`).catch((error: unknown) => {
       if (hubRevision.current === revision) setPageError(error instanceof Error ? error.message : 'Could not open this route.');
@@ -1009,10 +1014,11 @@ export function DeliveriesPage() {
 
   async function handleReserveSpot(e: React.FormEvent) {
     e.preventDefault();
-    if (!reservingRoute) return;
-    const usingCustomPickup = reserveForm.pickupCity === '__custom__';
+    if (!reservingRoute || savingReservation) return;
+    const customPickupSelected = reserveForm.pickupCity === '__custom__';
+    const usingCustomPickup = customPickupSelected || Boolean(reserveForm.pickupCity && !reserveCities.includes(reserveForm.pickupCity));
     const usingCustomStop = reserveForm.stopCity === '__custom__';
-    const finalPickup = usingCustomPickup ? customPickupText.trim() : reserveForm.pickupCity.trim();
+    const finalPickup = customPickupSelected ? customPickupText.trim() : reserveForm.pickupCity.trim();
     const finalStop = usingCustomStop ? customStopText.trim() : reserveForm.stopCity.trim();
 
     if (!finalPickup || !finalStop) {
@@ -1039,6 +1045,7 @@ export function DeliveriesPage() {
         method: 'POST',
         body: JSON.stringify({
           ...reserveForm,
+          expectedRouteRevision: reservationRouteRevision(targetRoute),
           pickupCity: finalPickup,
           stopCity: usingCustomStop ? `Custom stop request: ${finalStop}` : finalStop,
           isCustomStop: usingCustomPickup || usingCustomStop,
@@ -1057,7 +1064,34 @@ export function DeliveriesPage() {
         recipientId: targetRoute.userId, name: targetRoute.driverRabbitryName || 'Transporter',
       });
     } catch (err) {
-      setReserveError(err instanceof Error ? err.message : 'Could not request transport.');
+      const details = err instanceof ApiError && err.code === 'reservation_route_changed'
+        ? err.responseBody as { route?: DeliveryRoute } | undefined : undefined;
+      const refreshed = details?.route;
+      if (refreshed && refreshed.id === targetRoute.id) {
+        const nextCities = reservationRouteCities(refreshed);
+        const pickupRemoved = !usingCustomPickup && !nextCities.includes(finalPickup);
+        const stopRemoved = !usingCustomStop && !nextCities.includes(finalStop);
+        const beforeCapacity = reservationAvailability(targetRoute, reserveForm.species);
+        const afterCapacity = reservationAvailability(refreshed, reserveForm.species);
+        const changes = [
+          pickupRemoved ? `Pickup “${finalPickup}” was removed. Choose a new pickup.` :
+            !usingCustomPickup && reservationStopLabel(targetRoute, finalPickup) !== reservationStopLabel(refreshed, finalPickup)
+              ? `Pickup timing for “${finalPickup}” changed.` : '',
+          stopRemoved ? `Drop-off “${finalStop}” was removed. Choose a new drop-off.` :
+            !usingCustomStop && reservationStopLabel(targetRoute, finalStop) !== reservationStopLabel(refreshed, finalStop)
+              ? `Drop-off timing for “${finalStop}” changed.` : '',
+          beforeCapacity !== afterCapacity ? `Availability changed from ${beforeCapacity} to ${afterCapacity} open ${reserveForm.species} spaces.` : '',
+        ].filter(Boolean);
+        setReservingRoute((current) => current?.id === refreshed.id ? { ...current, ...refreshed } : current);
+        setReserveForm((draft) => ({
+          ...draft,
+          ...(pickupRemoved && draft.pickupCity === finalPickup ? { pickupCity: '' } : {}),
+          ...(stopRemoved && draft.stopCity === finalStop ? { stopCity: '' } : {}),
+        }));
+        setReserveError(`Route updated. ${changes.join(' ')} Your draft was kept; review the latest route before sending.`);
+      } else {
+        setReserveError(err instanceof Error ? err.message : 'Could not request transport.');
+      }
     } finally {
       setSavingReservation(false);
     }
@@ -1221,7 +1255,7 @@ export function DeliveriesPage() {
     <div className="space-y-5">
       <header className="transport-heading no-print">
         <div>
-          <h1>Transport</h1>
+          <h1 id="transport-page-heading" tabIndex={-1}>Transport</h1>
           <p>{tab === 'dash' ? 'Review requests and upcoming stops.' : 'Schedule handoffs, plan your own route, or book space with a driver.'}</p>
         </div>
         <div className="transport-actions">
@@ -1578,6 +1612,8 @@ export function DeliveriesPage() {
                         </button>
                       )}
                       <button
+                        type="button"
+                        data-route-hub-return={rt.id}
                         onClick={() => { setHubError(''); void openRouteHub(rt.id, 'riders'); }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
                       >
@@ -1762,6 +1798,7 @@ export function DeliveriesPage() {
                               <strong>Denied by {r.declinedBy === 'driver' ? 'Transporter' : r.declinedBy === 'seller' ? 'Seller' : 'Buyer'}:</strong> &ldquo;{r.declineReason}&rdquo;
                             </div>
                           )}
+                          <ReservationDecisionTimeline reservationId={r.id} revision={JSON.stringify([r.status, r.workflowStage, r.pickupCity, r.proposedDropoffCity, r.declineReason])} />
                         </div>
                         {r.workflowStage === 'buyer_confirm_dropoff' && (
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1881,6 +1918,7 @@ export function DeliveriesPage() {
                               <strong>Denied by {r.declinedBy === 'driver' ? 'Transporter' : r.declinedBy === 'seller' ? 'Seller' : 'Buyer'}:</strong> &ldquo;{r.declineReason}&rdquo;
                             </div>
                           )}
+                          <ReservationDecisionTimeline reservationId={r.id} revision={JSON.stringify([r.status, r.workflowStage, r.pickupCity, r.proposedDropoffCity, r.declineReason])} />
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {isWaitingOnSeller && (
@@ -1910,6 +1948,19 @@ export function DeliveriesPage() {
             )}
 
             <>
+                {dashReservations.length > 0 && (
+                  <details className="space-y-3 rounded-2xl border border-[#E5E2D8] bg-white p-4">
+                    <summary className="cursor-pointer font-bold">Driver reservation history</summary>
+                    <ul className="space-y-2">
+                      {dashReservations.map((r) => (
+                        <li key={r.id} className="space-y-1">
+                          <p className="break-words text-sm font-semibold">{r.routeTitle} · {r.requesterRabbitryName || 'Buyer'} · {r.rabbitSummary || 'Transport request'}</p>
+                          <ReservationDecisionTimeline reservationId={r.id} revision={JSON.stringify([r.status, r.workflowStage, r.pickupCity, r.proposedDropoffCity, r.declineReason])} />
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {/* Incoming Requests Section */}
                 <div id="driver-transport-requests" className="scroll-mt-20 bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden">
                   <div className="px-5 py-3.5 border-b border-stone-200 bg-amber-50/70 flex items-center justify-between gap-2">
@@ -2188,7 +2239,8 @@ export function DeliveriesPage() {
                     <button
                       type="button"
                       onClick={() => setInspectingRoute(rt)}
-                      className="p-4 text-left hover:bg-[#FAFDFB] transition cursor-pointer flex items-center justify-between gap-3"
+                      data-route-hub-return={rt.id}
+                    className="p-4 text-left hover:bg-[#FAFDFB] transition cursor-pointer flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -2609,7 +2661,7 @@ export function DeliveriesPage() {
             {reserveError && <p role="alert" className="transport-error">{reserveError}</p>}
             <div className="transport-form-actions">
               <button type="button" className="workspace-button" onClick={() => setReservingRoute(null)}>Cancel</button>
-              <button type="submit" className="workspace-button workspace-button-primary" disabled={savingReservation || reservingRoute.bookedSpots >= reservingRoute.totalSpots}>
+              <button type="submit" className="workspace-button workspace-button-primary" disabled={savingReservation || reservationAvailability(reservingRoute, reserveForm.species) < 1}>
                 {savingReservation ? 'Sending…' : 'Send Request & Open Chat'} <ArrowRight size={17} />
               </button>
             </div>
@@ -2619,25 +2671,16 @@ export function DeliveriesPage() {
 
       {/* MODAL: ROUTE HUB (BROADCAST ANNOUNCEMENTS + RESERVATIONS + INDIVIDUAL MESSAGING) */}
       {hubData && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-xl flex flex-col">
-            <div className="px-6 py-4 bg-[#1B4332] text-white rounded-t-2xl flex items-center justify-between">
-              <div>
-                <div className="text-[11px] uppercase tracking-wider text-[#B7E4C7] font-bold">
-                  {hubData.isDriver ? 'Driver view' : 'Rider view'}
-                </div>
-                <h2 className="font-bold text-lg">{hubData.route.title}</h2>
-                <div className="text-xs text-[#D8F3DC]">
-                  {hubData.route.origin} → {hubData.route.destination} • {hubData.route.bookedSpots}/{hubData.route.totalSpots} spaces booked
-                </div>
-              </div>
-              <button type="button" aria-label="Close route hub" onClick={closeRouteHub} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
+        <RouteHubDialog
+          title={hubData.route.title}
+          routeId={hubData.route.id}
+          opener={routeHubOpener.current}
+          mode={hubData.isDriver ? 'Driver view' : 'Rider view'}
+          description={`${hubData.route.origin} → ${hubData.route.destination} · ${hubData.route.bookedSpots}/${hubData.route.totalSpots} spaces booked`}
+          onClose={closeRouteHub}
+        >
             {/* Hub Tabs */}
-            <div className="px-6 pt-3 pb-2 border-b border-stone-200 flex gap-2 bg-stone-50">
+            <div className="px-4 sm:px-6 pt-3 pb-2 border-b border-stone-200 flex flex-wrap gap-2 bg-stone-50">
               <button
                 onClick={() => setHubTab('announcements')}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
@@ -3006,8 +3049,7 @@ export function DeliveriesPage() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
+        </RouteHubDialog>
       )}
 
       {showNewPickup && (
