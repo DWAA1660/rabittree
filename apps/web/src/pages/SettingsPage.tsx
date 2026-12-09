@@ -391,8 +391,9 @@ export function SettingsPage() {
             </div>
           </fieldset>
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
+            <label htmlFor="workspace-barn-name" className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
             <input
+              id="workspace-barn-name"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
