@@ -1,9 +1,9 @@
 import { localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Baby, Plus, X } from 'lucide-react';
 import { addDays, getSpeciesTerms, type BreedChainTemplate, type Litter, type Rabbit, type Species } from '@rabbittree/shared';
-import { apiFetch, isOfflineQueued } from '../lib/api';
+import { ApiError, apiFetch, discardOfflineWrite, getOfflineQueue, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 export function LittersPage() {
@@ -15,6 +15,9 @@ export function LittersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
   const [banner, setBanner] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const saveInFlight = useRef(false);
 
   const defaultSpecies: Species = settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit';
   const terms = getSpeciesTerms(settings?.speciesMode);
@@ -49,27 +52,73 @@ export function LittersPage() {
     load();
   }, [statusFilter]);
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await apiFetch<{ litter: Litter; generatedTasksCount: number }>('/litters', {
-      method: 'POST',
-      body: JSON.stringify({
-        species: form.species,
-        sireId: form.sireId || null,
-        damId: form.damId || null,
-        bredDate: form.bredDate,
-        fallOffs: Number(form.fallOffs),
-        cage: form.cage,
-        chainTemplateId: form.chainTemplateId || null,
-        notes: form.notes,
-      }),
-    });
+  function closeBreedingForm() {
+    if (saveInFlight.current) return;
+    setSaveError('');
     setShowNew(false);
     setSearchParams({});
-    setBanner(isOfflineQueued(res)
+  }
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    // Lock immediately, before React has rendered the disabled form.
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
+    setSaving(true);
+    setSaveError('');
+    const body = JSON.stringify({
+      species: form.species,
+      sireId: form.sireId || null,
+      damId: form.damId || null,
+      bredDate: form.bredDate,
+      fallOffs: Number(form.fallOffs),
+      cage: form.cage,
+      chainTemplateId: form.chainTemplateId || null,
+      notes: form.notes,
+    });
+    const existingIds = new Set(getOfflineQueue().map((write) => write.id));
+    let res: { litter: Litter; generatedTasksCount: number } | OfflineQueuedResult;
+    try {
+      res = await apiFetch('/litters', { method: 'POST', body });
+      if (isOfflineQueued(res)) {
+        const failureId = res.id;
+        const failed = getOfflineQueue().find((write) => write.id === failureId)?.failure;
+        if (failed) {
+          setSaveError(failed);
+          return;
+        }
+      }
+    } catch (error) {
+      const rejection = error instanceof ApiError ? error.responseBody : null;
+      if (error instanceof ApiError && error.status === 400 && error.message === 'Invalid litter data' &&
+          rejection && typeof rejection === 'object' && 'details' in rejection &&
+          rejection.details && typeof rejection.details === 'object' &&
+          'fieldErrors' in rejection.details && 'formErrors' in rejection.details) {
+        // The litter route reports schema validation before writing anything.
+        // Retain the form draft, but don't keep two ways to retry this rejection.
+        const rejected = getOfflineQueue().find((write) => (
+          !existingIds.has(write.id) && write.path === '/litters' &&
+          write.method === 'POST' && write.body === body && write.failure
+        ));
+        if (rejected) {
+          try { discardOfflineWrite(rejected.id); }
+          catch { /* Preserve the rejected outbox entry if storage is unavailable. */ }
+        }
+      }
+      setSaveError(error instanceof Error ? `Could not record breeding: ${error.message}` : 'Could not record breeding. Try again.');
+      return;
+    } finally {
+      saveInFlight.current = false;
+      setSaving(false);
+    }
+    closeBreedingForm();
+    const confirmation = isOfflineQueued(res)
       ? '' // The outbox tracks queued creations through confirmation.
-      : `Litter ${res.litter.code} created with ${res.generatedTasksCount} automated Breed Chain tasks!`);
-    load();
+      : `Litter ${res.litter.code} created with ${res.generatedTasksCount} automated Breed Chain task${res.generatedTasksCount === 1 ? '' : 's'}!`;
+    setBanner(confirmation);
+    void load().catch(() => {
+      setBanner(`${confirmation ? confirmation + ' ' : ''}The litter list could not refresh. Reload to see the latest records.`);
+    });
   }
 
   const bucks = rabbits.filter((r) => r.sex === 'buck' && (form.species ? r.species === form.species : true));
@@ -194,13 +243,17 @@ export function LittersPage() {
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-bold text-lg text-[#1C241E]">Record Breeding & Start Breed Chain</h2>
               <button
-                onClick={() => { setShowNew(false); setSearchParams({}); }}
+                onClick={closeBreedingForm}
+                type="button"
+                aria-label="Close breeding form"
+                disabled={saving}
                 className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3.5">
+              {saveError && <p role="alert" className="text-sm text-red-800">{saveError}</p>}
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'rabbit', label: '🐇 Rabbit (31-day gestation)' },
@@ -209,6 +262,7 @@ export function LittersPage() {
                   <button
                     key={sp.id}
                     type="button"
+                    disabled={saving}
                     onClick={() => {
                       const nextSp = sp.id as Species;
                       const matchingChain =
@@ -240,6 +294,7 @@ export function LittersPage() {
                   </label>
                   <select
                     required
+                    disabled={saving}
                     value={form.sireId}
                     onChange={(e) => setForm({ ...form, sireId: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
@@ -258,6 +313,7 @@ export function LittersPage() {
                   </label>
                   <select
                     required
+                    disabled={saving}
                     value={form.damId}
                     onChange={(e) => setForm({ ...form, damId: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
@@ -292,6 +348,7 @@ export function LittersPage() {
                   <input
                     type="date"
                     required
+                    disabled={saving}
                     value={form.bredDate}
                     onChange={(e) => setForm({ ...form, bredDate: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
@@ -305,6 +362,7 @@ export function LittersPage() {
                     type="number"
                     min="0"
                     max={form.species === 'cavy' ? '30' : '10'}
+                    disabled={saving}
                     value={form.fallOffs}
                     onChange={(e) => setForm({ ...form, fallOffs: Number(e.target.value) })}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
@@ -313,6 +371,7 @@ export function LittersPage() {
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Cage #</label>
                   <input
+                    disabled={saving}
                     value={form.cage}
                     onChange={(e) => setForm({ ...form, cage: e.target.value })}
                     placeholder={form.species === 'cavy' ? "Boar's or sow's cage" : 'Auto from doe'}
@@ -324,6 +383,7 @@ export function LittersPage() {
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Automated Breed Chain</label>
                 <select
+                  disabled={saving}
                   value={form.chainTemplateId}
                   onChange={(e) => setForm({ ...form, chainTemplateId: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
@@ -341,6 +401,7 @@ export function LittersPage() {
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
                 <textarea
                   rows={2}
+                  disabled={saving}
                   value={form.notes}
                   onChange={(e) => setForm({ ...form, notes: e.target.value })}
                   placeholder="Receptivity, breeding notes..."
@@ -351,16 +412,18 @@ export function LittersPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => { setShowNew(false); setSearchParams({}); }}
+                  onClick={closeBreedingForm}
+                  disabled={saving}
                   className="px-4 py-2 rounded-xl border border-stone-300 text-sm cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+                  disabled={saving}
+                  className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Record Breeding
+                  {saving ? 'Recording breeding…' : 'Record Breeding'}
                 </button>
               </div>
             </form>
