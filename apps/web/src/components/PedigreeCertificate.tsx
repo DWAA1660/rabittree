@@ -148,7 +148,7 @@ interface PedigreeCertificateProps {
   weightUnit?: WeightUnit;
   rabbitry?: RabbitryHeaderInfo | null;
   readOnly?: boolean;
-  onAddParent?: (childId: string, role: 'sire' | 'dam') => void;
+  onAddParent?: (childId: string, role: 'sire' | 'dam', trigger: HTMLButtonElement) => void;
   onBeforePrint?: () => void;
 }
 
@@ -897,7 +897,7 @@ export function PedigreeCertificate({
           {canAdd && (
             <button
               type="button"
-              onClick={() => onAddParent!(childId!, role)}
+              onClick={(event) => onAddParent!(childId!, role, event.currentTarget)}
               className="no-print inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/80 hover:bg-white text-[9px] font-bold text-[#1B4332] border border-black/15 cursor-pointer shrink-0"
             >
               <Plus className="w-2.5 h-2.5" /> Add
