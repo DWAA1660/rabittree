@@ -76,6 +76,7 @@ export function TasksPage() {
   const addInFlight = useRef(false);
   const editInFlight = useRef(false);
   const editDialog = useRef<HTMLDialogElement>(null);
+  const editTitle = useRef<HTMLInputElement>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const editHeadingId = React.useId();
   const [addingTask, setAddingTask] = useState(false);
@@ -86,7 +87,10 @@ export function TasksPage() {
   const editingTaskId = editingTask?.id;
   useEffect(() => {
     const dialog = editDialog.current;
-    if (editingTaskId && dialog && !dialog.open) dialog.showModal();
+    if (editingTaskId && dialog && !dialog.open) {
+      dialog.showModal();
+      editTitle.current?.focus();
+    }
     return () => dialog?.close();
   }, [editingTaskId]);
 
@@ -541,31 +545,31 @@ export function TasksPage() {
             </div>
             <form onSubmit={saveEditTask} className="space-y-3">
               <fieldset disabled={savingTask} className="space-y-3">
-              <input required autoFocus aria-label="Task title" maxLength={200} value={editingTask.title} onChange={(e) => setEditingTask({ ...editingTask, title: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input type="date" required aria-label="Task due date" value={editingTask.dueDate} onChange={(e) => setEditingTask({ ...editingTask, dueDate: e.target.value })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
-                <select aria-label="Task priority" value={editingTask.priority} onChange={(e) => setEditingTask({ ...editingTask, priority: e.target.value as any })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
-                  <option value="low">Low</option>
-                  <option value="normal">Normal</option>
-                  <option value="high">High</option>
-                </select>
-                <select aria-label="Task recurrence" value={editingTask.recurrence} onChange={(e) => setEditingTask({ ...editingTask, recurrence: e.target.value as any })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
-                  <option value="none">One-time</option>
-                  <option value="daily">Daily</option>
-                  <option value="weekly">Weekly</option>
-                  <option value="biweekly">Biweekly</option>
-                  <option value="monthly">Monthly</option>
-                </select>
-              </div>
-              <input aria-label="Task category" placeholder="Category" maxLength={40} value={editingTask.category}
-                onChange={e => setEditingTask({ ...editingTask, category: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              <textarea rows={2} aria-label="Task notes" maxLength={2000} placeholder="Notes" value={editingTask.notes} onChange={(e) => setEditingTask({ ...editingTask, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              {editError && <p role="alert" className="text-sm text-red-800">{editError}</p>}
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={closeEditTask} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingTask ? 'Saving task…' : 'Save Task'}</button>
-              </div>
+                <input required ref={editTitle} aria-label="Task title" maxLength={200} value={editingTask.title} onChange={(e) => setEditingTask({ ...editingTask, title: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input type="date" required aria-label="Task due date" value={editingTask.dueDate} onChange={(e) => setEditingTask({ ...editingTask, dueDate: e.target.value })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs" />
+                  <select aria-label="Task priority" value={editingTask.priority} onChange={(e) => setEditingTask({ ...editingTask, priority: e.target.value as any })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
+                    <option value="low">Low</option>
+                    <option value="normal">Normal</option>
+                    <option value="high">High</option>
+                  </select>
+                  <select aria-label="Task recurrence" value={editingTask.recurrence} onChange={(e) => setEditingTask({ ...editingTask, recurrence: e.target.value as any })} className="px-2.5 py-2 rounded-xl border border-stone-300 text-xs bg-white">
+                    <option value="none">One-time</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="biweekly">Biweekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                </div>
+                <input aria-label="Task category" placeholder="Category" maxLength={40} value={editingTask.category}
+                  onChange={e => setEditingTask({ ...editingTask, category: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <textarea rows={2} aria-label="Task notes" maxLength={2000} placeholder="Notes" value={editingTask.notes} onChange={(e) => setEditingTask({ ...editingTask, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                {editError && <p role="alert" className="text-sm text-red-800">{editError}</p>}
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={closeEditTask} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                  <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingTask ? 'Saving task…' : 'Save Task'}</button>
+                </div>
               </fieldset>
             </form>
         </dialog>
@@ -581,58 +585,58 @@ export function TasksPage() {
             </div>
             <form onSubmit={saveChain} className="space-y-3">
               <fieldset disabled={savingChain} className="space-y-3">
-              <input required aria-label="Template name" placeholder="Template Name *" value={editingChain.name} onChange={(e) => setEditingChain({ ...editingChain, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              <input placeholder="Description" value={editingChain.description} onChange={(e) => setEditingChain({ ...editingChain, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
-                <input type="checkbox" checked={editingChain.isDefault} onChange={(e) => setEditingChain({ ...editingChain, isDefault: e.target.checked })} className="accent-[#1B4332]" />
-                Use as Default Breed Chain
-              </label>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-bold text-stone-600">
-                  <span>Scheduled Steps (days after breeding)</span>
-                  <button type="button" onClick={() => setEditingChain({ ...editingChain, steps: [...editingChain.steps, { dayOffset: 35, title: '', category: 'litter', notes: '' }] })} className="text-[#1B4332] hover:underline cursor-pointer">+ Add Step</button>
-                </div>
-                {editingChain.steps.map((st, idx) => {
-                  const label = 'Step ' + (idx + 1);
-                  const errorId = chainFieldId + '-' + idx;
-                  const updateStep = (patch: Partial<BreedChainStep>) => {
-                    setEditingChain({ ...editingChain, steps: editingChain.steps.map((step, i) => i === idx ? { ...step, ...patch } : step) });
-                    if (Object.keys(chainErrors).length > 0) setChainErrors({});
-                  };
-                  return (
-                    <div key={idx} className="rounded-lg border border-stone-200 p-2">
-                      <p className="text-xs font-semibold text-stone-600 mb-1">{label}</p>
-                      <div className="flex flex-wrap items-end gap-2">
-                        <label className="flex flex-col text-xs">Day offset
-                          <input type="number" min="0" aria-label={label + ' day offset'} aria-describedby={chainErrors[idx] ? errorId : undefined}
-                            value={st.dayOffset} onChange={e => updateStep({ dayOffset: Number(e.target.value) })}
-                            className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
-                        </label>
-                        <label className="flex flex-1 min-w-28 flex-col text-xs">Title
-                          <input aria-label={label + ' title'} aria-invalid={Boolean(chainErrors[idx])} aria-describedby={chainErrors[idx] ? errorId : undefined}
-                            placeholder="Step title" value={st.title} onChange={e => updateStep({ title: e.target.value })}
-                            className="w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
-                        </label>
-                        <label className="flex flex-col text-xs">Category
-                          <input aria-label={label + ' category'} maxLength={40} value={st.category}
-                            onChange={e => updateStep({ category: e.target.value })}
-                            className="w-28 px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
-                        </label>
-                        <button type="button" aria-label={'Remove ' + label.toLowerCase()} onClick={() => {
-                          setEditingChain({ ...editingChain, steps: editingChain.steps.filter((_, i) => i !== idx) });
-                          setChainErrors({});
-                        }} className="p-1.5 text-stone-500 hover:text-red-600 cursor-pointer"><X className="w-4 h-4" aria-hidden="true" /></button>
+                <input required aria-label="Template name" placeholder="Template Name *" value={editingChain.name} onChange={(e) => setEditingChain({ ...editingChain, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <input placeholder="Description" value={editingChain.description} onChange={(e) => setEditingChain({ ...editingChain, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+                <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
+                  <input type="checkbox" checked={editingChain.isDefault} onChange={(e) => setEditingChain({ ...editingChain, isDefault: e.target.checked })} className="accent-[#1B4332]" />
+                  Use as Default Breed Chain
+                </label>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-stone-600">
+                    <span>Scheduled Steps (days after breeding)</span>
+                    <button type="button" onClick={() => setEditingChain({ ...editingChain, steps: [...editingChain.steps, { dayOffset: 35, title: '', category: 'litter', notes: '' }] })} className="text-[#1B4332] hover:underline cursor-pointer">+ Add Step</button>
+                  </div>
+                  {editingChain.steps.map((st, idx) => {
+                    const label = 'Step ' + (idx + 1);
+                    const errorId = chainFieldId + '-' + idx;
+                    const updateStep = (patch: Partial<BreedChainStep>) => {
+                      setEditingChain({ ...editingChain, steps: editingChain.steps.map((step, i) => i === idx ? { ...step, ...patch } : step) });
+                      if (Object.keys(chainErrors).length > 0) setChainErrors({});
+                    };
+                    return (
+                      <div key={idx} className="rounded-lg border border-stone-200 p-2">
+                        <p className="text-xs font-semibold text-stone-600 mb-1">{label}</p>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <label className="flex flex-col text-xs">Day offset
+                            <input type="number" min="0" aria-label={label + ' day offset'} aria-describedby={chainErrors[idx] ? errorId : undefined}
+                              value={st.dayOffset} onChange={e => updateStep({ dayOffset: Number(e.target.value) })}
+                              className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
+                          </label>
+                          <label className="flex flex-1 min-w-28 flex-col text-xs">Title
+                            <input aria-label={label + ' title'} aria-invalid={Boolean(chainErrors[idx])} aria-describedby={chainErrors[idx] ? errorId : undefined}
+                              placeholder="Step title" value={st.title} onChange={e => updateStep({ title: e.target.value })}
+                              className="w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
+                          </label>
+                          <label className="flex flex-col text-xs">Category
+                            <input aria-label={label + ' category'} maxLength={40} value={st.category}
+                              onChange={e => updateStep({ category: e.target.value })}
+                              className="w-28 px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
+                          </label>
+                          <button type="button" aria-label={'Remove ' + label.toLowerCase()} onClick={() => {
+                            setEditingChain({ ...editingChain, steps: editingChain.steps.filter((_, i) => i !== idx) });
+                            setChainErrors({});
+                          }} className="p-1.5 text-stone-500 hover:text-red-600 cursor-pointer"><X className="w-4 h-4" aria-hidden="true" /></button>
+                        </div>
+                        {chainErrors[idx] && <p id={errorId} className="mt-1 text-xs text-red-800">{chainErrors[idx]}</p>}
                       </div>
-                      {chainErrors[idx] && <p id={errorId} className="mt-1 text-xs text-red-800">{chainErrors[idx]}</p>}
-                    </div>
-                  );
-                })}
-              </div>
-              {chainError && <p role="alert" className="text-sm text-red-800">{chainError}</p>}
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={closeChain} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingChain ? 'Saving chain…' : 'Save Chain'}</button>
-              </div>
+                    );
+                  })}
+                </div>
+                {chainError && <p role="alert" className="text-sm text-red-800">{chainError}</p>}
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={closeChain} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                  <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingChain ? 'Saving chain…' : 'Save Chain'}</button>
+                </div>
               </fieldset>
             </form>
           </div>
