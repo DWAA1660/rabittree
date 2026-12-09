@@ -1757,9 +1757,9 @@ export function DeliveriesPage() {
                                 ? '✕ Denied'
                                 : 'Cancelled';
                     return (
-                      <div key={r.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F5]">
+                      <div key={r.id} className="p-4 min-w-0 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#FAF9F5] [overflow-wrap:anywhere]">
                         <div className="space-y-1.5 min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2 [&>span]:min-w-0 [&>span]:max-w-full">
                             <span className="font-bold text-sm text-[#1C241E]">
                               {r.routeTitle} ({r.routeDepartureDate})
                             </span>
@@ -1778,7 +1778,7 @@ export function DeliveriesPage() {
                               {r.species === 'cavy' ? '🐹' : '🐇'} {r.rabbitSummary || 'Animal'}
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-xs [&>span]:min-w-0 [&>span]:max-w-full">
                             <span className="px-2 py-0.5 rounded-md bg-stone-100 font-semibold text-stone-700">
                               Pickup: {cleanPickup || r.routeOrigin}
                             </span>
@@ -1801,7 +1801,7 @@ export function DeliveriesPage() {
                           <ReservationDecisionTimeline reservationId={r.id} revision={JSON.stringify([r.status, r.workflowStage, r.pickupCity, r.proposedDropoffCity, r.declineReason])} />
                         </div>
                         {r.workflowStage === 'buyer_confirm_dropoff' && (
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 lg:shrink-0">
                             <button
                               type="button"
                               onClick={() => handleReservationStatus(r.id, 'approved', { action: 'approve_dropoff' })}
