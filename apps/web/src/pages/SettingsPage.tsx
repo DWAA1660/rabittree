@@ -88,6 +88,15 @@ export function SettingsPage() {
   const [exportMsg, setExportMsg] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview; stale?: boolean } | null>(null);
+  const backupPicker = useRef<HTMLInputElement>(null);
+  const backupReviewHeading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!backupPreview || backupPreview.stale) return;
+    const heading = backupReviewHeading.current;
+    heading?.scrollIntoView({ block: 'center' });
+    heading?.focus({ preventScroll: true });
+  }, [backupPreview]);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'empty'>('merge');
 
   const dirty = Boolean(form && settings && form.id === settings.id &&
@@ -269,6 +278,13 @@ export function SettingsPage() {
     } finally {
       setBackupBusy(false);
     }
+  }
+
+  function closeBackupPreview() {
+    setBackupPreview(null);
+    const picker = backupPicker.current;
+    picker?.closest('label')?.scrollIntoView({ block: 'center' });
+    picker?.focus({ preventScroll: true });
   }
 
   async function handleRestoreBackup() {
@@ -753,9 +769,9 @@ export function SettingsPage() {
           >
             <Download className="w-3.5 h-3.5" /> Finances CSV
           </button>
-          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer focus-within:ring-2 focus-within:ring-[#1B4332]">
+          <label className="relative inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer focus-within:ring-2 focus-within:ring-[#1B4332]">
             <Upload className="w-3.5 h-3.5" /> Preview a Backup
-            <input type="file" accept=".json,application/json" onChange={handlePreviewBackup} disabled={backupBusy}
+            <input ref={backupPicker} type="file" accept=".json,application/json" onChange={handlePreviewBackup} disabled={backupBusy}
               className="sr-only peer" aria-label="Choose a JSON backup to preview" />
           </label>
         </div>
@@ -770,7 +786,8 @@ export function SettingsPage() {
         {backupError && <p role="alert" className="text-xs text-red-700">{backupError}</p>}
         {backupPreview && (
           <section aria-label="Backup restore preview" className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
-            <h3 className="font-bold break-all">Preview: {backupPreview.file.name}</h3>
+            <h3 ref={backupReviewHeading} tabIndex={-1} className="font-bold">Review backup</h3>
+            <h4 className="[overflow-wrap:anywhere]">Preview: {backupPreview.file.name}</h4>
             <p>No changes have been saved.</p>
             <ul className="grid gap-1 sm:grid-cols-2">
               {Object.entries(backupPreview.summary.incomingCounts).filter(([, count]) => count > 0).map(([section, count]) => (
@@ -806,15 +823,15 @@ export function SettingsPage() {
             <div className="flex flex-wrap gap-2">
               {backupPreview.stale ? (
                 <button type="button" disabled={backupBusy} onClick={() => void previewBackupFile(backupPreview.file, true)}
-                  className="rounded-xl bg-[#1B4332] px-4 py-2 text-white">
+                  className="min-w-0 max-w-full rounded-xl bg-[#1B4332] px-4 py-2 text-white [overflow-wrap:anywhere]">
                   Refresh backup preview
                 </button>
               ) : !backupPreview.summary.alreadyImported && (
-                <button type="button" disabled={backupBusy} onClick={handleRestoreBackup} className="rounded-xl bg-[#1B4332] px-4 py-2 text-white">
+                <button type="button" disabled={backupBusy} onClick={handleRestoreBackup} className="min-w-0 max-w-full rounded-xl bg-[#1B4332] px-4 py-2 text-white [overflow-wrap:anywhere]">
                   Confirm restore
                 </button>
               )}
-              <button type="button" disabled={backupBusy} onClick={() => setBackupPreview(null)} className="rounded-xl border border-stone-300 px-4 py-2">
+              <button type="button" disabled={backupBusy} onClick={closeBackupPreview} className="min-w-0 max-w-full rounded-xl border border-stone-300 px-4 py-2 [overflow-wrap:anywhere]">
                 Close preview
               </button>
             </div>

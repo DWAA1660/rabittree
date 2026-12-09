@@ -1361,9 +1361,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 <Link
                   key={g.rabbitId}
                   to={`/rabbits/${g.rabbitId}`}
-                  className="bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] p-4 flex items-center justify-between"
+                  className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E2D8] bg-white p-4 hover:border-[#1B4332]"
                 >
-                  <div>
+                  <div className="min-w-0 flex-1 basis-32 [overflow-wrap:anywhere]">
                     <div className="font-bold text-sm text-[#1C241E]">{g.rabbitName}</div>
                     <div className="text-xs text-stone-500 mt-0.5">
                       {g.legs} Leg{g.legs > 1 ? 's' : ''} • {g.seniorLegs} Senior • {g.uniqueJudges} Judge{g.uniqueJudges > 1 ? 's' : ''}
@@ -1384,7 +1384,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
           )}
 
           <div className="grid lg:grid-cols-3 gap-6">
-            <form onSubmit={handleSubmitResult} aria-label="Show result" aria-busy={resultSaving} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+            <form onSubmit={handleSubmitResult} aria-label="Show result" aria-busy={resultSaving} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit min-w-0">
               {resultNotice && <p role={resultNotice.error ? 'alert' : 'status'} className="text-sm">{resultNotice.message}</p>}
               <fieldset disabled={resultSaving} className="min-w-0 space-y-3">
               <div className="flex items-center justify-between">
@@ -1401,7 +1401,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 required
                 value={form.rabbitId}
                 onChange={(e) => setForm({ ...form, rabbitId: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                className="w-full min-w-0 max-w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
               >
                 {rabbits.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -1501,13 +1501,13 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
               </fieldset>
             </form>
 
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+            <div className="min-w-0 lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
               {data.records.length === 0 ? (
                 <div className="p-10 text-center text-stone-500 text-sm">No show records logged yet.</div>
               ) : (
                 data.records.map((s) => (
-                  <div key={s.id} className="p-4 flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
+                  <div key={s.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+                    <div className="min-w-0 flex-1 basis-32 space-y-1 [overflow-wrap:anywhere]">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-sm text-[#1C241E]">{s.showName}</span>
                         <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
