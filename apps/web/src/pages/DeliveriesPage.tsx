@@ -2,6 +2,7 @@ import { followDialogViewport } from '../lib/dialogViewport';
 import { usePrintPage } from '../lib/printPage';
 import { TransportWorkSummary } from '../components/TransportWorkSummary';
 import { ReservationDecisionTimeline } from '../components/ReservationDecisionTimeline';
+import { RouteHubDialog } from '../components/RouteHubDialog';
 import { groupManagedRoutes, managedRouteGroups, requiresDriverDecision, transportView } from '../lib/transportWorkspace';
 import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
@@ -356,6 +357,7 @@ export function DeliveriesPage() {
 
   // Route Hub Modal (Announcements + Rider Reservations + Individual Messages)
   const [hubData, setHubData] = useState<RouteHubPayload | null>(null);
+  const routeHubOpener = useRef<HTMLElement | null>(null);
   const [hubTab, setHubTab] = useState<'announcements' | 'riders'>('announcements');
   const [routeChatTarget, setRouteChatTarget] = useState<RouteChatTarget | null>(null);
   const [routeChatRead, setRouteChatRead] = useState<RouteChatRead | null>(null);
@@ -937,6 +939,7 @@ export function DeliveriesPage() {
     view: 'announcements' | 'riders' = 'announcements',
     preferred?: { recipientId: string; name: string },
   ) {
+    if (!currentHubRoute.current) routeHubOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const revision = ++hubRevision.current;
     const data = await apiFetch<RouteHubPayload>(`/deliveries/routes/${routeId}/hub`).catch((error: unknown) => {
       if (hubRevision.current === revision) setPageError(error instanceof Error ? error.message : 'Could not open this route.');
@@ -1222,7 +1225,7 @@ export function DeliveriesPage() {
     <div className="space-y-5">
       <header className="transport-heading no-print">
         <div>
-          <h1>Transport</h1>
+          <h1 id="transport-page-heading" tabIndex={-1}>Transport</h1>
           <p>{tab === 'dash' ? 'Review requests and upcoming stops.' : 'Schedule handoffs, plan your own route, or book space with a driver.'}</p>
         </div>
         <div className="transport-actions">
@@ -1579,6 +1582,8 @@ export function DeliveriesPage() {
                         </button>
                       )}
                       <button
+                        type="button"
+                        data-route-hub-return={rt.id}
                         onClick={() => { setHubError(''); void openRouteHub(rt.id, 'riders'); }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F] cursor-pointer"
                       >
@@ -2204,7 +2209,8 @@ export function DeliveriesPage() {
                     <button
                       type="button"
                       onClick={() => setInspectingRoute(rt)}
-                      className="p-4 text-left hover:bg-[#FAFDFB] transition cursor-pointer flex items-center justify-between gap-3"
+                      data-route-hub-return={rt.id}
+                    className="p-4 text-left hover:bg-[#FAFDFB] transition cursor-pointer flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -2635,25 +2641,16 @@ export function DeliveriesPage() {
 
       {/* MODAL: ROUTE HUB (BROADCAST ANNOUNCEMENTS + RESERVATIONS + INDIVIDUAL MESSAGING) */}
       {hubData && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-xl flex flex-col">
-            <div className="px-6 py-4 bg-[#1B4332] text-white rounded-t-2xl flex items-center justify-between">
-              <div>
-                <div className="text-[11px] uppercase tracking-wider text-[#B7E4C7] font-bold">
-                  {hubData.isDriver ? 'Driver view' : 'Rider view'}
-                </div>
-                <h2 className="font-bold text-lg">{hubData.route.title}</h2>
-                <div className="text-xs text-[#D8F3DC]">
-                  {hubData.route.origin} → {hubData.route.destination} • {hubData.route.bookedSpots}/{hubData.route.totalSpots} spaces booked
-                </div>
-              </div>
-              <button type="button" aria-label="Close route hub" onClick={closeRouteHub} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
+        <RouteHubDialog
+          title={hubData.route.title}
+          routeId={hubData.route.id}
+          opener={routeHubOpener.current}
+          mode={hubData.isDriver ? 'Driver view' : 'Rider view'}
+          description={`${hubData.route.origin} → ${hubData.route.destination} · ${hubData.route.bookedSpots}/${hubData.route.totalSpots} spaces booked`}
+          onClose={closeRouteHub}
+        >
             {/* Hub Tabs */}
-            <div className="px-6 pt-3 pb-2 border-b border-stone-200 flex gap-2 bg-stone-50">
+            <div className="px-4 sm:px-6 pt-3 pb-2 border-b border-stone-200 flex flex-wrap gap-2 bg-stone-50">
               <button
                 onClick={() => setHubTab('announcements')}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
@@ -3022,8 +3019,7 @@ export function DeliveriesPage() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
+        </RouteHubDialog>
       )}
 
       {showNewPickup && (

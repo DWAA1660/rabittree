@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { androidSmoke, iosSmoke } from './native-launch-smoke.mjs';
+import { androidSmoke, iosDedicatedSmoke, iosSmoke } from './native-launch-smoke.mjs';
 
 function mock(responses) {
   const calls = [];
@@ -9,9 +9,10 @@ function mock(responses) {
     const key = tool + ' ' + relevant.join(' ');
     calls.push(key);
     assert.ok(Object.hasOwn(responses, key), 'Unexpected command: ' + key);
-    const value = responses[key];
+    const response = responses[key];
+    const value = Array.isArray(response) ? response.shift() : response;
     if (value instanceof Error) throw value;
-    return Array.isArray(value) ? value.shift() : value;
+    return value;
   };
   return { run, calls };
 }
@@ -57,22 +58,140 @@ test('Android crashes or blank WebViews fail, but clean up the fixture app', asy
 });
 
 const uuid = '00000000-0000-0000-0000-000000000001';
+const inventory = 'xcrun listapps ' + uuid;
+const launch = 'xcrun launch ' + uuid + ' com.rabbittree.app';
+const terminate = 'xcrun terminate ' + uuid + ' com.rabbittree.app';
+const uninstall = 'xcrun uninstall ' + uuid + ' com.rabbittree.app';
+const install = 'xcrun install ' + uuid + ' App.app';
+const present = '{ "com.rabbittree.app" = {}; }';
+const noWait = async () => {};
 const ios = {
   'xcrun list devices booted --json': JSON.stringify({ devices: {
     'com.apple.CoreSimulator.SimRuntime.iOS-18-5': [{ udid: uuid, state: 'Booted', isAvailable: true }],
   } }),
-  ['xcrun listapps ' + uuid]: '{}',
+  [inventory]: '{}',
+  'plutil -extract CFBundleIdentifier raw -o - App.app/Info.plist': 'com.rabbittree.app',
+  [install]: '',
+  [launch]: 'com.rabbittree.app: 42',
+  [terminate]: '',
+  [uninstall]: '',
 };
+
 test('iOS requires its launch PID and removes only the simulator fixture app', async () => {
-  const { run, calls } = mock({
-    ...ios,
-    'plutil -extract CFBundleIdentifier raw -o - App.app/Info.plist': 'com.rabbittree.app',
-    ['xcrun install ' + uuid + ' App.app']: '',
-    ['xcrun launch ' + uuid + ' com.rabbittree.app']: 'com.rabbittree.app: 42',
-    ['xcrun uninstall ' + uuid + ' com.rabbittree.app']: '',
-  });
-  const result = await iosSmoke(uuid, 'App.app', run);
+  const { run, calls } = mock(ios);
+  const result = await iosSmoke(uuid, 'App.app', run, noWait);
   assert.equal(result.os, '18.5');
   assert.deepEqual(result.checks, ['installed', 'launched']);
-  assert.equal(calls.at(-1), 'xcrun uninstall ' + uuid + ' com.rabbittree.app');
+  assert.deepEqual(calls.slice(-3), [launch, terminate, uninstall]);
+});
+
+test('iOS publishes a launch confirmation only for a positive process ID', async () => {
+  const steps = [];
+  const { run, calls } = mock({ ...ios, [launch]: 'com.rabbittree.app: 0' });
+  await assert.rejects(iosSmoke(uuid, 'App.app', run, noWait, (message) => steps.push(message)),
+    /returned no RabbitTree process ID/);
+  assert.deepEqual(steps, ['Installing RabbitTree', 'RabbitTree installed; launching', 'RabbitTree fixture cleaned up']);
+  assert.equal(calls.at(-1), uninstall);
+});
+
+test('iOS does not attempt cleanup of an existing app or a different artifact', async () => {
+  const existing = mock({ ...ios, [inventory]: present });
+  await assert.rejects(iosSmoke(uuid, 'App.app', existing.run, noWait), /already installed/);
+  assert.ok(!existing.calls.includes(install) && !existing.calls.includes(uninstall));
+  const wrongArtifact = mock({ ...ios, 'plutil -extract CFBundleIdentifier raw -o - App.app/Info.plist': 'fixture.other.app' });
+  await assert.rejects(iosSmoke(uuid, 'App.app', wrongArtifact.run, noWait), /not the RabbitTree simulator app/);
+  assert.ok(!wrongArtifact.calls.includes(install) && !wrongArtifact.calls.includes(uninstall));
+});
+
+test('iOS preserves the launch error when both bounded cleanup attempts fail', async () => {
+  const simulatorError = Object.assign(new Error('Command failed'), {
+    code: 1, stderr: 'An error was encountered (domain=FBSOpenApplicationServiceErrorDomain, code=4)',
+  });
+  const { run, calls } = mock({ ...ios, [launch]: simulatorError, [inventory]: ['{}', present],
+    [uninstall]: [new Error('first cleanup failure'), new Error('second cleanup failure')],
+  });
+  await assert.rejects(iosSmoke(uuid, 'App.app', run, noWait), error =>
+    error instanceof AggregateError &&
+    /launch failed: FBSOpenApplicationServiceErrorDomain \(4\)/.test(error.message) &&
+    /fixture cleanup failed: second cleanup failure/.test(error.message));
+  assert.equal(calls.filter(key => key === uninstall).length, 2);
+});
+
+test('iOS checks for and removes a partial installation without pretending it launched', async () => {
+  const failedInstall = Object.assign(new Error('fixture install hung'), { killed: true });
+  const { run, calls } = mock({ ...ios, [install]: failedInstall, [inventory]: ['{}', present],
+    [terminate]: new Error('fixture app was not running') });
+  await assert.rejects(iosSmoke(uuid, 'App.app', run, noWait), /install failed: command timed out/);
+  assert.ok(!calls.includes(launch));
+  assert.equal(calls.at(-1), uninstall);
+});
+
+test('iOS accepts definite absence after a cleanup command loses its reply', async () => {
+  const { run, calls } = mock({ ...ios, [inventory]: ['{}', '{}'], [uninstall]: new Error('fixture reply lost') });
+  const result = await iosSmoke(uuid, 'App.app', run, noWait);
+  assert.deepEqual(result.checks, ['installed', 'launched']);
+  assert.equal(calls.filter(key => key === uninstall).length, 1);
+  assert.equal(calls.at(-1), inventory);
+});
+
+test('iOS does not report a pass when both cleanup attempts failed after a valid PID', async () => {
+  const { run } = mock({ ...ios, [inventory]: ['{}', present],
+    [uninstall]: [new Error('fixture cleanup hung'), new Error('fixture cleanup still hung')] });
+  await assert.rejects(iosSmoke(uuid, 'App.app', run, noWait),
+    /launch returned a process ID, but iOS Simulator fixture cleanup failed: fixture cleanup still hung/);
+});
+
+const dedicatedRuntime = 'com.apple.CoreSimulator.SimRuntime.iOS-18-5';
+const freshUdid = '09876543-ABCD-9876-ABCD-1234567890AB';
+function dedicatedSimulator(overrides = {}) {
+  const inventory = { runtimes: [
+    { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-18-4', version: '18.4', isAvailable: true },
+    { identifier: dedicatedRuntime, version: '18.5', isAvailable: true },
+    { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-19-0', version: '19.0', isAvailable: false },
+    { identifier: 'com.apple.CoreSimulator.SimRuntime.watchOS-26-0', version: '26.0', isAvailable: true },
+  ] };
+  return mock({
+    'xcrun list runtimes --json': JSON.stringify(inventory),
+    ['xcrun create RabbitTree CI ' + process.pid + ' com.apple.CoreSimulator.SimDeviceType.iPhone-16 ' + dedicatedRuntime]: freshUdid,
+    ['xcrun bootstatus ' + freshUdid + ' -b']: 'Finished',
+    ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: 'com.apple.Preferences: 123',
+    ['xcrun shutdown ' + freshUdid]: '',
+    ['xcrun delete ' + freshUdid]: '',
+    ...overrides,
+  });
+}
+
+test('CI launches a system app before RabbitTree and deletes only its fresh simulator', async () => {
+  const { run, calls } = dedicatedSimulator();
+  const result = await iosDedicatedSmoke('/test/App.app', run, async (udid, path) => {
+    assert.equal(udid, freshUdid);
+    assert.equal(path, '/test/App.app');
+    assert.equal(calls.at(-1), 'xcrun launch ' + freshUdid + ' com.apple.Preferences');
+    return { platform: 'ios-simulator', checks: ['installed', 'launched'] };
+  });
+  assert.deepEqual(result.checks, ['installed', 'launched']);
+  assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
+});
+
+test('a system app timeout skips the RabbitTree check and still disposes the fresh simulator', async () => {
+  const { run, calls } = dedicatedSimulator({
+    ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: Object.assign(new Error('timeout'), { killed: true }),
+    ['xcrun shutdown ' + freshUdid]: new Error('already shut down'),
+  });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched before readiness')),
+    /system app readiness \(Settings\) failed: command timed out/);
+  assert.equal(calls.at(-1), 'xcrun delete ' + freshUdid);
+});
+
+test('a missing system app PID is not counted as readiness', async () => {
+  const { run, calls } = dedicatedSimulator({ ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: '' });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched before readiness')),
+    /Settings did not report a Simulator process ID/);
+  assert.equal(calls.at(-1), 'xcrun delete ' + freshUdid);
+});
+
+test('a failure to delete the CI simulator cannot hide the original RabbitTree error', async () => {
+  const { run } = dedicatedSimulator({ ['xcrun delete ' + freshUdid]: new Error('simulator stuck') });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => { throw new Error('RabbitTree launch failed'); }),
+    /RabbitTree launch failed; iOS Simulator fixture deletion failed: simulator stuck/);
 });

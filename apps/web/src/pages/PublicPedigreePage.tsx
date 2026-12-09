@@ -80,7 +80,7 @@ function PublicPedigreeContent({ shareToken }: { shareToken?: string }) {
     const privateInfo = result.info;
     return (
       <div className="min-h-screen bg-[#F6F5F0] flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] max-w-md w-full p-8 text-center space-y-4 shadow-xs">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] max-w-md w-full p-8 text-center space-y-4 shadow-xs [overflow-wrap:anywhere]">
           <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
@@ -91,7 +91,7 @@ function PublicPedigreeContent({ shareToken }: { shareToken?: string }) {
           {privateInfo.rabbitry?.slug && (
             <Link
               to={`/r/${privateInfo.rabbitry.slug}`}
-              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F]"
+              className="inline-flex max-w-full items-center justify-center px-4 py-2.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold hover:bg-[#2D6A4F]"
             >
               Visit {privateInfo.rabbitry.name} to Request Pedigree
             </Link>
