@@ -641,6 +641,7 @@ export function createPublicRouter(db: DB): Router {
 
   // RFC 5545 iCalendar (.ics) subscription feed for Apple / Google / Outlook Calendar sync
   router.get('/calendar/:token.ics', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const settings = db
       .prepare('SELECT * FROM rabbitry_settings WHERE calendar_token = ?')
       .get(req.params.token) as any;
