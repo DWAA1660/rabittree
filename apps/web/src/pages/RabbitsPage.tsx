@@ -79,8 +79,59 @@ function ParentChoice({ label, value, choices, onChange }: {
   </div>;
 }
 
+function newAnimalDefaults(species: Species, prefix: string, breederName: string) {
+  return ({
+    species,
+    prefix: prefix,
+    name: '',
+    breederName: breederName,
+    tattoo: '',
+    registrationNumber: '',
+    gcNumber: '',
+    sex: 'doe' as 'buck' | 'doe' | 'unknown',
+    breed: species === 'cavy' ? 'American' : 'Holland Lop',
+    variety: '',
+    genotype: '',
+    dob: '',
+    cage: '',
+    weightLbs: '',
+    weightOz: '',
+    status: 'active' as Rabbit['status'],
+    sireId: '',
+    damId: '',
+    isPedigreePublic: true,
+    notes: '',
+  });
+}
+
+type NewAnimalDraft = ReturnType<typeof newAnimalDefaults>;
+
+function readNewAnimalDraft(key: string): NewAnimalDraft | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== 'object') return null;
+    const candidate = saved as Record<string, unknown>;
+    if (candidate.species !== 'rabbit' && candidate.species !== 'cavy') return null;
+    if (!['buck', 'doe', 'unknown'].includes(String(candidate.sex))) return null;
+    if (!['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(String(candidate.status))) return null;
+    const template = newAnimalDefaults(candidate.species, '', '');
+    const keys = Object.keys(template) as (keyof NewAnimalDraft)[];
+    if (keys.some((key) => typeof candidate[key] !== typeof template[key])) return null;
+    return Object.fromEntries(keys.map((key) => [key, candidate[key]])) as NewAnimalDraft;
+  } catch {
+    return null;
+  }
+}
+
 export function RabbitsPage() {
-  const { settings, user } = useAuth();
+  const { user } = useAuth();
+  return user ? <AccountRabbitsPage key={user.id} accountId={user.id} /> : null;
+}
+
+function AccountRabbitsPage({ accountId }: { accountId: string }) {
+  const { settings } = useAuth();
   const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
   const [tattooSaveError, setTattooSaveError] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
@@ -103,12 +154,12 @@ export function RabbitsPage() {
   const requestedStatus = searchParams.get('status');
   const status = requestedStatus && ['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(requestedStatus) ? requestedStatus : 'all';
   const includeExternal = searchParams.get('includeExternal') === 'true';
-  const sortPreferenceKey = `rabbittree:herd-sort:${user?.id || 'local'}`;
+  const sortPreferenceKey = `rabbittree:herd-sort:${accountId}`;
   const urlSort = searchParams.get('sort');
   const sort = isHerdSort(urlSort) ? urlSort : readHerdSort(sortPreferenceKey);
   const requestSequence = useRef(0);
   const restoredHistoryKey = useRef<string | null>(null);
-  const scrollKey = `rabbittree:herd-scroll:${user?.id || 'local'}:${location.key}`;
+  const scrollKey = `rabbittree:herd-scroll:${accountId}:${location.key}`;
 
   function updateParam(key: string, value: string) {
     const next = new URLSearchParams(searchParams);
@@ -140,29 +191,68 @@ export function RabbitsPage() {
   const [copiedTransferId, setCopiedTransferId] = useState<string | null>(null);
   const [genotypeError, setGenotypeError] = useState('');
 
-  // New animal form state
-  const [form, setForm] = useState({
-    species: defaultSpecies as Species,
-    prefix: settings?.prefix || '',
-    name: '',
-    breederName: settings?.name || '',
-    tattoo: '',
-    registrationNumber: '',
-    gcNumber: '',
-    sex: 'doe' as 'buck' | 'doe' | 'unknown',
-    breed: defaultSpecies === 'cavy' ? 'American' : 'Holland Lop',
-    variety: '',
-    genotype: '',
-    dob: '',
-    cage: '',
-    weightLbs: '',
-    weightOz: '',
-    status: 'active' as Rabbit['status'],
-    sireId: '',
-    damId: '',
-    isPedigreePublic: true,
-    notes: '',
-  });
+  const freshForm = (species = defaultSpecies) => newAnimalDefaults(species, settings?.prefix || '', settings?.name || '');
+  const draftKey = `rabbittree:herd-create-draft:v1:${accountId}`;
+  const [form, setForm] = useState(() => freshForm());
+  const [formBaseline, setFormBaseline] = useState(() => JSON.stringify(freshForm()));
+  const [pendingDraft, setPendingDraft] = useState(() => readNewAnimalDraft(draftKey));
+  const [draftStorageFailed, setDraftStorageFailed] = useState(false);
+  const lastWrittenDraft = useRef<string | null>(null);
+  const serialized = JSON.stringify(form);
+  const formDirty = serialized !== formBaseline;
+
+  useEffect(() => {
+    if (!showNew || pendingDraft) return;
+    try {
+      if (formDirty) {
+        localStorage.setItem(draftKey, serialized);
+        lastWrittenDraft.current = serialized;
+      } else if (lastWrittenDraft.current) {
+        // If every edit was undone, remove only the draft this form wrote.
+        if (localStorage.getItem(draftKey) === lastWrittenDraft.current) localStorage.removeItem(draftKey);
+        lastWrittenDraft.current = null;
+      }
+      setDraftStorageFailed(false);
+    } catch {
+      setDraftStorageFailed(true);
+    }
+  }, [draftKey, showNew, pendingDraft, formDirty, serialized]);
+
+  function closeAnimalForm() {
+    setShowNew(false);
+    if (searchParams.has('new')) updateParam('new', '');
+  }
+
+  function restartAnimalForm(species = defaultSpecies) {
+    const next = freshForm(species);
+    setForm(next);
+    setFormBaseline(JSON.stringify(next));
+    setTattooSaveError('');
+    setGenotypeError('');
+  }
+
+  function clearAnimalDraft() {
+    try {
+      localStorage.removeItem(draftKey);
+      lastWrittenDraft.current = null;
+      setDraftStorageFailed(false);
+      setPendingDraft(null);
+      restartAnimalForm(form.species);
+      return true;
+    } catch {
+      setDraftStorageFailed(true);
+      return false;
+    }
+  }
+
+  function restoreAnimalDraft() {
+    if (!pendingDraft) return;
+    const draft = pendingDraft;
+    const baseline = freshForm(draft.species);
+    setForm(draft);
+    setFormBaseline(JSON.stringify(baseline));
+    setPendingDraft(null);
+  }
 
   async function load() {
     const generation = ++requestSequence.current;
@@ -273,25 +363,8 @@ export function RabbitsPage() {
     });
     if (!saved) return;
 
-    setShowNew(false);
-    if (searchParams.has('new')) updateParam('new', '');
-    setForm((f) => ({
-      ...f,
-      name: '',
-      tattoo: '',
-      registrationNumber: '',
-      gcNumber: '',
-      variety: '',
-      genotype: '',
-      dob: '',
-      cage: '',
-      weightLbs: '',
-      weightOz: '',
-      status: 'active',
-      sireId: '',
-      damId: '',
-      notes: '',
-    }));
+    clearAnimalDraft();
+    closeAnimalForm();
     load();
   }
 
@@ -320,16 +393,8 @@ export function RabbitsPage() {
   const does = eligibleParents.filter((r) => r.sex === 'doe');
 
   function openAddModal(species: Species) {
-    setGenotypeError('');
-    setForm((f) => ({
-      ...f,
-      species,
-      sireId: f.species === species ? f.sireId : '',
-      damId: f.species === species ? f.damId : '',
-      breed: species === 'cavy' ? 'American' : 'Holland Lop',
-      variety: '',
-      genotype: '',
-    }));
+    restartAnimalForm(species);
+    setPendingDraft(readNewAnimalDraft(draftKey));
     setShowNew(true);
   }
 
@@ -851,13 +916,23 @@ export function RabbitsPage() {
                 Add New {form.species === 'cavy' ? 'Cavy (Guinea Pig)' : 'Rabbit'}
               </h2>
               <button
-                onClick={() => { setShowNew(false); if (searchParams.has('new')) updateParam('new', ''); }}
+                onClick={closeAnimalForm}
+                aria-label={formDirty ? 'Close and keep animal draft' : 'Close new animal form'}
                 className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="p-6 space-y-4">
+            {draftStorageFailed && <p role="alert" className="px-6 pt-3 text-sm text-red-700">This browser could not update the saved draft. Keep the form open to avoid losing edits.</p>}
+            {pendingDraft ? (
+              <div className="p-6 space-y-3">
+                <p role="status" className="text-sm font-semibold">You have an unsaved animal draft on this device.</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={restoreAnimalDraft} className="workspace-button workspace-button-primary">Restore draft</button>
+                  <button type="button" onClick={clearAnimalDraft} className="workspace-button">Discard draft</button>
+                </div>
+              </div>
+            ) : <form onSubmit={handleCreate} className="p-6 space-y-4">
               {tattooSaveError && <p role="alert" className="text-sm text-red-700">{tattooSaveError}</p>}
               <div className="grid grid-cols-2 gap-2">
                 {[
@@ -1063,11 +1138,12 @@ export function RabbitsPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => { setShowNew(false); if (searchParams.has('new')) updateParam('new', ''); }}
+                  onClick={closeAnimalForm}
                   className="px-4 py-2 rounded-xl border border-stone-300 text-sm font-medium cursor-pointer"
                 >
-                  Cancel
+                  {formDirty ? 'Keep draft and close' : 'Cancel'}
                 </button>
+                {formDirty && <button type="button" className="workspace-button" onClick={() => { if (clearAnimalDraft()) closeAnimalForm(); }}>Discard draft</button>}
                 <button
                   type="submit"
                   className={`px-5 py-2 rounded-xl text-white text-sm font-semibold cursor-pointer ${
@@ -1079,7 +1155,7 @@ export function RabbitsPage() {
                   {form.species === 'cavy' ? 'Save Cavy' : 'Save Rabbit'}
                 </button>
               </div>
-            </form>
+            </form>}
           </div>
         </div>
       )}
