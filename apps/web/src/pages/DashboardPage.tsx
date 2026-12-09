@@ -76,7 +76,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     let minuteTimer: number | undefined;
-    let nativeHandle: Promise<PluginListenerHandle> | undefined;
+    let nativeHandle: PluginListenerHandle | undefined;
     let disposed = false;
 
     function syncClock() {
@@ -97,7 +97,6 @@ export function DashboardPage() {
       nativeHandle = Capacitor.addListener?.('App', 'appStateChange', (state) => {
         if (state?.isActive) syncClock();
       });
-      void nativeHandle?.catch(() => {});
     }
 
     return () => {
@@ -106,7 +105,7 @@ export function DashboardPage() {
       document.removeEventListener('visibilitychange', syncClock);
       window.removeEventListener('focus', syncClock);
       window.removeEventListener('pageshow', syncClock);
-      if (nativeHandle) void nativeHandle.then((handle) => handle.remove()).catch(() => {});
+      if (nativeHandle) void nativeHandle.remove().catch(() => {});
     };
   }, []);
 
