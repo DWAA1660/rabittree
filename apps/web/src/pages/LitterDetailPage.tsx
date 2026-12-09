@@ -1227,9 +1227,9 @@ export function LitterDetailPage() {
       {showEditLitter && litterForm && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Edit Litter {litter.code}</h3>
-              <button onClick={() => setShowEditLitter(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+            <div className="flex min-w-0 items-start justify-between gap-2">
+              <h3 className="min-w-0 font-bold text-base [overflow-wrap:anywhere]">Edit Litter {litter.code}</h3>
+              <button type="button" aria-label="Close Edit Litter" onClick={() => setShowEditLitter(false)} className="shrink-0 p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={saveEditLitter} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
