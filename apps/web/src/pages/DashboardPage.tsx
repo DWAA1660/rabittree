@@ -1,5 +1,6 @@
 import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useState } from 'react';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle, ArrowRight, ArrowUpRight, Award, Baby, CalendarDays,
@@ -53,40 +54,101 @@ function shortDate(date: string) {
 
 export function DashboardPage() {
   const { settings } = useAuth();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [overview, setOverview] = useState<{ key: string; data?: DashboardData; error?: string; loading: boolean } | null>(null);
+  const [, refreshClock] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const [taskError, setTaskError] = useState('');
   const [pendingTask, setPendingTask] = useState<string | null>(null);
   const [completingTask, setCompletingTask] = useState<Task | null>(null);
   const now = new Date();
-  const today = localDateKey(now, settings?.timeZone ?? undefined);
+  const timeZone = settings?.timeZone ?? undefined;
+  const today = localDateKey(now, timeZone);
+  const overviewKey = JSON.stringify([today, timeZone]);
+  const data = overview?.key === overviewKey ? overview.data : undefined;
+  const loading = overview?.key === overviewKey ? overview.loading : true;
+  const error = taskError || (overview?.key === overviewKey ? overview.error : '');
   const terms = getSpeciesTerms(settings?.speciesMode);
 
-  async function load() {
-    setError('');
-    try {
-      setData(await apiFetch<DashboardData>('/dashboard', { headers: { 'X-RabbitTree-Local-Date': localDateKey(undefined, settings?.timeZone ?? undefined) } }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load your overview.');
-    } finally {
-      setLoading(false);
-    }
+  function refreshOverview() {
+    setTaskError('');
+    setRefresh((value) => value + 1);
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    let minuteTimer: number | undefined;
+    let nativeHandle: Promise<PluginListenerHandle> | undefined;
+    let disposed = false;
+
+    function syncClock() {
+      if (disposed) return;
+      window.clearTimeout(minuteTimer);
+      if (document.hidden) return;
+      refreshClock((value) => value + 1);
+      // Modern workspace time zones roll over on a minute boundary. Realign
+      // from the wall clock every tick instead of counting elapsed callbacks.
+      minuteTimer = window.setTimeout(syncClock, 60_000 - (Date.now() % 60_000));
+    }
+
+    syncClock();
+    document.addEventListener('visibilitychange', syncClock);
+    window.addEventListener('focus', syncClock);
+    window.addEventListener('pageshow', syncClock);
+    if (Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('App')) {
+      nativeHandle = Capacitor.addListener?.('App', 'appStateChange', (state) => {
+        if (state?.isActive) syncClock();
+      });
+      void nativeHandle?.catch(() => {});
+    }
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(minuteTimer);
+      document.removeEventListener('visibilitychange', syncClock);
+      window.removeEventListener('focus', syncClock);
+      window.removeEventListener('pageshow', syncClock);
+      if (nativeHandle) void nativeHandle.then((handle) => handle.remove()).catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    const request = new AbortController();
+    setOverview((previous) => ({
+      key: overviewKey,
+      data: previous?.key === overviewKey ? previous.data : undefined,
+      loading: true,
+    }));
+    // The API reads the header; the query also separates the existing offline
+    // response cache by day so yesterday's KPIs cannot be reused as today's.
+    void apiFetch<DashboardData>(`/dashboard?day=${encodeURIComponent(today)}`, {
+      headers: { 'X-RabbitTree-Local-Date': today },
+      signal: request.signal,
+    }).then((data) => {
+      if (!request.signal.aborted) setOverview({ key: overviewKey, data, loading: false });
+    }).catch((error: unknown) => {
+      if (!request.signal.aborted) {
+        setOverview((previous) => ({
+          key: overviewKey,
+          data: previous?.key === overviewKey ? previous.data : undefined,
+          error: error instanceof Error ? error.message : 'Could not load your overview.',
+          loading: false,
+        }));
+      }
+    });
+    return () => request.abort();
+  }, [overviewKey, today, refresh]);
 
   async function completeTask(task: Task) {
     if (getTaskCompletionKind(task) !== null) {
       setCompletingTask(task);
       return;
     }
-    setError('');
+    setTaskError('');
     setPendingTask(task.id);
     try {
       await apiFetch(`/tasks/${task.id}`, { method: 'PUT', body: JSON.stringify({ status: 'completed' }) });
-      await load();
+      refreshOverview();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not complete this task.');
+      setTaskError(err instanceof Error ? err.message : 'Could not complete this task.');
     } finally {
       setPendingTask(null);
     }
@@ -107,7 +169,7 @@ export function DashboardPage() {
       <div className="overview-heading">
         <h1 className="overview-title">{terms.programLabel} overview</h1>
         <time dateTime={today} className="overview-date">
-          <CalendarDays size={16} /> {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: settings?.timeZone ?? undefined })}
+          <CalendarDays size={16} /> {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone })}
         </time>
       </div>
 
@@ -125,7 +187,7 @@ export function DashboardPage() {
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 text-red-900 px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2" role="alert">
           {error}
-          <button type="button" className="workspace-button" onClick={() => void load()}>Refresh overview</button>
+          <button type="button" className="workspace-button" onClick={refreshOverview}>Refresh overview</button>
         </div>
       )}
       {loading && <p className="py-6 text-sm text-stone-600" role="status">Loading your overview…</p>}
@@ -245,7 +307,7 @@ export function DashboardPage() {
           onClose={() => setCompletingTask(null)}
           onCompleted={() => {
             setCompletingTask(null);
-            void load();
+            refreshOverview();
           }}
         />
       )}
