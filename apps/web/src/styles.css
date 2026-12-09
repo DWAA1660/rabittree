@@ -151,10 +151,15 @@ body { background: var(--paper); color: var(--ink); }
   padding: 5px 8px max(6px, env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line);
   box-shadow: 0 -3px 24px #173b2e0a;
 }
-.workspace-mobile-nav > * { display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 51px; font-size: .67rem; font-weight: 700; color: var(--muted); cursor: pointer; }
-.workspace-mobile-nav span { display: grid; place-items: center; width: 46px; height: 27px; border-radius: 20px; }
+.workspace-mobile-nav > * {
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 27px 1fr;
+  place-items: center; gap: 2px; min-width: 0; min-height: 51px; padding: 3px 2px;
+  font-size: .67rem; font-weight: 700; color: var(--muted); cursor: pointer;
+}
+.workspace-mobile-nav-icon { display: grid; place-items: center; width: min(46px, 100%); height: 27px; border-radius: 20px; }
+.workspace-mobile-nav-caption { min-width: 0; max-width: 100%; text-align: center; line-height: 1.12; overflow-wrap: anywhere; }
 .workspace-mobile-nav [aria-current="page"] { color: var(--forest-dark); }
-.workspace-mobile-nav [aria-current="page"] span { background: var(--lime); }
+.workspace-mobile-nav [aria-current="page"] .workspace-mobile-nav-icon { background: var(--lime); }
 .workspace-skip { position: fixed; z-index: 60; top: 6px; left: 6px; transform: translateY(-200%); padding: 10px 14px; border-radius: 8px; background: var(--surface); }
 .workspace-skip:focus { transform: none; }
 .workspace-menu, .workspace-help { position: fixed; inset: 0 0 0 auto; width: min(374px, 100%); max-width: none; height: 100dvh; max-height: none; }
@@ -182,8 +187,11 @@ body { background: var(--paper); color: var(--ink); }
 @media (width < 1024px) {
   /* Treat the sticky header and Quick navigation as outside the scrollable focus area. */
   html:has(.workspace-mobile-nav) {
-    scroll-padding-block: calc(72px + env(safe-area-inset-top, 0px)) calc(80px + env(safe-area-inset-bottom, 0px));
+    /* The measured border box already includes the bottom safe area. */
+    --workspace-mobile-nav-clearance: calc(var(--workspace-mobile-nav-height, calc(72px + env(safe-area-inset-bottom, 0px))) + 8px);
+    scroll-padding-block: calc(72px + env(safe-area-inset-top, 0px)) var(--workspace-mobile-nav-clearance);
   }
+  .workspace-content { padding-bottom: max(88px, var(--workspace-mobile-nav-clearance, 88px)); }
 }
 @media (min-width: 1024px) {
   .workspace-sidebar { display: flex; }
