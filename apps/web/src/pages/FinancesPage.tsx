@@ -15,6 +15,8 @@ import {
 import { apiFetch } from '../lib/api';
 import { ledgerAmountInput, parseLedgerAmount } from '../lib/ledgerAmount';
 import { useAuth } from '../context/AuthContext';
+import { BreederProfitabilityReport } from '../components/BreederProfitabilityReport';
+import type { ProfitabilityPeriod } from '../lib/breederProfitability';
 import { filterLedgerRows, ledgerCsv, ledgerTotals, NO_LEDGER_FILTERS, type LedgerFilters } from '../lib/ledgerReport';
 
 type LedgerTransaction = Transaction & {
@@ -84,6 +86,7 @@ export function FinancesPage() {
   const { settings } = useAuth();
   const { hash } = useLocation();
   const [tab, setTab] = useState<'ledger' | 'roi' | 'contacts'>('ledger');
+  const [profitabilityPeriod, setProfitabilityPeriod] = useState<ProfitabilityPeriod>({ start: '', end: '' });
   const ledgerPanel = usePanel<LedgerTransaction[]>('/finances/transactions', []);
   const roiPanel = usePanel<FinanceSummary | null>('/finances/summary', null);
   const contactsPanel = usePanel<Contact[]>('/contacts', []);
@@ -305,19 +308,19 @@ export function FinancesPage() {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Income</div>
-            <div className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1 truncate">
+            <div className="text-base sm:text-xl lg:text-2xl font-bold tabular-nums text-emerald-700 mt-1 [overflow-wrap:anywhere]">
               {formatCurrency(summary.incomeCents, settings?.currency)}
             </div>
           </div>
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Total Expenses</div>
-            <div className="text-xl sm:text-2xl font-bold text-red-600 mt-1 truncate">
+            <div className="text-base sm:text-xl lg:text-2xl font-bold tabular-nums text-red-600 mt-1 [overflow-wrap:anywhere]">
               {formatCurrency(summary.expenseCents, settings?.currency)}
             </div>
           </div>
           <div className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-[#E5E2D8] p-3.5 sm:p-4 min-w-0">
             <div className="text-[11px] sm:text-xs font-semibold uppercase text-stone-500 truncate">Net Profit</div>
-            <div className={`text-xl sm:text-2xl font-bold mt-1 truncate ${summary.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+            <div className={`text-base sm:text-xl lg:text-2xl font-bold tabular-nums mt-1 [overflow-wrap:anywhere] ${summary.netCents >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
               {formatCurrency(summary.netCents, settings?.currency)}
             </div>
           </div>
@@ -528,10 +531,10 @@ export function FinancesPage() {
             {exportStatus && <p role="status" className="px-4 py-2 text-sm text-stone-700">{exportStatus}</p>}
             {!ledgerPanel.loading && !ledgerPanel.error && !visibleTransactions.length && !dateRangeInvalid && <p className="px-4 py-3 text-sm text-stone-600">No ledger entries match the current filters.</p>}
             {visibleTransactions.map((t) => (
-              <div id={`expense-${t.id}`} key={t.id} className="p-4 flex items-start justify-between gap-3 target:bg-stone-100">
+              <div id={`expense-${t.id}`} key={t.id} className="p-4 grid min-w-0 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,auto)] md:items-start md:gap-3 target:bg-stone-100">
                 <div className="min-w-0">
-                  <div className="font-semibold text-sm text-[#1C241E]">{t.description || t.category}</div>
-                  <div className="text-xs text-stone-500 flex flex-wrap gap-2 mt-0.5">
+                  <div className="font-semibold text-sm text-[#1C241E] [overflow-wrap:anywhere]">{t.description || t.category}</div>
+                  <div className="text-xs text-stone-500 flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 mt-0.5 [&>span]:min-w-0 [&>span]:max-w-full [&>span]:[overflow-wrap:anywhere]">
                     <span>{t.date}</span>
                     <span>• {t.category}</span>
                     {t.rabbitName && <span>• 🐇 {t.rabbitName}</span>}
@@ -554,8 +557,8 @@ export function FinancesPage() {
                     </details>
                   )}
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  <span className={`font-bold text-sm ${t.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className={`min-w-0 flex-1 font-bold tabular-nums text-sm [overflow-wrap:anywhere] ${t.type === 'income' ? 'text-emerald-700' : 'text-red-600'}`}>
                     {t.type === 'income' ? '+' : '-'}
                     {formatCurrency(t.amountCents, settings?.currency)}
                   </span>
@@ -564,7 +567,7 @@ export function FinancesPage() {
                     disabled={txSaving}
                     aria-label="Edit transaction"
                     onClick={() => startEditTx(t)}
-                    className="text-stone-400 hover:text-[#1B4332] cursor-pointer"
+                    className="shrink-0 text-stone-400 hover:text-[#1B4332] cursor-pointer"
                     title="Edit transaction"
                   >
                     <Pencil className="w-4 h-4" />
@@ -575,7 +578,8 @@ export function FinancesPage() {
                       void ledgerPanel.reload();
                       void roiPanel.reload();
                     }}
-                    className="text-stone-300 hover:text-red-500 cursor-pointer"
+                    className="shrink-0 text-stone-300 hover:text-red-500 cursor-pointer"
+                    aria-label="Delete transaction"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -587,7 +591,7 @@ export function FinancesPage() {
       )}
 
       {/* Charts & Per-Breeder ROI Tab */}
-      {tab === 'roi' && <PanelStatus label="charts and breeder ROI" panel={roiPanel} />}
+      {tab === 'roi' && <PanelStatus label="monthly cash-flow chart" panel={roiPanel} />}
       {tab === 'roi' && summary && (
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
@@ -642,42 +646,34 @@ export function FinancesPage() {
             ) : <p className="mt-4 text-sm text-stone-600">No monthly cash flow to display yet.</p>}
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-            <h2 className="font-bold text-base mb-3">Per-Breeder Profitability Breakdown</h2>
-            {summary.byBreeder.length === 0 ? (
-              <p className="text-sm text-stone-500">Link transactions to rabbits to see breeder ROI here.</p>
-            ) : (
-              <div className="divide-y divide-stone-100">
-                {summary.byBreeder.map((b) => {
-                  const net = b.incomeCents - b.expenseCents;
-                  return (
-                    <div key={b.rabbitId} className="py-3 flex items-center justify-between text-sm">
-                      <Link to={`/rabbits/${b.rabbitId}`} className="font-semibold text-[#1B4332] hover:underline">
-                        {b.rabbitName} {b.tattoo ? `(${b.tattoo})` : ''}
-                      </Link>
-                      <div className="flex gap-4 text-xs">
-                        <span className="text-emerald-700">+{formatCurrency(b.incomeCents, settings?.currency)}</span>
-                        <span className="text-red-600">-{formatCurrency(b.expenseCents, settings?.currency)}</span>
-                        <span className={`font-bold ${net >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                          Net: {formatCurrency(net, settings?.currency)}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
+      )}
+      {tab === 'roi' && (
+        <>
+          <PanelStatus label="ledger rows for profitability" panel={ledgerPanel} />
+          <BreederProfitabilityReport
+            transactions={transactions}
+            currency={currency}
+            period={profitabilityPeriod}
+            setPeriod={setProfitabilityPeriod}
+            available={transactions.length > 0 || (!ledgerPanel.loading && !ledgerPanel.error)}
+            openLedger={() => {
+              setLedgerFilters({ ...NO_LEDGER_FILTERS, ...profitabilityPeriod });
+              setExportError('');
+              setExportStatus('');
+              setTab('ledger');
+            }}
+          />
+        </>
       )}
 
       {/* Contacts CRM Tab */}
       {tab === 'contacts' && (
         <div className="grid lg:grid-cols-3 gap-6">
-          <form onSubmit={handleAddContact} aria-label="Contact details" className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+          <form onSubmit={handleAddContact} aria-label="Contact details" className="min-w-0 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
             {contactSaveError && <p role="alert" className="text-sm text-rose-800">{contactSaveError}</p>}
             {contactSaving && <p role="status" className="text-sm text-stone-600">Saving contact…</p>}
-            <fieldset disabled={contactSaving} className="space-y-3">
+            <fieldset disabled={contactSaving} className="min-w-0 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
                 <Users className="w-4 h-4 text-[#1B4332]" /> {editingContactId ? 'Edit Contact' : 'Add Contact'}
@@ -703,7 +699,7 @@ export function FinancesPage() {
               onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 [&>*]:min-w-0">
               <input
                 placeholder="Rabbitry / Business"
                 value={contactForm.rabbitryName}
@@ -729,7 +725,7 @@ export function FinancesPage() {
               onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 [&>*]:min-w-0">
               <input
                 placeholder="Phone"
                 value={contactForm.phone}
@@ -808,13 +804,13 @@ export function FinancesPage() {
               <PanelStatus label="contacts" panel={contactsPanel} />
             </div>
             {visibleContacts.map((c) => (
-              <article key={c.id} aria-label={c.name} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-1.5">
-                <div className="flex items-start justify-between">
-                  <div>
+              <article key={c.id} aria-label={c.name} className="min-w-0 bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-1.5 [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                  <div className="min-w-0 flex-1 basis-28">
                     <div className="font-bold text-sm text-[#1C241E]">{c.name}</div>
                     {c.rabbitryName && <div className="text-xs text-stone-500">{c.rabbitryName}</div>}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
                     <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                       {c.contactType}
                     </span>
@@ -829,6 +825,7 @@ export function FinancesPage() {
                         void ledgerPanel.reload();
                       }}
                       className="p-1 text-stone-300 hover:text-red-500 cursor-pointer"
+                      aria-label="Delete contact"
                       title="Delete contact"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

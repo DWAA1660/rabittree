@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -80,6 +80,52 @@ interface PublicRabbitryPayload {
   }>;
 }
 
+function ProfileDialog({ labelId, onClose, opener, wide, children }: {
+  labelId: string;
+  onClose: () => void;
+  opener: HTMLElement | null;
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-profile-dialog-focus]')?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={labelId}
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onKeyDown={event => {
+        if (event.key !== 'Tab') return;
+        const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), a[href]'
+        )).filter(element => element.getClientRects().length > 0);
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (!first || !last) return;
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }}
+      className={`m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-xl backdrop:bg-black/50 sm:p-6 ${wide ? 'max-w-lg' : 'max-w-md'}`}
+    >
+      <div className="space-y-4">{children}</div>
+    </dialog>
+  );
+}
+
 export function PublicRabbitryPage() {
   const { slug, rtNumber } = useParams();
   return <PublicRabbitryContent key={rtNumber ? `rt:${rtNumber}` : `r:${slug}`} slug={slug} rtNumber={rtNumber} />;
@@ -87,6 +133,12 @@ export function PublicRabbitryPage() {
 
 function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: string }) {
   const { user } = useAuth();
+  const messageTitleId = useId();
+  const qrTitleId = useId();
+  const messageOpener = useRef<HTMLElement | null>(null);
+  const qrOpener = useRef<HTMLElement | null>(null);
+  const profileMessageButton = useRef<HTMLButtonElement | null>(null);
+
   const [data, setData] = useState<PublicRabbitryPayload | null>(null);
   const [activeTab, setActiveTab] = useState<'sales' | 'posts'>('sales');
   const [routesModalRabbit, setRoutesModalRabbit] = useState<PublicForSaleRabbit | null>(null);
@@ -150,7 +202,8 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
     setFollowersCount(res.followersCount);
   }
 
-  function openMessageModal(prefill?: string, rabbit?: PublicForSaleRabbit | null) {
+  function openMessageModal(opener: HTMLElement | null, prefill?: string, rabbit?: PublicForSaleRabbit | null) {
+    messageOpener.current = opener;
     if (sendLock.current) return;
     if (uncertainInquiry) {
       setShowMessageModal(true);
@@ -308,7 +361,7 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowQrModal(true)}
+                  onClick={event => { qrOpener.current = event.currentTarget; setShowQrModal(true); }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700 cursor-pointer"
                   title="Show scannable RabbitTree QR code"
                 >
@@ -344,7 +397,9 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                       </button>
                     )}
                     <button
-                      onClick={() => openMessageModal()}
+                      type="button"
+                      ref={profileMessageButton}
+                      onClick={event => openMessageModal(event.currentTarget)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer shadow-xs"
                     >
                       <MessageSquare className="w-3.5 h-3.5" /> Message Rabbitry
@@ -436,7 +491,8 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                 </p>
                 {!isOwner && (
                   <button
-                    onClick={() => openMessageModal(`Hi ${rabbitry.name}, I'd love to ask about upcoming litters or your waitlist!`)}
+                    type="button"
+                    onClick={event => openMessageModal(event.currentTarget, `Hi ${rabbitry.name}, I'd love to ask about upcoming litters or your waitlist!`)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" /> Send Waitlist Inquiry
@@ -510,8 +566,9 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                         {r.isPedigreePublic === false ? (
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={event =>
                               openMessageModal(
+                                event.currentTarget,
                                 `Hi ${rabbitry.name}, could you share the pedigree for ${r.prefix ? `${r.prefix} ` : ''}${r.name}?`,
                                 r
                               )
@@ -531,8 +588,9 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                         {!isOwner && (
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={event =>
                               openMessageModal(
+                                event.currentTarget,
                                 `Hi ${rabbitry.name}, I'm interested in ${r.prefix ? `${r.prefix} ` : ''}${r.name} (${r.breed}). Is this rabbit still available?`,
                                 r
                               )
@@ -590,8 +648,7 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
 
       {/* MESSAGE PUBLIC PROFILE MODAL (Works for both Signed-In Breeders & Guests!) */}
       {showMessageModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+        <ProfileDialog labelId={messageTitleId} opener={messageOpener.current} onClose={dismissMessage}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-full bg-[#EDF6F0] overflow-hidden flex items-center justify-center shrink-0">
@@ -602,13 +659,13 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                   )}
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-[#1C241E]">Message {rabbitry.name}</h3>
+                  <h2 id={messageTitleId} className="font-bold text-sm text-[#1C241E] [overflow-wrap:anywhere]">Message {rabbitry.name}</h2>
                   <p className="text-[11px] text-stone-500">
                     {user ? 'Sends directly to their RabbitTree Messages inbox' : 'Delivered directly to the breeder\'s RabbitTree inbox'}
                   </p>
                 </div>
               </div>
-              <button onClick={dismissMessage} disabled={sendingMsg} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <button type="button" aria-label="Close message" onClick={dismissMessage} disabled={sendingMsg} className="shrink-0 p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -655,8 +712,10 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                 {(!user || isOwner) && (
                   <>
                     <div>
-                      <label className="block text-xs font-semibold text-stone-700 mb-1">Your Name *</label>
+                      <label htmlFor={`${messageTitleId}-name`} className="block text-xs font-semibold text-stone-700 mb-1">Your Name *</label>
                       <input
+                        id={`${messageTitleId}-name`}
+                        data-profile-dialog-focus
                         required
                         aria-label="Your name"
                         maxLength={120}
@@ -667,10 +726,11 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                         className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 gap-2.5 min-[380px]:grid-cols-2">
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">Email</label>
+                        <label htmlFor={`${messageTitleId}-email`} className="block text-xs font-semibold text-stone-700 mb-1">Email</label>
                         <input
+                          id={`${messageTitleId}-email`}
                           type="email"
                           aria-label="Email"
                           maxLength={160}
@@ -682,8 +742,9 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">Phone</label>
+                        <label htmlFor={`${messageTitleId}-phone`} className="block text-xs font-semibold text-stone-700 mb-1">Phone</label>
                         <input
+                          id={`${messageTitleId}-phone`}
                           aria-label="Phone"
                           maxLength={40}
                           readOnly={sendingMsg || uncertainInquiry}
@@ -698,8 +759,10 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Message *</label>
+                  <label htmlFor={`${messageTitleId}-body`} className="block text-xs font-semibold text-stone-700 mb-1">Message *</label>
                   <textarea
+                    id={`${messageTitleId}-body`}
+                    data-profile-dialog-focus={user && !isOwner ? "" : undefined}
                     required
                     rows={4}
                     aria-label="Message"
@@ -738,8 +801,7 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
                 </div>
               </form>
             )}
-          </div>
-        </div>
+        </ProfileDialog>
       )}
 
       {/* Available Delivery Routes Modal */}
@@ -759,6 +821,7 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
           onClose={() => setRoutesModalRabbit(null)}
           onMessageSeller={() =>
             openMessageModal(
+              profileMessageButton.current,
               `Hi ${rabbitry.name}, I saw ${routesModalRabbit.prefix ? `${routesModalRabbit.prefix} ` : ''}${routesModalRabbit.name} has delivery routes available — could we coordinate transport?`
             )
           }
@@ -766,16 +829,17 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
       )}
       {/* QR Code Share Modal */}
       {showQrModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-xl space-y-4">
+        <ProfileDialog labelId={qrTitleId} opener={qrOpener.current} onClose={() => setShowQrModal(false)} wide>
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-2">
-                <QrCode className="w-5 h-5 text-[#1B4332]" /> {rabbitry.name} — RabbitTree QR
+              <h2 id={qrTitleId} className="min-w-0 font-bold text-base text-[#1C241E] [overflow-wrap:anywhere]">
+                <QrCode aria-hidden="true" className="mr-1 inline-block w-5 h-5 text-[#1B4332]" /> {rabbitry.name} — RabbitTree QR
               </h2>
               <button
                 type="button"
+                aria-label="Close QR code"
+                data-profile-dialog-focus
                 onClick={() => setShowQrModal(false)}
-                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+                className="shrink-0 p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -790,8 +854,7 @@ function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: s
               location={rabbitry.location}
               compact
             />
-          </div>
-        </div>
+        </ProfileDialog>
       )}
     </div>
   );
