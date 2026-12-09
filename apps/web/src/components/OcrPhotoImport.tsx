@@ -1135,9 +1135,9 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
       {tattooConfirmationDialog}
       {importedBanner && (
         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-semibold">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-            <span>
+          <div className="flex min-w-0 max-w-full items-start gap-2 font-semibold">
+            <CheckCircle2 aria-hidden="true" className="mt-0.5 w-5 h-5 shrink-0 text-emerald-600" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
               Imported <strong>{importedBanner.name}</strong> + {importedBanner.ancestors} pedigree ancestor
               {importedBanner.ancestors === 1 ? '' : 's'}! Ready for your next file or photo.
             </span>
