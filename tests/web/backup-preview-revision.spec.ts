@@ -25,7 +25,9 @@ test('a change in another tab requires reviewing a new backup preview before res
 
   const otherTab = await context.newPage();
   try {
-    await otherTab.goto('/rabbits');
+    // Keep this same-origin second tab on a public resource so its app bootstrap
+    // does not rotate the shared fixture token before the concurrent write.
+    await otherTab.goto('/api/v1/healthcheck');
     // Simulate saving a note about this same record in a second authenticated tab.
     const result = await otherTab.evaluate(async ({ id, token }) => {
       const response = await fetch(`/api/v1/rabbits/${id}`, {
@@ -39,7 +41,12 @@ test('a change in another tab requires reviewing a new backup preview before res
     await otherTab.close();
   }
 
-  await page.getByRole('button', { name: 'Confirm restore' }).click();
+  const [staleResponse] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/import/json' && response.request().method() === 'POST'),
+    page.getByRole('button', { name: 'Confirm restore' }).click(),
+  ]);
+  expect(staleResponse.status()).toBe(409);
+  expect(await staleResponse.json()).toMatchObject({ code: 'STALE_BACKUP_PREVIEW' });
   await expect(page.getByRole('alert').filter({ hasText: 'workspace changed since' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm restore' })).toHaveCount(0);
   const before = await (await request.get('/api/v1/rabbits', { headers })).json();
