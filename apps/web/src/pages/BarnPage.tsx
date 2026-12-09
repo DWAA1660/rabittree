@@ -1,9 +1,11 @@
 import { cageSanitation, DEFAULT_SANITATION_INTERVAL_DAYS, localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Box,
+  ChevronDown,
+  ChevronRight,
   Grid,
   Minus,
   Package,
@@ -34,8 +36,39 @@ const CAGE_TYPE_LABELS: Record<CageType, string> = {
   conditioning: 'Show Conditioning',
 };
 
+function readCollapsedSections(key: string | null): Set<string> {
+  if (!key) return new Set();
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((section): section is string => typeof section === 'string') : []);
+  } catch { return new Set(); }
+}
+
+function cageSearchKey(text: string) {
+  return text.trim().normalize('NFKC').toLocaleLowerCase();
+}
+
 export function BarnPage() {
-  const { settings } = useAuth();
+  const { settings, user } = useAuth();
+  const sectionBaseId = useId();
+  const collapsedKey = user ? `rabbittree:barn-collapsed:v1:${user.id}` : null;
+  const [sectionPreferences, setSectionPreferences] = useState(() => ({
+    key: collapsedKey, names: readCollapsedSections(collapsedKey),
+  }));
+  const collapsedSections = sectionPreferences.key === collapsedKey
+    ? sectionPreferences.names : readCollapsedSections(collapsedKey);
+  const [cageSearch, setCageSearch] = useState('');
+
+  function toggleSection(section: string) {
+    const next = new Set(collapsedSections);
+    if (next.has(section)) next.delete(section);
+    else next.add(section);
+    setSectionPreferences({ key: collapsedKey, names: next });
+    if (collapsedKey) {
+      try { localStorage.setItem(collapsedKey, JSON.stringify([...next])); }
+      catch { /* The preference still works for this session. */ }
+    }
+  }
   const [tab, setTab] = useState<'cages' | 'inventory'>('cages');
   const [cages, setCages] = useState<BarnCage[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -305,14 +338,19 @@ export function BarnPage() {
   }
 
   // Group cages by section
+  const cageQuery = cageSearchKey(cageSearch);
+  const sectionLabel = (cage: BarnCage) => cage.section || 'Main Barn';
   const visibleCages = cages.filter((c) => {
     const { status } = cageSanitation(c.lastSanitizedAt, c.sanitationIntervalDays, today);
-    return cleaningFilter === 'all' || status === cleaningFilter;
+    if (cleaningFilter !== 'all' && status !== cleaningFilter) return false;
+    return !cageQuery || [sectionLabel(c), c.code, ...(c.occupants || []).flatMap((o) => [o.name, o.tattoo])]
+      .some((value) => value && cageSearchKey(value).includes(cageQuery));
   });
+  const selectableCages = visibleCages.filter((cage) => !collapsedSections.has(sectionLabel(cage)));
   const reviewCages = cages.filter((c) => selectedCages.includes(c.id));
   const sections = new Map<string, BarnCage[]>();
   for (const c of visibleCages) {
-    const key = c.section || 'Main Barn';
+    const key = sectionLabel(c);
     const list = sections.get(key) ?? [];
     list.push(c);
     sections.set(key, list);
@@ -394,6 +432,11 @@ export function BarnPage() {
           {cages.length > 0 && (
             <div className="space-y-3 rounded-xl border border-stone-300 bg-white p-3">
               <div className="flex flex-wrap items-end gap-3">
+                <label className="flex min-w-0 flex-col gap-1 text-sm font-medium">Search cages
+                  <input type="search" placeholder="Section, cage code, or occupant" value={cageSearch}
+                    onChange={(event) => setCageSearch(event.target.value)} className="min-w-0 rounded border border-stone-300 p-2" />
+                </label>
+                {cageSearch && <button type="button" className="btn-secondary" onClick={() => setCageSearch('')}>Clear cage search</button>}
                 <label className="flex flex-col gap-1 text-sm font-medium">Cleaning status
                   <select className="rounded border border-stone-300 p-2" value={cleaningFilter}
                     onChange={(e) => { setCleaningFilter(e.target.value); setReviewingCleaning(false); setSelectedCages([]); }}>
@@ -404,9 +447,9 @@ export function BarnPage() {
                     <option value="upcoming">Upcoming</option>
                   </select>
                 </label>
-                <button type="button" className="btn-secondary" disabled={savingCleaning || visibleCages.length === 0}
-                  onClick={() => setSelectedCages((current) => current.length ? [] : visibleCages.slice(0, 200).map((cage) => cage.id))}>
-                  {selectedCages.length ? 'Clear cleaning selection' : visibleCages.length > 200 ? 'Select first 200 visible cages' : 'Select visible cages'}
+                <button type="button" className="btn-secondary" disabled={savingCleaning || (!selectedCages.length && selectableCages.length === 0)}
+                  onClick={() => setSelectedCages((current) => current.length ? [] : selectableCages.slice(0, 200).map((cage) => cage.id))}>
+                  {selectedCages.length ? 'Clear cleaning selection' : selectableCages.length > 200 ? 'Select first 200 visible cages' : 'Select visible cages'}
                 </button>
                 <button type="button" className="btn-primary" disabled={savingCleaning || reviewCages.length === 0} onClick={() => setReviewingCleaning(true)}>
                   Review cleaning ({reviewCages.length})
@@ -433,10 +476,23 @@ export function BarnPage() {
               No cages mapped yet. Click <strong>+ Add Cage</strong> to map your barn rows and automatically track rabbit occupancy!
             </div>
           ) : (
-            visibleCages.length === 0 ? <p>No cages match this cleaning status.</p> : Array.from(sections.entries()).map(([sectionName, list]) => (
+            visibleCages.length === 0 ? <p role="status">{cageQuery ? 'No cages match this search and cleaning status.' : 'No cages match this cleaning status.'}</p>
+              : Array.from(sections.entries()).map(([sectionName, list], index) => {
+                const expanded = !collapsedSections.has(sectionName);
+                const contentsId = `${sectionBaseId}-${index}`;
+                return (
               <section key={sectionName} className="space-y-3">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-stone-500">{sectionName}</h2>
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <h2 className="text-sm font-bold tracking-wide text-stone-700">
+                  <button type="button" aria-expanded={expanded} aria-controls={contentsId}
+                    onClick={() => toggleSection(sectionName)}
+                    className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left hover:bg-stone-100">
+                    {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                    <span className="break-words">{sectionName}</span>
+                    <span className="font-normal text-stone-600">({list.length})</span>
+                  </button>
+                </h2>
+                <div id={contentsId} hidden={!expanded}>
+                {expanded && <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {list.map((c) => {
                     const occupants = c.occupants || [];
                     const isEmpty = occupants.length === 0;
@@ -446,7 +502,7 @@ export function BarnPage() {
                     return (
                       <div
                         key={c.id}
-                        className={`bg-white rounded-2xl border p-4 space-y-3 ${
+                        className={`min-w-0 bg-white rounded-2xl border p-4 space-y-3 ${
                           c.status === 'quarantine'
                             ? 'border-amber-300 bg-amber-50/30'
                             : isEmpty
@@ -455,14 +511,14 @@ export function BarnPage() {
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-extrabold text-base text-[#1C241E]">{c.code}</span>
+                          <div className="min-w-0">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="min-w-0 [overflow-wrap:anywhere] font-mono font-extrabold text-base text-[#1C241E]">{c.code}</span>
                               <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                                 {CAGE_TYPE_LABELS[c.cageType]}
                               </span>
                             </div>
-                            <div className="text-[11px] text-stone-500 mt-0.5">
+                            <div className="text-[11px] text-stone-500 mt-0.5 [overflow-wrap:anywhere]">
                               {c.dimensions || 'Standard'} •{' '}
                               {c.lastSanitizedAt ? (
                                 <span className={needsClean ? 'text-amber-700 font-semibold' : ''}>
@@ -478,7 +534,7 @@ export function BarnPage() {
                               {' · '}Every {c.sanitationIntervalDays ?? DEFAULT_SANITATION_INTERVAL_DAYS} days
                             </p>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
                             <button onClick={() => openEditCage(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit cage">
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -499,18 +555,18 @@ export function BarnPage() {
                               <Link
                                 key={o.id}
                                 to={`/rabbits/${o.id}`}
-                                className="flex items-center justify-between p-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-xs"
+                                className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 p-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-xs"
                               >
-                                <span className="font-bold text-[#1B4332]">
+                                <span className="min-w-0 [overflow-wrap:anywhere] font-bold text-[#1B4332]">
                                   {o.sex === 'buck' ? '♂️' : o.sex === 'doe' ? '♀️' : '🐇'} {o.name}
                                 </span>
-                                <span className="font-mono text-[11px] text-[#2D6A4F]">{o.tattoo || o.breed}</span>
+                                <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-[11px] text-[#2D6A4F]">{o.tattoo || o.breed}</span>
                               </Link>
                             ))}
                           </div>
                         )}
 
-                        {c.notes && <p className="text-[11px] text-stone-500">{c.notes}</p>}
+                        {c.notes && <p className="text-[11px] text-stone-500 [overflow-wrap:anywhere]">{c.notes}</p>}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <label className="flex items-center gap-2 text-xs">
@@ -532,9 +588,11 @@ export function BarnPage() {
                       </div>
                     );
                   })}
+                </div>}
                 </div>
               </section>
-            ))
+                );
+              })
           )}
         </div>
       )}
@@ -588,8 +646,8 @@ export function BarnPage() {
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-1.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                             {item.category}
                           </span>
@@ -599,9 +657,9 @@ export function BarnPage() {
                             </span>
                           )}
                         </div>
-                        <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1">{item.name}</h3>
+                        <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1 [overflow-wrap:anywhere]">{item.name}</h3>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
                         <button onClick={() => openEditInv(item)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit item">
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -654,7 +712,7 @@ export function BarnPage() {
                       <summary className="cursor-pointer text-xs font-semibold">Recent adjustment history</summary>
                       <ol className="mt-2 space-y-2 text-xs">
                         {history.map((entry) => (
-                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2">
+                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2 [overflow-wrap:anywhere]">
                             <span className="font-semibold">{entry.delta > 0 ? '+' : ''}{entry.delta.toLocaleString(undefined, { maximumFractionDigits: 6 })} {entry.unit} · {entry.reason}</span>
                             <br />
                             <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: settings?.timeZone || undefined })}</time>

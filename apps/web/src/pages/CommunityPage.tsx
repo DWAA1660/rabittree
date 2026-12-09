@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ConversationMessageViewport } from '../components/ConversationMessageViewport';
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -1834,7 +1835,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                       </div>
                     )}
 
-                    <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[380px]">
+                    <ConversationMessageViewport key={activePartnerId} messageIds={messages.map((message) => message.id)} label={`Messages with ${activePartner.rabbitryName}`}>
                       {messages.length === 0 ? (
                         <div className="text-center text-xs text-stone-400 py-8">
                           Start the conversation with {activePartner.rabbitryName}!
@@ -1843,9 +1844,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                         messages.map((m) => {
                           const isMe = m.senderUserId === user?.id;
                           return (
-                            <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                            <div key={m.id} data-conversation-message-id={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                               <div
-                                className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm space-y-2 ${
+                                className={`min-w-0 max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm space-y-2 ${
                                   isMe
                                     ? 'bg-[#1B4332] text-white rounded-br-sm'
                                     : 'bg-stone-100 text-[#1C241E] rounded-bl-sm'
@@ -1899,7 +1900,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                                     </div>
                                   </div>
                                 )}
-                                <div className="whitespace-pre-wrap">{m.body}</div>
+                                <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.body}</div>
                                 <div className={`text-[10px] ${isMe ? 'text-[#B7E4C7]' : 'text-stone-400'}`}>
                                   {timeAgo(m.createdAt)}
                                 </div>
@@ -1908,7 +1909,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           );
                         })
                       )}
-                    </div>
+                    </ConversationMessageViewport>
 
                     {communicationBlocked ? (
                       <p className="border-t border-stone-200 p-3 text-sm text-stone-600">You can view past messages, but sending is unavailable in this conversation.</p>
