@@ -234,6 +234,23 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     breedTag: string;
   } | null>(null);
 
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [confirmDiscardEdit, setConfirmDiscardEdit] = useState(false);
+  const originalEdit = useRef('');
+  const editPending = useRef(false);
+  const editDialog = useRef<HTMLDialogElement>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  const [reactionSaving, setReactionSaving] = useState<Record<string, boolean>>({});
+  const [reactionErrors, setReactionErrors] = useState<Record<string, string>>({});
+  const pendingReactions = useRef(new Set<string>());
+  const editingPostId = editingPost?.id;
+  useEffect(() => {
+    const dialog = editDialog.current;
+    if (editingPostId && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [editingPostId]);
+
   // Directory state
   const { value: directory, setValue: setDirectory, phase: directoryPhase, load: requestDirectory } = useCommunityResource<BreederDirectoryItem>();
   const appliedDirectorySearch = useRef('');
@@ -494,12 +511,23 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   }
 
   async function handleLike(postId: string) {
-    const res = await apiFetch<{ liked: boolean; likesCount: number }>(`/community/posts/${postId}/like`, {
-      method: 'POST',
-    });
-    setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, likedByMe: res.liked, likesCount: res.likesCount } : p))
-    );
+    if (pendingReactions.current.has(postId)) return;
+    pendingReactions.current.add(postId);
+    setReactionSaving((current) => ({ ...current, [postId]: true }));
+    setReactionErrors((current) => ({ ...current, [postId]: '' }));
+    try {
+      const result = await apiFetch<{ liked: boolean; likesCount: number }>(`/community/posts/${postId}/like`, { method: 'POST' });
+      setPosts((previous) => previous.map((post) => (
+        post.id === postId ? { ...post, likedByMe: result.liked, likesCount: result.likesCount } : post
+      )));
+    } catch {
+      setReactionErrors((current) => ({ ...current, [postId]: 'Could not confirm the reaction. Check its current state before trying again.' }));
+      // A lost response may still have reached the server; reconcile without sending another toggle.
+      await loadFeed().catch(() => {});
+    } finally {
+      pendingReactions.current.delete(postId);
+      setReactionSaving((current) => ({ ...current, [postId]: false }));
+    }
   }
 
   async function handleAddComment(e: React.FormEvent<HTMLFormElement>, postId: string) {
@@ -541,20 +569,45 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     loadFeed();
   }
 
-  async function handleSaveEditPost(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingPost) return;
-    await apiFetch(`/community/posts/${editingPost.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        postType: editingPost.postType,
-        title: editingPost.title,
-        body: editingPost.body,
-        breedTag: editingPost.breedTag,
-      }),
-    });
+  function openEditPost(post: CommunityPost, trigger: HTMLButtonElement) {
+    const draft = { id: post.id, postType: post.postType, title: post.title, body: post.body, breedTag: post.breedTag };
+    originalEdit.current = JSON.stringify(draft);
+    editTrigger.current = trigger;
+    setEditError('');
+    setConfirmDiscardEdit(false);
+    setEditingPost(draft);
+  }
+
+  function closeEditPost() {
+    editDialog.current?.close();
+    setConfirmDiscardEdit(false);
     setEditingPost(null);
-    loadFeed();
+    if (editTrigger.current?.isConnected) editTrigger.current.focus();
+  }
+
+  function requestEditClose() {
+    if (editPending.current || !editingPost) return;
+    if (JSON.stringify(editingPost) !== originalEdit.current) setConfirmDiscardEdit(true);
+    else closeEditPost();
+  }
+
+  async function handleSaveEditPost(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingPost || editPending.current || confirmDiscardEdit) return;
+    const { id, ...changes } = editingPost;
+    editPending.current = true;
+    setEditSaving(true);
+    setEditError('');
+    try {
+      await apiFetch(`/community/posts/${id}`, { method: 'PUT', body: JSON.stringify(changes) });
+      closeEditPost();
+      void loadFeed().catch(() => {});
+    } catch {
+      setEditError('Could not save this post. Your changes were kept. Try again.');
+    } finally {
+      editPending.current = false;
+      setEditSaving(false);
+    }
   }
 
   async function handleToggleConnect(targetUserId: string) {
@@ -1236,15 +1289,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           ) : (
                             <>
                               <button
-                                onClick={() =>
-                                  setEditingPost({
-                                    id: post.id,
-                                    postType: post.postType,
-                                    title: post.title,
-                                    body: post.body,
-                                    breedTag: post.breedTag,
-                                  })
-                                }
+                                type="button"
+                                aria-label="Edit post"
+                                onClick={(event) => openEditPost(post, event.currentTarget)}
                                 className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer"
                                 title="Edit post"
                               >
@@ -1318,7 +1365,12 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                       {/* Like & Comment Action Bar */}
                       <div className="pt-2 border-t border-stone-100 flex items-center gap-4 text-xs">
                         <button
-                          onClick={() => handleLike(post.id)}
+                          type="button"
+                          aria-label={`Like post, ${post.likesCount} ${post.likesCount === 1 ? 'like' : 'likes'}`}
+                          aria-pressed={Boolean(post.likedByMe)}
+                          aria-disabled={Boolean(reactionSaving[post.id])}
+                          aria-describedby={reactionErrors[post.id] ? `reaction-error-${post.id}` : undefined}
+                          onClick={() => void handleLike(post.id)}
                           className={`inline-flex items-center gap-1.5 font-semibold cursor-pointer ${
                             post.likedByMe ? 'text-rose-600' : 'text-stone-500 hover:text-rose-600'
                           }`}
@@ -1336,6 +1388,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           {post.commentsCount} {post.commentsCount === 1 ? 'Comment' : 'Comments'}
                         </button>
                       </div>
+
+                      {reactionSaving[post.id] && <p role="status" className="text-xs text-stone-600">Updating reaction…</p>}
+                      {reactionErrors[post.id] && <p id={`reaction-error-${post.id}`} role="alert" className="text-xs text-amber-900">{reactionErrors[post.id]}</p>}
 
                       {/* Comments Thread */}
                       {showComments && (
@@ -2043,17 +2098,22 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
 
       {/* EDIT POST MODAL */}
       {editingPost && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-3">
+        <dialog ref={editDialog} aria-labelledby="community-edit-post-title" onCancel={(event) => {
+          event.preventDefault();
+          requestEditClose();
+        }} className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl backdrop:bg-black/50 sm:p-6">
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Edit Post</h3>
-              <button onClick={() => setEditingPost(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <h3 id="community-edit-post-title" className="font-bold text-base">Edit Post</h3>
+              <button type="button" aria-label="Close post editor" disabled={editSaving} onClick={requestEditClose} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveEditPost} className="space-y-3">
+            <form onSubmit={handleSaveEditPost} aria-busy={editSaving} className="space-y-3">
+              <fieldset disabled={editSaving || confirmDiscardEdit} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
                 <select
+                  aria-label="Post type"
                   value={editingPost.postType}
                   onChange={(e) => setEditingPost({ ...editingPost, postType: e.target.value as CommunityPostType })}
                   className="px-3 py-2 rounded-xl border border-stone-300 text-xs bg-white font-semibold"
@@ -2063,6 +2123,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                   ))}
                 </select>
                 <select
+                  aria-label="Breed"
                   value={editingPost.breedTag}
                   onChange={(e) => setEditingPost({ ...editingPost, breedTag: e.target.value })}
                   className="px-3 py-2 rounded-xl border border-stone-300 text-xs bg-white font-semibold"
@@ -2072,6 +2133,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                 </select>
               </div>
               <input
+                aria-label="Headline (optional)"
                 placeholder="Headline (optional)"
                 value={editingPost.title}
                 onChange={(e) => setEditingPost({ ...editingPost, title: e.target.value })}
@@ -2080,17 +2142,31 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
               <textarea
                 rows={4}
                 required
+                aria-label="Post text"
                 value={editingPost.body}
                 onChange={(e) => setEditingPost({ ...editingPost, body: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
-              <div className="flex justify-end gap-2 pt-1">
-                <button type="button" onClick={() => setEditingPost(null)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Post</button>
-              </div>
+              </fieldset>
+              {editError && <p role="alert" className="text-sm text-amber-900">{editError}</p>}
+              {editSaving && <p role="status" className="text-sm text-stone-600">Saving post…</p>}
+              {confirmDiscardEdit ? (
+                <div className="space-y-2 rounded-xl border border-amber-200 p-3">
+                  <p role="status" className="text-sm">Discard unsaved changes to this post?</p>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button type="button" className="workspace-button" onClick={() => setConfirmDiscardEdit(false)}>Keep editing</button>
+                    <button type="button" className="workspace-button" onClick={closeEditPost}>Discard changes</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-end gap-2 pt-1">
+                  <button type="button" disabled={editSaving} onClick={requestEditClose} className="workspace-button">Cancel</button>
+                  <button type="submit" disabled={editSaving} className="workspace-button">{editSaving ? 'Saving…' : 'Save Post'}</button>
+                </div>
+              )}
             </form>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* SELL & TRANSFER PEDIGREE RIGHT FROM MARKETPLACE CHAT */}
