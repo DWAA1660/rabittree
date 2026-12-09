@@ -178,5 +178,5 @@ jobs:
           trap 'rm -rf "$extracted"' EXIT
           ditto -x -k "${artifact[0]}" "$extracted"
           test "$(uname -m)" = x86_64
-          lipo -verify_arch x86_64 "$extracted/App.app/App"
+          xcrun lipo "$extracted/App.app/App" -verify_arch x86_64
           node scripts/native-launch-smoke.mjs ios-ci "$extracted/App.app" | tee -a "$GITHUB_STEP_SUMMARY"
