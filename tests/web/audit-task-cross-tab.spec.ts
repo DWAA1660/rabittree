@@ -26,18 +26,17 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
   const listTask = tasks.getByRole('button', { name: 'Complete Complete from Tasks', exact: true });
   await expect(listTask).toBeVisible();
 
-  let captured: () => void = () => {};
   let release: () => void = () => {};
   let intercepted = false;
-  const snapshot = new Promise<void>(resolve => { captured = resolve; });
+  let snapshotCaptured = false;
   const waitForRelease = new Promise<void>(resolve => { release = resolve; });
-  await page.route('**/api/v1/dashboard?*', async route => {
+  await page.route(url => url.pathname === '/api/v1/dashboard', async route => {
     if (intercepted) { await route.continue(); return; }
     intercepted = true;
     try {
       // Snapshot via the independent API fixture, not the browser request that may be aborted.
       const response = await request.get(route.request().url(), { headers });
-      captured();
+      snapshotCaptured = true;
       await waitForRelease;
       await route.fulfill({ response });
     } catch {
@@ -46,8 +45,13 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
   });
   try {
     await page.bringToFront();
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await snapshot;
+    await page.evaluate(() => {
+      // Headless background windows do not always update Page Visibility when
+      // brought to the front. Simulate the visibility of a returned-to tab.
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect.poll(() => snapshotCaptured, { message: 'capture an intercepted dashboard response' }).toBeTruthy();
     await tasks.bringToFront();
     await listTask.click();
     await expect(listTask).toHaveCount(0);
@@ -63,7 +67,10 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
   await expect(dashboardTask).toHaveCount(0);
 
   await tasks.bringToFront();
-  await tasks.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await tasks.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    window.dispatchEvent(new Event('focus'));
+  });
   await expect(tasks.getByRole('button', { name: 'Complete Complete from Overview', exact: true })).toHaveCount(0);
   await tasks.getByRole('button', { name: /^Completed/ }).click();
   await expect(tasks.getByText('Complete from Tasks', { exact: true })).toBeVisible();
