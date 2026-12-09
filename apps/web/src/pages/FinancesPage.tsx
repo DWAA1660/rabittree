@@ -358,12 +358,12 @@ export function FinancesPage() {
       {/* Ledger Tab */}
       {tab === 'ledger' && (
         <div className="grid lg:grid-cols-3 gap-6">
-          <form onSubmit={handleAddTx} aria-label="Ledger entry" className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+          <form onSubmit={handleAddTx} aria-label="Ledger entry" className="min-w-0 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
             <PanelStatus label="animals for linking" panel={rabbitPanel} />
             <PanelStatus label="contacts for linking" panel={contactsPanel} />
             {txSaveError && <p role="alert" className="text-sm text-rose-800">{txSaveError}</p>}
             {txSaving && <p role="status" className="text-sm text-stone-600">Saving ledger entry…</p>}
-            <fieldset disabled={txSaving} className="space-y-3">
+            <fieldset disabled={txSaving} className="min-w-0 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
                 <DollarSign className="w-4 h-4 text-[#1B4332]" /> {editingTxId ? 'Edit Transaction' : 'Record Transaction'}
@@ -407,7 +407,7 @@ export function FinancesPage() {
                 <option key={c}>{c}</option>
               ))}
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2 [&>input]:min-w-0 [&>input]:w-full">
               <input
                 type="text"
                 required
@@ -430,8 +430,8 @@ export function FinancesPage() {
                 onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}
                 className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
-              <p id="ledger-amount-help" className="col-span-2 text-xs text-stone-600">Use up to 2 decimal places, without thousands separators.</p>
-              {amountError && <p id="ledger-amount-error" role="alert" className="col-span-2 text-xs text-rose-800">{amountError}</p>}
+              <p id="ledger-amount-help" className="col-span-full text-xs text-stone-600">Use up to 2 decimal places, without thousands separators.</p>
+              {amountError && <p id="ledger-amount-error" role="alert" className="col-span-full text-xs text-rose-800">{amountError}</p>}
             </div>
             <input
               placeholder="Description (e.g. 50lb pellets, kit sale)"
