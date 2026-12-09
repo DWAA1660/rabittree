@@ -23,6 +23,17 @@ test('birth counts start blank and an explicitly observed zero remains in histor
   await expect(dead).toHaveValue('');
   await expect(save).toBeDisabled();
 
+  // A regular edit of an unkindled litter must omit blanks, not send empty numeric fields.
+  await page.getByRole('button', { name: 'Edit Litter', exact: true }).click();
+  const saveEdit = page.getByRole('button', { name: 'Save Litter', exact: true });
+  const update = page.waitForRequest((req) => req.method() === 'PUT' && new URL(req.url()).pathname === `/api/v1/litters/${id}`);
+  await saveEdit.click();
+  const submitted = (await update).postDataJSON();
+  expect(submitted).not.toHaveProperty('bornAlive');
+  expect(submitted).not.toHaveProperty('bornDead');
+  await expect(saveEdit).toHaveCount(0);
+  await expect(page.getByText('Counts not recorded', { exact: true })).toBeVisible();
+
   await newBirth.getByLabel('Kindle Date', { exact: true }).fill('2027-05-02');
   await alive.fill('0');
   await expect(save).toBeDisabled();
