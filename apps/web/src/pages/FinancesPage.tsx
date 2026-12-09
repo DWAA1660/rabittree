@@ -13,6 +13,7 @@ import {
   type Transaction,
 } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
+import { ledgerAmountInput, parseLedgerAmount } from '../lib/ledgerAmount';
 import { useAuth } from '../context/AuthContext';
 import { filterLedgerRows, ledgerCsv, ledgerTotals, NO_LEDGER_FILTERS, type LedgerFilters } from '../lib/ledgerReport';
 
@@ -169,7 +170,7 @@ export function FinancesPage() {
     setTxForm({
       type: t.type,
       category: t.category,
-      amountDollars: String(t.amountCents / 100),
+      amountDollars: ledgerAmountInput(t.amountCents),
       date: t.date,
       description: t.description,
       rabbitId: t.rabbitId || '',
@@ -183,9 +184,9 @@ export function FinancesPage() {
     e.preventDefault();
     if (txInFlight.current) return;
     setTxSaveError('');
-    const amountCents = Math.round(Number(txForm.amountDollars) * 100);
-    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
-      setAmountError('Enter an amount of at least 0.01.');
+    const amountCents = parseLedgerAmount(txForm.amountDollars);
+    if (amountCents === null) {
+      setAmountError('Enter a positive amount with at most two decimal places and no thousands separators.');
       return;
     }
     setAmountError('');
@@ -374,17 +375,16 @@ export function FinancesPage() {
             </select>
             <div className="grid grid-cols-2 gap-2">
               <input
-                type="number"
-                step="0.01"
-                min="0.01"
+                type="text"
                 required
+                maxLength={32}
                 placeholder={`Amount (${settings?.currency ?? "USD"})`}
                 aria-label={`Amount (${settings?.currency ?? "USD"})`}
                 aria-invalid={Boolean(amountError)}
-                aria-describedby={amountError ? 'ledger-amount-error' : undefined}
+                aria-describedby={amountError ? 'ledger-amount-help ledger-amount-error' : 'ledger-amount-help'}
                 inputMode="decimal"
                 value={txForm.amountDollars}
-                onInvalid={() => setAmountError('Enter an amount of at least 0.01, with at most two decimal places.')}
+                onInvalid={() => setAmountError('Enter a ledger amount.')}
                 onChange={(e) => { setAmountError(''); setTxForm({ ...txForm, amountDollars: e.target.value }); }}
                 className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
@@ -396,6 +396,7 @@ export function FinancesPage() {
                 onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}
                 className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
+              <p id="ledger-amount-help" className="col-span-2 text-xs text-stone-600">Use up to 2 decimal places, without thousands separators.</p>
               {amountError && <p id="ledger-amount-error" role="alert" className="col-span-2 text-xs text-rose-800">{amountError}</p>}
             </div>
             <input
