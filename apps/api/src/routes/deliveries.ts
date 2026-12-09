@@ -1639,6 +1639,19 @@ export function createDeliveriesRouter(db: DB): Router {
       return;
     }
 
+    const reservationId = typeof b.reservationId === 'string' && b.reservationId ? b.reservationId : null;
+    if (reservationId && (b.pickupType !== 'incoming_pickup' || b.routeId)) {
+      res.status(400).json({ error: 'A rider reservation can only link to an incoming pickup, not to a separate route.' });
+      return;
+    }
+    if (reservationId && !db.prepare(`
+      SELECT id FROM route_reservations WHERE id = ? AND (requester_user_id = ? OR seller_user_id = ?)
+        AND status = 'approved'
+    `).get(reservationId, uid, uid)) {
+      res.status(400).json({ error: 'Choose an approved reservation that belongs to this workspace.' });
+      return;
+    }
+
     let contactName = String(b.contactName || '').trim();
     let contactPhone = String(b.contactPhone || '').trim();
     if (b.contactId) {
@@ -1705,8 +1718,8 @@ export function createDeliveriesRouter(db: DB): Router {
         INSERT INTO pickup_handoffs (
           id, user_id, route_id, rabbit_id, contact_id, contact_name, contact_phone,
           pickup_type, scheduled_date, time_window, location, price_cents, deposit_cents,
-          paid_in_full, pedigree_ready, tattoo_checked, carrier_ready, status, notes, created_at, task_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          paid_in_full, pedigree_ready, tattoo_checked, carrier_ready, status, notes, created_at, task_id, route_reservation_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         uid,
@@ -1728,7 +1741,8 @@ export function createDeliveriesRouter(db: DB): Router {
         b.status || 'scheduled',
         String(b.notes || ''),
         now,
-        taskId
+        taskId,
+        reservationId
       );
 
       // Increment booked_spots on linked route if applicable
@@ -1762,6 +1776,10 @@ export function createDeliveriesRouter(db: DB): Router {
     const nextStatus = completeAndRecordSale ? 'completed' : b.status ?? existing.status;
     const nextType: PickupType = b.pickupType ?? existing.pickup_type;
     const nextRouteId = b.routeId === undefined ? existing.route_id : b.routeId;
+    if (existing.route_reservation_id && (nextType !== 'incoming_pickup' || nextRouteId)) {
+      res.status(409).json({ error: 'This reservation-linked handoff must stay an incoming pickup. Create a separate handoff for another type.' });
+      return;
+    }
     const previousBookedRoute = existing.status !== 'cancelled' ? existing.route_id : null;
     const nextBookedRoute = nextStatus !== 'cancelled' ? nextRouteId : null;
     if (nextBookedRoute && nextBookedRoute !== previousBookedRoute) {
@@ -1909,22 +1927,80 @@ export function createDeliveriesRouter(db: DB): Router {
     res.json({ ...mapPickup(updated), transfer: createdTransfer });
   });
 
-  // Delete pickup
-  router.delete('/deliveries/pickups/:id', (req: AuthRequest, res) => {
-    const handoff = db.prepare('SELECT task_id, route_id, status FROM pickup_handoffs WHERE id = ? AND user_id = ?').get(req.params.id, req.userId);
-    if (!handoff) {
-      res.status(404).json({ error: 'Pickup not found' });
-      return;
-    }
-    db.transaction(() => {
-      db.prepare('DELETE FROM pickup_handoffs WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
-      if (handoff.route_id && handoff.status !== 'cancelled') {
-        db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - 1) WHERE id = ? AND user_id = ?').run(handoff.route_id, req.userId);
+  function handoffRemovalState(id: string, uid: string) {
+    const handoff = db.prepare(`
+      SELECT p.*, r.name AS rabbit_name, r.tattoo AS rabbit_tattoo, rt.title AS route_title
+      FROM pickup_handoffs p
+      LEFT JOIN rabbits r ON r.id = p.rabbit_id AND r.user_id = p.user_id
+      LEFT JOIN delivery_routes rt ON rt.id = p.route_id AND rt.user_id = p.user_id
+      WHERE p.id = ? AND p.user_id = ?
+    `).get(id, uid) as any;
+    if (!handoff) return null;
+    const reservation = handoff.route_reservation_id ? db.prepare(`
+      SELECT rr.id, rr.status, rr.stop_city AS stopCity, rt.title AS routeTitle
+      FROM route_reservations rr JOIN delivery_routes rt ON rt.id = rr.route_id
+      WHERE rr.id = ? AND (rr.requester_user_id = ? OR rr.seller_user_id = ?)
+    `).get(handoff.route_reservation_id, uid, uid) : null;
+    const finished = handoff.status === 'completed' || handoff.status === 'cancelled';
+    const hasRelatedRecords = Boolean(handoff.route_id || handoff.route_reservation_id || handoff.contact_id ||
+      handoff.contact_phone || !['', 'Buyer', 'Seller'].includes(handoff.contact_name) ||
+      handoff.deposit_cents || handoff.paid_in_full);
+    const task = handoff.task_id ? db.prepare('SELECT status FROM tasks WHERE id = ? AND user_id = ?').get(handoff.task_id, uid) : null;
+    const version = createHash('sha256').update(JSON.stringify([handoff, reservation, task])).digest('hex');
+    return { handoff, preview: {
+      handoff: mapPickup(handoff),
+      reservation: reservation ?? null,
+      canCancel: !finished,
+      canDelete: !finished && !hasRelatedRecords,
+      version,
+    } };
+  }
+
+  router.get('/deliveries/pickups/:id/removal-preview', (req: AuthRequest, res) => {
+    const state = handoffRemovalState(String(req.params.id), req.userId!);
+    if (!state) { res.status(404).json({ error: 'Pickup not found' }); return; }
+    res.set('Cache-Control', 'no-store').json(state.preview);
+  });
+
+  router.post('/deliveries/pickups/:id/cancel', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    const outcome = db.transaction(() => {
+      const state = handoffRemovalState(id, uid);
+      if (!state) return 404;
+      if (!state.preview.canCancel || req.body?.version !== state.preview.version) return 409;
+      db.prepare("UPDATE pickup_handoffs SET status = 'cancelled' WHERE id = ? AND user_id = ?").run(id, uid);
+      if (state.handoff.route_id) {
+        db.prepare('UPDATE delivery_routes SET booked_spots = MAX(0, booked_spots - 1) WHERE id = ? AND user_id = ?')
+          .run(state.handoff.route_id, uid);
       }
-      if (handoff.task_id) {
-        db.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ? AND status = 'pending'").run(handoff.task_id, req.userId);
+      if (state.handoff.task_id) {
+        db.prepare("UPDATE tasks SET status = 'skipped' WHERE id = ? AND user_id = ? AND status = 'pending'")
+          .run(state.handoff.task_id, uid);
       }
+      return 200;
     })();
+    if (outcome === 404) { res.status(404).json({ error: 'Pickup not found' }); return; }
+    if (outcome === 409) { res.status(409).json({ error: 'The handoff changed or is already finished. Review it again.' }); return; }
+    res.json({ ok: true });
+  });
+
+  // Older clients may omit a preview, but may never destroy related history.
+  router.delete('/deliveries/pickups/:id', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    const outcome = db.transaction(() => {
+      const state = handoffRemovalState(id, uid);
+      if (!state) return 404;
+      if (!state.preview.canDelete || (req.query.preview !== undefined && req.query.preview !== state.preview.version)) return 409;
+      db.prepare('DELETE FROM pickup_handoffs WHERE id = ? AND user_id = ?').run(id, uid);
+      if (state.handoff.task_id) {
+        db.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ? AND status = 'pending'").run(state.handoff.task_id, uid);
+      }
+      return 200;
+    })();
+    if (outcome === 404) { res.status(404).json({ error: 'Pickup not found' }); return; }
+    if (outcome === 409) { res.status(409).json({ error: 'Review the handoff. Related or finished handoffs must remain in history.' }); return; }
     res.json({ ok: true });
   });
 

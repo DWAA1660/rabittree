@@ -1,3 +1,4 @@
+import { EditAnimalParentChoice } from '../components/EditAnimalParentChoice';
 import { localDateKey } from '@rabbittree/shared';
 import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
@@ -55,6 +56,7 @@ import {
 import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useTattooConfirmation } from '../components/TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
+import { getOfflineQueue, getOfflineSavedWrites, isOfflineQueued, subscribeOfflineQueue } from '../lib/api';
 import { PedigreeCertificate } from '../components/PedigreeCertificate';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RabbitPhotoLog } from '../components/RabbitPhotoLog';
@@ -78,6 +80,12 @@ export function RabbitDetailPage() {
   return <RabbitProfile key={id} id={id} />;
 }
 
+const PROFILE_PHOTO_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+};
+const PROFILE_PHOTO_ACCEPT = [...new Set(Object.values(PROFILE_PHOTO_TYPES))].join(',');
+const PROFILE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+
 function RabbitProfile({ id }: { id?: string }) {
   const navigate = useNavigate();
   const { settings } = useAuth();
@@ -92,7 +100,33 @@ function RabbitProfile({ id }: { id?: string }) {
   const [generations, setGenerations] = useState(4);
   const [tab, setTab] = useState<'overview' | 'pedigree' | 'photos' | 'weights' | 'litters' | 'records'>('overview');
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [pedigreeShareTarget, setPedigreeShareTarget] = useState<{ rabbitId: string; makePublic: boolean } | null>(null);
+  const [pedigreeShareSaving, setPedigreeShareSaving] = useState(false);
+  const [pedigreeShareError, setPedigreeShareError] = useState('');
+  const [pedigreeShareStatus, setPedigreeShareStatus] = useState('');
+  const [pedigreeCopy, setPedigreeCopy] = useState<'idle' | 'copying' | 'copied' | 'manual'>('idle');
+  const pedigreeCopySequence = React.useRef(0);
+  const pedigreeShareRequest = React.useRef<AbortController | null>(null);
+  const pedigreeShareDialog = React.useRef<HTMLDialogElement>(null);
+  const pedigreeShareTrigger = React.useRef<HTMLButtonElement>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [photoUploadError, setPhotoUploadError] = useState('');
+  const [photoPreviewInvalid, setPhotoPreviewInvalid] = useState(false);
+  const [photoProgress, setPhotoProgress] = useState<'idle' | 'uploading' | 'saved'>('idle');
+  const photoRequestRef = useRef<AbortController | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => () => photoRequestRef.current?.abort(), []);
+  useEffect(() => {
+    if (!photoFile) {
+      setPhotoPreview('');
+      return;
+    }
+    const preview = URL.createObjectURL(photoFile);
+    setPhotoPreview(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [photoFile]);
 
   // Weight modal / edit state
   const [weightLbs, setWeightLbs] = useState('');
@@ -108,6 +142,34 @@ function RabbitProfile({ id }: { id?: string }) {
   const [pelletUnit, setPelletUnit] = useState<PelletUnit>('oz');
   const [pelletDate, setPelletDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [pelletNote, setPelletNote] = useState('');
+  const [pelletSaving, setPelletSaving] = useState(false);
+  const [pelletError, setPelletError] = useState('');
+  const [pelletStatus, setPelletStatus] = useState('');
+  const [queuedPellet, setQueuedPellet] = useState<{ id: string; body: string } | null>(null);
+  const pelletWritePending = useRef(false);
+  const pelletProfileMounted = useRef(false);
+  const [pelletToRemove, setPelletToRemove] = useState<PelletLog | null>(null);
+  const [pelletRemoving, setPelletRemoving] = useState(false);
+  const [pelletRemovalError, setPelletRemovalError] = useState('');
+  const pelletRemovePending = useRef(false);
+  const pelletRemoveDialog = useRef<HTMLDialogElement>(null);
+  const pelletForm = useRef<HTMLFormElement>(null);
+  const pelletRemoveTrigger = useRef<HTMLButtonElement | null>(null);
+  const pelletRemoveTitle = React.useId();
+  const pelletPath = `/rabbits/${encodeURIComponent(id || '')}/pellets`;
+  const pelletBody = JSON.stringify({ amount: Number(pelletAmount), unit: pelletUnit, recordedAt: pelletDate, notes: pelletNote });
+  const sameQueuedPellet = queuedPellet?.body === pelletBody;
+
+  useEffect(() => {
+    pelletProfileMounted.current = true;
+    return () => { pelletProfileMounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const dialog = pelletRemoveDialog.current;
+    if (pelletToRemove && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [pelletToRemove]);
 
   // Full Edit Rabbit modal state
   const [allRabbits, setAllRabbits] = useState<Rabbit[]>([]);
@@ -175,13 +237,51 @@ function RabbitProfile({ id }: { id?: string }) {
     return () => requestRef.current?.abort();
   }, [id, generations]);
 
-  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !id) return;
-    const fd = new FormData();
-    fd.append('photo', file);
-    await apiFetch(`/rabbits/${id}/photo`, { method: 'POST', body: fd });
-    load();
+  function chooseProfilePhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || photoRequestRef.current) return;
+    setPhotoProgress('idle');
+    setPhotoUploadError('');
+    const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const expectedType = Object.hasOwn(PROFILE_PHOTO_TYPES, extension) ? PROFILE_PHOTO_TYPES[extension] : '';
+    if (!expectedType || (file.type && file.type !== expectedType)) {
+      setPhotoUploadError('Choose a JPEG, PNG, WebP, or GIF photo.');
+      return;
+    }
+    if (!file.size || file.size > PROFILE_PHOTO_MAX_BYTES) {
+      setPhotoUploadError('Choose a non-empty photo no larger than 8 MB.');
+      return;
+    }
+    setPhotoPreviewInvalid(false);
+    setPhotoFile(file);
+  }
+
+  async function uploadProfilePhoto() {
+    if (!id || !photoFile || !photoPreview || photoPreviewInvalid || photoRequestRef.current) return;
+    const controller = new AbortController();
+    photoRequestRef.current = controller;
+    setPhotoProgress('uploading');
+    setPhotoUploadError('');
+    const form = new FormData();
+    form.append('photo', photoFile);
+    try {
+      const result = await apiFetch<{ photoUrl: string }>(`/rabbits/${encodeURIComponent(id)}/photo`, {
+        method: 'POST', body: form, signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!result?.photoUrl) throw new Error('The server did not confirm a new profile photo.');
+      setData(previous => previous ? { ...previous, rabbit: { ...previous.rabbit, photoUrl: result.photoUrl } } : previous);
+      setPhotoFile(null);
+      setPhotoProgress('saved');
+      void load();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setPhotoProgress('idle');
+      setPhotoUploadError(error instanceof Error ? error.message : 'The photo could not be uploaded.');
+    } finally {
+      if (photoRequestRef.current === controller) photoRequestRef.current = null;
+    }
   }
 
   function openEditRabbitModal() {
@@ -212,7 +312,6 @@ function RabbitProfile({ id }: { id?: string }) {
         r.routeMeetMiles !== null && r.routeMeetMiles !== undefined
           ? String(r.routeMeetMiles)
           : '',
-      isPedigreePublic: r.isPedigreePublic,
       notes: r.notes,
     });
     setEditGenotypeError('');
@@ -266,7 +365,6 @@ function RabbitProfile({ id }: { id?: string }) {
           editForm.routeMeetMiles === '' || editForm.routeMeetMiles === undefined
             ? null
             : Math.max(0, Math.min(2000, Math.round(Number(editForm.routeMeetMiles)))),
-        isPedigreePublic: editForm.isPedigreePublic,
         notes: editForm.notes,
       }),
     })).catch((error: unknown) => {
@@ -337,29 +435,106 @@ function RabbitProfile({ id }: { id?: string }) {
     }
   }
 
+  useEffect(() => {
+    if (!queuedPellet) return;
+    function reconcilePelletWrite() {
+      if (!queuedPellet || !pelletProfileMounted.current) return;
+      const pending = getOfflineQueue().find((write) => write.id === queuedPellet.id);
+      if (pending) {
+        setPelletError(pending.failure ? `${pending.failure} Check this feeding log in the offline outbox before retrying.` : '');
+        setPelletStatus(pending.failure ? '' : 'Feeding log queued on this device. The server has not confirmed it.');
+        return;
+      }
+      setQueuedPellet(null);
+      if (getOfflineSavedWrites().some((write) => write.id === queuedPellet.id)) {
+        if (sameQueuedPellet) {
+          setPelletAmount('');
+          setPelletNote('');
+        }
+        setPelletError('');
+        setPelletStatus('Feeding log saved.');
+        void load();
+      } else {
+        setPelletStatus('');
+        setPelletError('This feeding log is no longer queued. Check the recent log before trying again.');
+      }
+    }
+    const unsubscribe = subscribeOfflineQueue(reconcilePelletWrite);
+    reconcilePelletWrite();
+    return unsubscribe;
+  }, [queuedPellet, sameQueuedPellet]);
+
   async function handleLogPellets(e: React.FormEvent) {
     e.preventDefault();
-    if (!id) return;
-    const amt = Number(pelletAmount);
-    if (!Number.isFinite(amt) || amt <= 0) return;
-    await apiFetch(`/rabbits/${id}/pellets`, {
-      method: 'POST',
-      body: JSON.stringify({
-        amount: amt,
-        unit: pelletUnit,
-        recordedAt: pelletDate,
-        notes: pelletNote,
-      }),
-    });
-    setPelletAmount('');
-    setPelletNote('');
-    load();
+    if (!id || pelletWritePending.current || sameQueuedPellet) return;
+    const amount = Number(pelletAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 5000 || !pelletDate) {
+      setPelletStatus('');
+      setPelletError('Enter a feeding amount above zero and up to 5000, plus the feeding date.');
+      return;
+    }
+    pelletWritePending.current = true;
+    setPelletSaving(true);
+    setPelletError('');
+    setPelletStatus('');
+    try {
+      const result = await apiFetch<PelletLog>(pelletPath, { method: 'POST', body: pelletBody });
+      if (!pelletProfileMounted.current) return;
+      if (isOfflineQueued(result)) {
+        setQueuedPellet({ id: result.id, body: pelletBody });
+        return;
+      }
+      setQueuedPellet(null);
+      setPelletAmount('');
+      setPelletNote('');
+      setPelletStatus('Feeding log saved.');
+      void load();
+    } catch (error) {
+      if (!pelletProfileMounted.current) return;
+      setPelletError(error instanceof Error ? error.message : 'Could not save this feeding log.');
+      const pending = getOfflineQueue().find((write) =>
+        write.method === 'POST' && write.path === pelletPath && write.body === pelletBody,
+      );
+      if (pending) setQueuedPellet({ id: pending.id, body: pelletBody });
+    } finally {
+      pelletWritePending.current = false;
+      if (pelletProfileMounted.current) setPelletSaving(false);
+    }
   }
 
-  async function deletePelletLog(pelletId: string) {
-    if (!id) return;
-    await apiFetch(`/rabbits/${id}/pellets/${pelletId}`, { method: 'DELETE' });
-    load();
+  function cancelPelletRemoval() {
+    if (pelletRemovePending.current) return;
+    pelletRemoveDialog.current?.close();
+    setPelletToRemove(null);
+    pelletRemoveTrigger.current?.focus();
+  }
+
+  async function confirmPelletRemoval() {
+    if (!id || !pelletToRemove || pelletRemovePending.current) return;
+    const selected = pelletToRemove;
+    pelletRemovePending.current = true;
+    setPelletRemoving(true);
+    setPelletRemovalError('');
+    try {
+      // Do not silently replay removal later; require live confirmation.
+      const signal = new AbortController().signal;
+      await apiFetch(`${pelletPath}/${encodeURIComponent(selected.id)}`, { method: 'DELETE', signal });
+      if (!pelletProfileMounted.current) return;
+      setData((previous) => previous ? { ...previous, pelletLogs: previous.pelletLogs?.filter((entry) => entry.id !== selected.id) } : previous);
+      pelletRemovePending.current = false;
+      pelletRemoveDialog.current?.close();
+      setPelletToRemove(null);
+      pelletForm.current?.focus();
+      setPelletStatus('Feeding log removed.');
+      void load();
+    } catch (error) {
+      if (pelletProfileMounted.current) {
+        setPelletRemovalError(error instanceof Error ? error.message : 'Could not remove this feeding log. The entry is still shown.');
+      }
+    } finally {
+      pelletRemovePending.current = false;
+      if (pelletProfileMounted.current) setPelletRemoving(false);
+    }
   }
 
   async function handleAddAncestor(e: React.FormEvent) {
@@ -377,13 +552,72 @@ function RabbitProfile({ id }: { id?: string }) {
     load();
   }
 
-  async function handleTogglePedigreePrivacy() {
-    if (!data) return;
-    await apiFetch(`/rabbits/${data.rabbit.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ isPedigreePublic: !data.rabbit.isPedigreePublic }),
-    });
-    load();
+  useEffect(() => {
+    setPedigreeShareTarget(null);
+    setPedigreeShareSaving(false);
+    setPedigreeShareError('');
+    setPedigreeShareStatus('');
+    setPedigreeCopy('idle');
+    return () => {
+      pedigreeCopySequence.current++;
+      pedigreeShareRequest.current?.abort();
+      pedigreeShareRequest.current = null;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    const dialog = pedigreeShareDialog.current;
+    if (pedigreeShareTarget && dialog && !dialog.open) dialog.showModal();
+  }, [pedigreeShareTarget]);
+
+  function reviewPedigreeSharing() {
+    if (!data || pedigreeShareRequest.current) return;
+    setPedigreeShareError('');
+    setPedigreeShareStatus('');
+    setPedigreeShareTarget({ rabbitId: data.rabbit.id, makePublic: !data.rabbit.isPedigreePublic });
+  }
+
+  function closePedigreeSharingReview() {
+    pedigreeShareDialog.current?.close();
+    setPedigreeShareTarget(null);
+    setPedigreeShareError('');
+    pedigreeShareTrigger.current?.focus();
+  }
+
+  async function savePedigreeSharing() {
+    if (!pedigreeShareTarget || pedigreeShareRequest.current) return;
+    const { rabbitId, makePublic } = pedigreeShareTarget;
+    const request = new AbortController();
+    pedigreeShareRequest.current = request;
+    pedigreeCopySequence.current++;
+    setPedigreeCopy('idle');
+    setPedigreeShareSaving(true);
+    setPedigreeShareError('');
+    try {
+      const updated = await apiFetch<Rabbit>(`/rabbits/${rabbitId}`, {
+        method: 'PUT',
+        // Privacy changes require live confirmation and must not replay later from the outbox.
+        signal: request.signal,
+        body: JSON.stringify({ isPedigreePublic: makePublic }),
+      });
+      if (request.signal.aborted) return;
+      if (updated.id !== rabbitId || updated.isPedigreePublic !== makePublic) {
+        throw new Error('The server did not confirm the requested setting.');
+      }
+      setData((current) => current?.rabbit.id === rabbitId
+        ? { ...current, rabbit: { ...current.rabbit, isPedigreePublic: updated.isPedigreePublic } } : current);
+      closePedigreeSharingReview();
+      setPedigreeShareStatus(makePublic ? 'Public pedigree sharing is on.' : 'Public pedigree sharing is off.');
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setPedigreeShareError(error instanceof Error ? `Could not change sharing: ${error.message}` : 'Could not change sharing. Try again.');
+      }
+    } finally {
+      if (pedigreeShareRequest.current === request) {
+        pedigreeShareRequest.current = null;
+        setPedigreeShareSaving(false);
+      }
+    }
   }
 
   async function handleDelete() {
@@ -403,11 +637,16 @@ function RabbitProfile({ id }: { id?: string }) {
     URL.revokeObjectURL(url);
   }
 
-  function copyShareLink() {
-    if (!pedigree) return;
-    navigator.clipboard.writeText(publicUrl(`/p/${pedigree.shareToken}`));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  async function copyShareLink() {
+    if (!pedigree?.shareToken || !data?.rabbit.isPedigreePublic || pedigreeShareRequest.current) return;
+    const sequence = ++pedigreeCopySequence.current;
+    setPedigreeCopy('copying');
+    try {
+      await navigator.clipboard.writeText(publicUrl(`/p/${pedigree.shareToken}`));
+      if (pedigreeCopySequence.current === sequence) setPedigreeCopy('copied');
+    } catch {
+      if (pedigreeCopySequence.current === sequence) setPedigreeCopy('manual');
+    }
   }
 
   if (!data) {
@@ -430,8 +669,7 @@ function RabbitProfile({ id }: { id?: string }) {
 
   const weightChartData = weights.map((w) => ({
     date: w.recordedAt,
-    lbs: Number((w.weightGrams / 453.59237).toFixed(2)),
-    grams: Math.round(w.weightGrams),
+    grams: w.weightGrams,
   }));
 
   // Compute weight change & growth/loss velocity (oz/day & oz/week)
@@ -511,21 +749,51 @@ function RabbitProfile({ id }: { id?: string }) {
 
       {/* Hero Profile Header */}
       <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col sm:flex-row items-start gap-5">
-        <div className="relative group w-24 h-24 rounded-2xl bg-stone-100 border border-stone-200 overflow-hidden shrink-0 flex items-center justify-center">
-          {rabbit.photoUrl ? (
-            <img src={apiUrl(rabbit.photoUrl)} alt={fullName} className="w-full h-full object-cover" />
-          ) : (
-            <span className="text-4xl">{rabbit.sex === 'buck' ? '♂️' : rabbit.sex === 'doe' ? '♀️' : '🐇'}</span>
+        <div className="w-full max-w-60 shrink-0 space-y-2 sm:w-48">
+          <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-stone-200 bg-stone-100">
+            {rabbit.photoUrl ? (
+              <img src={apiUrl(rabbit.photoUrl)} alt={`Current profile photo of ${fullName}`} className="h-full w-full object-cover" />
+            ) : (
+              <span className="text-4xl">{rabbit.sex === 'buck' ? '♂️' : rabbit.sex === 'doe' ? '♀️' : '🐇'}</span>
+            )}
+          </div>
+          <input ref={photoInputRef} type="file" accept={PROFILE_PHOTO_ACCEPT}
+            aria-label="Choose profile photo file" onChange={chooseProfilePhoto} hidden />
+          <button type="button" className="workspace-button" disabled={photoProgress === 'uploading'}
+            onClick={() => photoInputRef.current?.click()}>
+            <Camera aria-hidden="true" className="h-4 w-4" /> Choose photo
+          </button>
+          <p className="text-xs text-stone-600">JPEG, PNG, WebP, or GIF up to 8 MB.</p>
+          {photoFile && photoPreview && (
+            <div className="space-y-2 rounded-lg border border-stone-200 p-2">
+              {!photoPreviewInvalid && <img key={photoPreview} src={photoPreview} alt="Selected photo preview"
+                className="max-h-28 w-full rounded object-contain" onError={() => {
+                  setPhotoPreviewInvalid(true);
+                  setPhotoUploadError('This file could not be previewed. Choose another photo.');
+                }} />}
+              <p className="break-all text-xs">{photoFile.name}</p>
+              <div className="flex flex-wrap gap-1">
+                <button type="button" className="workspace-button"
+                  disabled={photoPreviewInvalid || photoProgress === 'uploading'}
+                  onClick={() => void uploadProfilePhoto()}>
+                  {photoProgress === 'uploading' ? 'Uploading…' : photoUploadError ? 'Retry upload' : 'Upload photo'}
+                </button>
+                <button type="button" className="workspace-button" disabled={photoProgress === 'uploading'}
+                  onClick={() => { setPhotoFile(null); setPhotoUploadError(''); setPhotoPreviewInvalid(false); }}>
+                  Cancel
+                </button>
+              </div>
+            </div>
           )}
-          <label className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white cursor-pointer">
-            <Camera className="w-5 h-5" />
-            <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
-          </label>
+          {photoUploadError && <p role="alert" className="text-sm text-red-800">{photoUploadError}</p>}
+          <p role="status" className="text-sm text-stone-700">
+            {photoProgress === 'uploading' ? 'Uploading profile photo…' : photoProgress === 'saved' ? 'Profile photo saved.' : ''}
+          </p>
         </div>
 
-        <div className="flex-1 min-w-0">
+        <div className="w-full min-w-0 flex-1 [overflow-wrap:anywhere] sm:w-auto">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold text-[#1C241E]">{fullName}</h1>
+            <h1 className="min-w-0 max-w-full text-2xl font-bold text-[#1C241E]">{fullName}</h1>
             <span
               className={`text-xs font-bold uppercase px-2.5 py-0.5 rounded-full ${
                 rabbit.sex === 'buck'
@@ -800,14 +1068,14 @@ function RabbitProfile({ id }: { id?: string }) {
                     <LineChart data={weightChartData} margin={{ top: 6, right: 12, left: -16, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E5E2D8" />
                       <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                      <YAxis tick={{ fontSize: 10 }} unit=" lb" domain={['auto', 'auto']} />
+                      <YAxis tick={{ fontSize: 10 }} tickFormatter={(value: number) => formatWeight(value, settings?.weightUnit)} domain={['auto', 'auto']} />
                       <Tooltip
-                        formatter={(value: any) => [`${value} lbs`, 'Weight']}
+                        formatter={(value: unknown) => [formatWeight(Number(value), settings?.weightUnit), 'Weight']}
                         contentStyle={{ fontSize: 12, borderRadius: 10 }}
                       />
                       <Line
                         type="monotone"
-                        dataKey="lbs"
+                        dataKey="grams"
                         stroke="#1B4332"
                         strokeWidth={2.5}
                         dot={{ r: 3.5, fill: '#1B4332' }}
@@ -860,7 +1128,7 @@ function RabbitProfile({ id }: { id?: string }) {
             {/* Pellet Intake Tracker Card */}
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
                   <h2 className="font-bold text-base text-[#1C241E]">Pellet Intake</h2>
                   <p className="text-xs text-stone-500">
                     Daily ration target &amp; logged feedings for {rabbit.name}
@@ -926,7 +1194,10 @@ function RabbitProfile({ id }: { id?: string }) {
               </div>
 
               {/* Log Pellet Feeding Form */}
-              <form onSubmit={handleLogPellets} className="space-y-2">
+              <form ref={pelletForm} tabIndex={-1} aria-label="Feeding log form" aria-busy={pelletSaving} onSubmit={handleLogPellets} className="space-y-2">
+                {pelletError && <p role="alert" className="text-sm text-red-800">{pelletError}</p>}
+                {pelletStatus && <p role="status" className="text-sm text-stone-700">{pelletStatus}</p>}
+                {pelletSaving && <p role="status" className="text-sm text-stone-700">Saving feeding log…</p>}
                 <div className="grid grid-cols-12 gap-2">
                   <input
                     type="number"
@@ -934,11 +1205,15 @@ function RabbitProfile({ id }: { id?: string }) {
                     step="0.1"
                     required
                     placeholder="Amount"
+                    aria-label="Feeding amount"
+                    disabled={pelletSaving}
                     value={pelletAmount}
                     onChange={(e) => setPelletAmount(e.target.value)}
                     className="col-span-3 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
                   />
                   <select
+                    aria-label="Feeding unit"
+                    disabled={pelletSaving}
                     value={pelletUnit}
                     onChange={(e) => setPelletUnit(e.target.value as PelletUnit)}
                     className="col-span-3 px-2 py-1.5 rounded-xl border border-stone-300 text-xs bg-white"
@@ -949,24 +1224,47 @@ function RabbitProfile({ id }: { id?: string }) {
                   </select>
                   <input
                     type="date"
+                    aria-label="Feeding date"
+                    disabled={pelletSaving}
                     value={pelletDate}
                     onChange={(e) => setPelletDate(e.target.value)}
                     className="col-span-4 px-2 py-1.5 rounded-xl border border-stone-300 text-xs"
                   />
                   <button
                     type="submit"
+                    disabled={pelletSaving || sameQueuedPellet}
                     className="col-span-2 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
                   >
-                    Log
+                    {pelletSaving ? 'Saving…' : 'Log'}
                   </button>
                 </div>
                 <input
                   placeholder="Optional note (e.g. finished all, left 1/4, switched to 18% protein)..."
+                  aria-label="Feeding note"
+                  disabled={pelletSaving}
                   value={pelletNote}
                   onChange={(e) => setPelletNote(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
                 />
               </form>
+
+              {pelletToRemove && (
+                <dialog ref={pelletRemoveDialog} aria-labelledby={pelletRemoveTitle}
+                  className="m-auto w-11/12 max-w-md space-y-3 rounded-2xl bg-white p-5 backdrop:bg-black/50"
+                  onCancel={(event) => { event.preventDefault(); cancelPelletRemoval(); }}>
+                  <h3 className="font-bold" id={pelletRemoveTitle}>Remove this feeding log?</h3>
+                  <p className="text-sm">Remove {pelletToRemove.amount} {pelletToRemove.unit} recorded on {pelletToRemove.recordedAt}?</p>
+                  <p className="text-sm text-stone-600">The weekly view and recent list update after the server confirms removal.</p>
+                  {pelletRemovalError && <p role="alert" className="text-sm text-red-800">{pelletRemovalError}</p>}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button type="button" autoFocus disabled={pelletRemoving} onClick={cancelPelletRemoval} className="workspace-button">Keep feeding log</button>
+                    <button type="button" disabled={pelletRemoving} onClick={() => void confirmPelletRemoval()}
+                      className="rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                      {pelletRemoving ? 'Removing…' : 'Remove feeding log'}
+                    </button>
+                  </div>
+                </dialog>
+              )}
 
               {/* Recent Pellet Intake Logs */}
               <div className="space-y-1.5 max-h-40 overflow-y-auto pt-1">
@@ -995,7 +1293,12 @@ function RabbitProfile({ id }: { id?: string }) {
                         </div>
                         <button
                           type="button"
-                          onClick={() => deletePelletLog(p.id)}
+                          aria-label={`Remove feeding log: ${p.amount} ${p.unit} on ${p.recordedAt}`}
+                          onClick={(e) => {
+                            pelletRemoveTrigger.current = e.currentTarget;
+                            setPelletRemovalError('');
+                            setPelletToRemove(p);
+                          }}
                           className="p-1 rounded hover:bg-red-50 text-stone-400 hover:text-red-600 cursor-pointer shrink-0"
                           title="Delete entry"
                         >
@@ -1037,25 +1340,22 @@ function RabbitProfile({ id }: { id?: string }) {
               </span>
             </div>
 
+            <div className="space-y-1 text-sm">
+              <p className="font-semibold">
+                {rabbit.isPedigreePublic ? 'Signed-out access: on' : 'Signed-out access: off'}
+              </p>
+              <p className="text-stone-600">
+                {rabbit.isPedigreePublic
+                  ? 'Anyone with the public pedigree link can open it without signing in.'
+                  : 'The owner can still view this pedigree; signed-out visitors cannot open it.'}
+              </p>
+              {pedigreeShareStatus && <p role="status" className="text-[#1B4332]">{pedigreeShareStatus}</p>}
+            </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                onClick={handleTogglePedigreePrivacy}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                  rabbit.isPedigreePublic
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                    : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                }`}
-                title="Toggle whether buyers and public links can view this pedigree"
-              >
-                {rabbit.isPedigreePublic ? (
-                  <>
-                    <Globe className="w-3.5 h-3.5" /> Pedigree: Public
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-3.5 h-3.5" /> Pedigree: Private
-                  </>
-                )}
+              <button type="button" ref={pedigreeShareTrigger} onClick={reviewPedigreeSharing}
+                className="workspace-button min-h-10">
+                {rabbit.isPedigreePublic ? <Lock aria-hidden="true" className="w-3.5 h-3.5" /> : <Globe aria-hidden="true" className="w-3.5 h-3.5" />}
+                {rabbit.isPedigreePublic ? 'Turn off public sharing' : 'Make pedigree public'}
               </button>
               <Link
                 to={`/ocr-import?rabbitId=${rabbit.id}`}
@@ -1063,12 +1363,10 @@ function RabbitProfile({ id }: { id?: string }) {
               >
                 <ScanLine className="w-3.5 h-3.5" /> Scan Pedigree Photo (OCR)
               </Link>
-              {rabbit.isPedigreePublic && (
-                <button
-                  onClick={copyShareLink}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" /> {copied ? 'Link Copied!' : 'Share 8-Gen Link'}
+              {rabbit.isPedigreePublic && pedigree.shareToken && (
+                <button type="button" onClick={() => void copyShareLink()} disabled={pedigreeCopy === 'copying' || pedigreeShareSaving}
+                  className="workspace-button min-h-10">
+                  <Copy aria-hidden="true" className="w-3.5 h-3.5" /> {pedigreeCopy === 'copying' ? 'Copying…' : 'Copy public pedigree link'}
                 </button>
               )}
               <button
@@ -1084,6 +1382,14 @@ function RabbitProfile({ id }: { id?: string }) {
                 <Download className="w-3.5 h-3.5" /> Transfer JSON
               </button>
             </div>
+            {rabbit.isPedigreePublic && pedigree.shareToken && pedigreeCopy === 'copied' && <p role="status" className="text-sm">Public link copied.</p>}
+            {rabbit.isPedigreePublic && pedigree.shareToken && pedigreeCopy === 'manual' && (
+              <div className="min-w-0 w-full space-y-1">
+                <p role="alert" className="text-sm text-stone-700">Could not copy automatically. Select and copy the link below.</p>
+                <input readOnly aria-label="Public pedigree link" value={publicUrl(`/p/${pedigree.shareToken}`)}
+                  onFocus={(event) => event.currentTarget.select()} className="w-full min-w-0 rounded border px-2 py-2 text-xs" />
+              </div>
+            )}
           </div>
 
           <PedigreeCertificate
@@ -1115,14 +1421,14 @@ function RabbitProfile({ id }: { id?: string }) {
               {weightChartData.length === 0 ? (
                 <p className="text-sm text-stone-500 py-8 text-center">No weights logged yet.</p>
               ) : (
-                <div className="h-64">
+                <div className="h-64" aria-hidden="true">
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={weightChartData}>
+                    <LineChart data={weightChartData} accessibilityLayer={false}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
                       <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} unit=" lb" />
-                      <Tooltip />
-                      <Line type="monotone" dataKey="lbs" stroke="#1B4332" strokeWidth={2.5} dot={{ r: 4 }} />
+                      <YAxis tick={{ fontSize: 11 }} width={76} tickFormatter={(value: number) => formatWeight(value, settings?.weightUnit)} />
+                      <Tooltip formatter={(value: unknown) => [formatWeight(Number(value), settings?.weightUnit), 'Weight']} />
+                      <Line type="monotone" dataKey="grams" stroke="#1B4332" strokeWidth={2.5} dot={{ r: 4 }} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -1130,25 +1436,49 @@ function RabbitProfile({ id }: { id?: string }) {
             </div>
 
             {weights.length > 0 && (
-              <div className="bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
-                {weights.map((w) => (
-                  <div key={w.id} className="px-4 py-3 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="font-bold text-[#1C241E]">{formatWeight(w.weightGrams, settings?.weightUnit)}</span>
-                      <span className="text-stone-500 ml-2">{w.recordedAt}</span>
-                      {w.notes && <span className="text-stone-500 ml-2">• {w.notes}</span>}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button onClick={() => startEditWeight(w)} className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer" title="Edit weight">
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button onClick={() => deleteWeight(w.id)} className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer" title="Delete weight">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <section className="min-w-0 rounded-2xl border border-[#E5E2D8] bg-white px-3 py-4 sm:px-5">
+                <table className="w-full table-fixed text-left text-xs">
+                  <caption className="mb-3 text-left">
+                    <span className="block text-base font-bold text-[#1C241E]">Weight measurements</span>
+                    <span className="mt-1 block text-stone-600">The same weigh-ins as the chart, from oldest to newest.</span>
+                  </caption>
+                  <thead>
+                    <tr className="border-b border-stone-200 text-stone-700">
+                      <th scope="col" className="w-[28%] py-2 pr-1">Date</th>
+                      <th scope="col" className="w-[24%] py-2 pr-1">Weight</th>
+                      <th scope="col" className="w-[29%] py-2 pr-1">Notes</th>
+                      <th scope="col" className="w-[19%] py-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100">
+                    {weights.map((w) => (
+                      <tr key={w.id} className="align-top">
+                        <th scope="row" className="break-words py-3 pr-1.5 font-semibold">
+                          <time dateTime={w.recordedAt}>{w.recordedAt}</time>
+                        </th>
+                        <td className="break-words py-3 pr-1.5 font-semibold text-[#1C241E]">
+                          {formatWeight(w.weightGrams, settings?.weightUnit)}
+                        </td>
+                        <td className="break-words py-3 pr-1.5 text-stone-600">{w.notes || '—'}</td>
+                        <td className="py-1.5">
+                          <div className="flex flex-wrap justify-end gap-1">
+                            <button type="button" onClick={() => startEditWeight(w)}
+                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100 focus-visible:outline-2"
+                              title="Edit weight" aria-label={`Edit weight recorded ${w.recordedAt}`}>
+                              <Pencil aria-hidden="true" className="w-3.5 h-3.5" />
+                            </button>
+                            <button type="button" onClick={() => deleteWeight(w.id)}
+                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2"
+                              title="Delete weight" aria-label={`Delete weight recorded ${w.recordedAt}`}>
+                              <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
             )}
           </div>
 
@@ -1339,11 +1669,11 @@ function RabbitProfile({ id }: { id?: string }) {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-xl border border-[#E5E2D8]">
             <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between z-10">
-              <h2 className="font-bold text-lg text-[#1C241E]">Edit {rabbit.name}</h2>
+              <h2 className="min-w-0 font-bold text-lg text-[#1C241E] [overflow-wrap:anywhere]">Edit {rabbit.name}</h2>
               <button
                 type="button"
                 onClick={() => setShowEditRabbit(false)}
-                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+                className="ml-2 shrink-0 p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1543,36 +1873,14 @@ function RabbitProfile({ id }: { id?: string }) {
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Sire (Father)</label>
-                  <select
-                    value={editForm.sireId}
-                    onChange={(e) => setEditForm({ ...editForm, sireId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">— Unknown / Add later on pedigree —</option>
-                    {allRabbits.filter((r) => r.sex === 'buck' && r.id !== rabbit.id).map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.prefix ? `${b.prefix} ` : ''}{b.name} {b.tattoo ? `(${b.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Dam (Mother)</label>
-                  <select
-                    value={editForm.damId}
-                    onChange={(e) => setEditForm({ ...editForm, damId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">— Unknown / Add later on pedigree —</option>
-                    {allRabbits.filter((r) => r.sex === 'doe' && r.id !== rabbit.id).map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.prefix ? `${d.prefix} ` : ''}{d.name} {d.tattoo ? `(${d.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <EditAnimalParentChoice label="Sire (Father)" value={editForm.sireId}
+                  originalId={rabbit.sireId} originalName={rabbit.sireName}
+                  choices={allRabbits.filter((r) => r.id !== rabbit.id && (r.sex === 'buck' || r.id === editForm.sireId || r.id === rabbit.sireId))}
+                  onChange={(sireId) => setEditForm({ ...editForm, sireId })} />
+                <EditAnimalParentChoice label="Dam (Mother)" value={editForm.damId}
+                  originalId={rabbit.damId} originalName={rabbit.damName}
+                  choices={allRabbits.filter((r) => r.id !== rabbit.id && (r.sex === 'doe' || r.id === editForm.damId || r.id === rabbit.damId))}
+                  onChange={(damId) => setEditForm({ ...editForm, damId })} />
               </div>
 
               <div>
@@ -1607,15 +1915,7 @@ function RabbitProfile({ id }: { id?: string }) {
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={Boolean(editForm.isPedigreePublic)}
-                  onChange={(e) => setEditForm({ ...editForm, isPedigreePublic: e.target.checked })}
-                  className="accent-[#1B4332]"
-                />
-                Allow public pedigree sharing (uncheck to keep this rabbit&apos;s pedigree Private)
-              </label>
+              <p className="text-xs text-stone-600">Manage public sharing separately in the Pedigree tab.</p>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -1724,6 +2024,35 @@ function RabbitProfile({ id }: { id?: string }) {
           </div>
         </div>
       )}
+
+      <dialog ref={pedigreeShareDialog} aria-labelledby="pedigree-share-title" aria-describedby="pedigree-share-impact"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!pedigreeShareRequest.current) closePedigreeSharingReview();
+        }}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        {pedigreeShareTarget && (
+          <>
+            <h2 id="pedigree-share-title" className="font-bold text-lg">
+              {pedigreeShareTarget.makePublic ? 'Make this pedigree public?' : 'Turn off public pedigree sharing?'}
+            </h2>
+            <p id="pedigree-share-impact" className="mt-2 text-sm text-stone-700">
+              {pedigreeShareTarget.makePublic
+                ? 'Anyone with the link can see this pedigree without signing in.'
+                : 'Previously shared links will stop opening for signed-out visitors. You can still view the pedigree while signed in.'}
+            </p>
+            {pedigreeShareError && <p role="alert" className="mt-2 text-sm text-red-800">{pedigreeShareError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={pedigreeShareSaving} className="workspace-button min-h-11"
+                onClick={closePedigreeSharingReview}>Cancel</button>
+              <button type="button" disabled={pedigreeShareSaving} className="workspace-button min-h-11"
+                onClick={() => void savePedigreeSharing()}>
+                {pedigreeShareSaving ? 'Saving…' : pedigreeShareTarget.makePublic ? 'Confirm public sharing' : 'Confirm turning off sharing'}
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
 
       {/* Sell & Transfer Pedigree Modal */}
       {showTransferModal && (

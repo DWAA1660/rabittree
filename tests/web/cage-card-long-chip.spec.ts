@@ -1,11 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 test('long cage-card selection label wraps inside its chip and still prints with another selection', async ({ page, request }, info) => {
-  const email = `long-cage-chip-${info.project.name}@example.test`;
+  const runId = randomUUID();
+  const email = `long-cage-chip-${info.project.name}-${runId}@example.test`;
   const password = 'fixture-only-password';
   const long = 'LongAnimalNameWithoutWordBreaks'.repeat(2);
   const registration = await request.post('/api/v1/auth/register', { data: {
-    email, password, ownerName: 'Chip fixture', rabbitryName: 'Chip fixture', seedDemo: false,
+    email, password, ownerName: 'Chip fixture', rabbitryName: `Chip fixture ${runId}`, seedDemo: false,
   } });
   expect(registration.status()).toBe(201);
   const headers = { Authorization: 'Bearer ' + (await registration.json()).token };
@@ -14,7 +16,10 @@ test('long cage-card selection label wraps inside its chip and still prints with
     expect(added.status()).toBe(201);
   }
   await page.addInitScript(() => {
-    window.print = () => { document.documentElement.setAttribute('data-fixture-printed', 'true'); };
+    window.print = () => {
+      const count = document.querySelectorAll('[data-print-sheet] img[src^="data:image/png"]').length;
+      document.documentElement.setAttribute('data-fixture-printed-qr-count', String(count));
+    };
   });
   await page.goto('/auth?mode=login');
   const signIn = page.locator('form');
@@ -44,5 +49,5 @@ test('long cage-card selection label wraps inside its chip and still prints with
   await selection.getByRole('button', { name: 'Short animal', exact: true }).click();
   await expect(page.locator('[data-print-sheet] .cage-card-grid > div')).toHaveCount(2);
   await page.getByRole('button', { name: 'Print 2 Cage Cards', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-fixture-printed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-printed-qr-count', '2');
 });
