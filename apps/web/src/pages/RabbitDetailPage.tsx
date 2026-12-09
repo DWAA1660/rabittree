@@ -93,6 +93,15 @@ export function RabbitDetailPage() {
   const [weightNote, setWeightNote] = useState('');
   const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
 
+  const [weightDeleteTarget, setWeightDeleteTarget] = useState<WeightLog | null>(null);
+  const [weightDeleteError, setWeightDeleteError] = useState('');
+  const [weightDeleting, setWeightDeleting] = useState(false);
+  const [weightDeleteStatus, setWeightDeleteStatus] = useState('');
+  const weightDeleteDialog = React.useRef<HTMLDialogElement>(null);
+  const weightDeleteTrigger = React.useRef<HTMLButtonElement | null>(null);
+  const weightDeleteRequest = React.useRef<AbortController | null>(null);
+  const weightHistoryHeading = React.useRef<HTMLHeadingElement>(null);
+
   // Pellet intake state
   const [pelletTargetOz, setPelletTargetOz] = useState('');
   const [savingPelletTarget, setSavingPelletTarget] = useState(false);
@@ -282,10 +291,73 @@ export function RabbitDetailPage() {
     setWeightNote(w.notes);
   }
 
-  async function deleteWeight(weightId: string) {
-    if (!id) return;
-    await apiFetch(`/rabbits/${id}/weights/${weightId}`, { method: 'DELETE' });
-    load();
+  useEffect(() => {
+    setWeightDeleteTarget(null);
+    setWeightDeleteError('');
+    setWeightDeleteStatus('');
+    setWeightDeleting(false);
+    return () => {
+      weightDeleteRequest.current?.abort();
+      weightDeleteRequest.current = null;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    const dialog = weightDeleteDialog.current;
+    if (weightDeleteTarget && dialog && !dialog.open) dialog.showModal();
+  }, [weightDeleteTarget]);
+
+  function askDeleteWeight(weight: WeightLog, trigger: HTMLButtonElement) {
+    if (weightDeleteRequest.current) return;
+    weightDeleteTrigger.current = trigger;
+    setWeightDeleteError('');
+    setWeightDeleteStatus('');
+    setWeightDeleteTarget(weight);
+  }
+
+  function closeWeightDeletion(restoreFocus: boolean) {
+    weightDeleteDialog.current?.close();
+    setWeightDeleteTarget(null);
+    setWeightDeleteError('');
+    if (restoreFocus) weightDeleteTrigger.current?.focus();
+    else weightHistoryHeading.current?.focus();
+  }
+
+  async function deleteWeight() {
+    if (!id || !weightDeleteTarget || weightDeleteRequest.current) return;
+    const target = weightDeleteTarget;
+    const request = new AbortController();
+    weightDeleteRequest.current = request;
+    setWeightDeleting(true);
+    setWeightDeleteError('');
+    try {
+      await apiFetch(`/rabbits/${id}/weights/${target.id}`, {
+        method: 'DELETE',
+        // Require a live acknowledgement; don't queue this destructive action.
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      setData((current) => current?.rabbit.id === id
+        ? { ...current, weights: current.weights.filter((weight) => weight.id !== target.id) } : current);
+      if (editingWeightId === target.id) {
+        setEditingWeightId(null);
+        setWeightLbs('');
+        setWeightOz('');
+        setWeightNote('');
+        setWeightDate(localDateKey(undefined, settings?.timeZone ?? undefined));
+      }
+      closeWeightDeletion(false);
+      setWeightDeleteStatus('Weight measurement deleted.');
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setWeightDeleteError(error instanceof Error ? `Could not delete the measurement: ${error.message}` : 'Could not delete the measurement. Try again or cancel.');
+      }
+    } finally {
+      if (weightDeleteRequest.current === request) {
+        weightDeleteRequest.current = null;
+        setWeightDeleting(false);
+      }
+    }
   }
 
   async function saveDailyPelletTarget(overrideOz?: number | null) {
@@ -1064,7 +1136,8 @@ export function RabbitDetailPage() {
         <div className="grid lg:grid-cols-3 gap-5">
           <div className="lg:col-span-2 space-y-4">
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-              <h2 className="font-bold text-base mb-4">Weight Growth History</h2>
+              <h2 ref={weightHistoryHeading} tabIndex={-1} className="font-bold text-base mb-4">Weight Growth History</h2>
+              {weightDeleteStatus && <p role="status" className="mb-3 text-sm text-stone-700">{weightDeleteStatus}</p>}
               {weightChartData.length === 0 ? (
                 <p className="text-sm text-stone-500 py-8 text-center">No weights logged yet.</p>
               ) : (
@@ -1114,7 +1187,7 @@ export function RabbitDetailPage() {
                               title="Edit weight" aria-label={`Edit weight recorded ${w.recordedAt}`}>
                               <Pencil aria-hidden="true" className="w-3.5 h-3.5" />
                             </button>
-                            <button type="button" onClick={() => deleteWeight(w.id)}
+                            <button type="button" onClick={(event) => askDeleteWeight(w, event.currentTarget)}
                               className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2"
                               title="Delete weight" aria-label={`Delete weight recorded ${w.recordedAt}`}>
                               <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
@@ -1701,6 +1774,31 @@ export function RabbitDetailPage() {
           </div>
         </div>
       )}
+
+      <dialog ref={weightDeleteDialog} aria-labelledby="delete-weight-heading" aria-describedby="delete-weight-details"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!weightDeleteRequest.current) closeWeightDeletion(true);
+        }}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        {weightDeleteTarget && (
+          <>
+            <h2 id="delete-weight-heading" className="font-bold text-lg">Delete weight measurement?</h2>
+            <p id="delete-weight-details" className="mt-2 text-sm text-stone-700">
+              Delete <strong>{formatWeight(weightDeleteTarget.weightGrams, settings?.weightUnit)}</strong> recorded on{' '}
+              <time dateTime={weightDeleteTarget.recordedAt}>{weightDeleteTarget.recordedAt}</time>? This cannot be undone.
+            </p>
+            {weightDeleteTarget.notes && <p className="mt-2 break-words text-sm">{weightDeleteTarget.notes}</p>}
+            {weightDeleteError && <p role="alert" className="mt-2 text-sm text-red-800">{weightDeleteError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={weightDeleting} onClick={() => closeWeightDeletion(true)}
+                className="workspace-button min-h-11">Cancel</button>
+              <button type="button" disabled={weightDeleting} onClick={() => void deleteWeight()}
+                className="workspace-button min-h-11">{weightDeleting ? 'Deleting…' : 'Delete measurement'}</button>
+            </div>
+          </>
+        )}
+      </dialog>
 
       {/* Sell & Transfer Pedigree Modal */}
       {showTransferModal && (
