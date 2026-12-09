@@ -1,6 +1,7 @@
 import { WorkspaceStartPreference } from '../components/WorkspaceStartPreference';
 import { publicCalendarUrl, publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
+import { useBlocker } from 'react-router-dom';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
 import {
   DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME, isPedigreeLayoutStyle, isPedigreeThemeId,
@@ -49,6 +50,19 @@ const backupLabels: Record<string, string> = {
   contacts: 'Contacts', transactions: 'Transactions',
 };
 
+const locationSettings = ['location', 'locationLat', 'locationLon'] as const;
+
+const editableSettings = [
+  'name', 'speciesMode', 'prefix', 'ownerName', 'arbaNumber', 'email', 'phone',
+  ...locationSettings, 'slug', 'maxRouteMeetMiles', 'website',
+  'bio', 'weightUnit', 'currency', 'timeZone', 'certificateLayoutStyle',
+  'certificateThemeId', 'publicProfileEnabled',
+] as const satisfies readonly (keyof RabbitrySettings)[];
+
+function sameEditableValue(a: unknown, b: unknown) {
+  return Object.is(a ?? '', b ?? '');
+}
+
 export function SettingsPage() {
   const { settings, setSettings } = useAuth();
   const [form, setForm] = useState<RabbitrySettings | null>(settings);
@@ -65,7 +79,6 @@ export function SettingsPage() {
   const [imageSaving, setImageSaving] = useState<ProfileImageKind | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const profileWrite = useRef(false);
-  const preserveDraftFor = useRef<RabbitrySettings | null>(null);
   const avatarPreview = useProfileImagePreview(imageChanges.avatar.draft?.action === 'replace' ? imageChanges.avatar.draft.file : undefined);
   const coverPreview = useProfileImagePreview(imageChanges.cover.draft?.action === 'replace' ? imageChanges.cover.draft.file : undefined);
   const [saved, setSaved] = useState(false);
@@ -75,19 +88,65 @@ export function SettingsPage() {
   const [exportMsg, setExportMsg] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview; stale?: boolean } | null>(null);
-  const [restoreMode, setRestoreMode] = useState<'merge' | 'empty'>('merge');
+  const backupPicker = useRef<HTMLInputElement>(null);
+  const backupReviewHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    if (settings) {
-      if (preserveDraftFor.current === settings) {
-        preserveDraftFor.current = null;
-        setForm((current) => current ? { ...current, avatarUrl: settings.avatarUrl, coverUrl: settings.coverUrl } : settings);
-      } else {
-        setForm(settings);
-        setLocationVerified(Boolean(settings.location && settings.locationLat !== null && settings.locationLat !== undefined));
+    if (!backupPreview || backupPreview.stale) return;
+    const heading = backupReviewHeading.current;
+    heading?.scrollIntoView({ block: 'center' });
+    heading?.focus({ preventScroll: true });
+  }, [backupPreview]);
+  const [restoreMode, setRestoreMode] = useState<'merge' | 'empty'>('merge');
+
+  const dirty = Boolean(form && settings && form.id === settings.id &&
+    editableSettings.some((key) => !sameEditableValue(form[key], settings[key])));
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  const settingsBaseline = useRef(settings);
+  const unsavedDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const previous = settingsBaseline.current;
+    settingsBaseline.current = settings;
+    if (!settings) return;
+    setForm((current) => {
+      if (!previous || !current || previous.id !== settings.id || current.id !== settings.id) return settings;
+      const edits = new Set(editableSettings.filter((key) => !sameEditableValue(previous[key], current[key])));
+      // A typed town must not inherit coordinates from a different committed town.
+      if (locationSettings.some((key) => edits.has(key))) {
+        for (const key of locationSettings) edits.add(key);
       }
-    }
-  }, [settings?.id, settings?.updatedAt]);
+      return Object.assign({ ...settings }, Object.fromEntries([...edits].map((key) => [key, current[key]])));
+    });
+  }, [settings]);
+
+  useEffect(() => {
+    setLocationVerified(Boolean(form?.location && form.locationLat != null && form.locationLon != null));
+  }, [form?.location, form?.locationLat, form?.locationLon]);
+
+  useEffect(() => {
+    const dialog = unsavedDialog.current;
+    if (blocker.state === 'blocked' && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [blocker.state]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const confirmUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', confirmUnload);
+    return () => window.removeEventListener('beforeunload', confirmUnload);
+  }, [dirty]);
+
+  function discardSettingsEdits() {
+    if (savingSettings) return;
+    setForm(settings);
+    setLocationVerified(Boolean(settings?.location && settings.locationLat != null && settings.locationLon != null));
+    setSaved(false);
+    setError('');
+  }
 
   function updateImageChange(kind: ProfileImageKind, next: ProfileImageChange) {
     setImageChanges((current) => ({ ...current, [kind]: next }));
@@ -119,7 +178,6 @@ export function SettingsPage() {
       } else {
         updated = await apiFetch<RabbitrySettings>(`/settings/${kind}`, { method: 'DELETE' });
       }
-      preserveDraftFor.current = updated;
       setSettings(updated);
       setForm((current) => current ? { ...current, avatarUrl: updated.avatarUrl, coverUrl: updated.coverUrl } : updated);
       updateImageChange(kind, { draft: null, error: '', status: draft.action === 'replace' ? 'New image saved.' : 'Image removed.' });
@@ -220,6 +278,13 @@ export function SettingsPage() {
     } finally {
       setBackupBusy(false);
     }
+  }
+
+  function closeBackupPreview() {
+    setBackupPreview(null);
+    const picker = backupPicker.current;
+    picker?.closest('label')?.scrollIntoView({ block: 'center' });
+    picker?.focus({ preventScroll: true });
   }
 
   async function handleRestoreBackup() {
@@ -386,8 +451,8 @@ export function SettingsPage() {
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
-            <input
+            <label htmlFor="workspace-barn-name" className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
+            <input id="workspace-barn-name"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
@@ -596,6 +661,13 @@ export function SettingsPage() {
           Enable Public Rabbitry Showcase & Available-For-Sale page
         </label>
 
+        {dirty && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+            <p role="status">You have unsaved profile settings.</p>
+            <button type="button" className="workspace-button min-h-10" disabled={savingSettings}
+              onClick={discardSettingsEdits}>Discard edits</button>
+          </div>
+        )}
         <div className="pt-2 flex items-center justify-between">
           <a
             href={showcaseUrl}
@@ -615,6 +687,26 @@ export function SettingsPage() {
           </button>
         </div>
       </form>
+
+      <dialog ref={unsavedDialog}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (blocker.state === 'blocked') blocker.reset();
+        }}
+        aria-labelledby="settings-unsaved-title" aria-describedby="settings-unsaved-message"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        <h2 id="settings-unsaved-title" className="font-bold text-lg">Leave Settings without saving?</h2>
+        <p id="settings-unsaved-message" className="mt-2 text-sm text-stone-700">
+          {savingSettings ? 'A profile save is in progress. Stay in Settings while it finishes.'
+            : 'Changes to the profile form will be lost unless you stay and save.'}
+        </p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <button type="button" autoFocus className="workspace-button min-h-11"
+            onClick={() => { if (blocker.state === 'blocked') blocker.reset(); }}>Stay in Settings</button>
+          <button type="button" className="workspace-button min-h-11" disabled={savingSettings}
+            onClick={() => { if (!savingSettings && blocker.state === 'blocked') { discardSettingsEdits(); blocker.proceed(); } }}>Discard edits and leave</button>
+        </div>
+      </dialog>
 
       {/* Calendar Feed & Exports */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-6 space-y-4">
@@ -662,9 +754,9 @@ export function SettingsPage() {
           >
             <Download className="w-3.5 h-3.5" /> Finances CSV
           </button>
-          <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer focus-within:ring-2 focus-within:ring-[#1B4332]">
+          <label className="relative inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold hover:bg-[#D8F3DC] cursor-pointer focus-within:ring-2 focus-within:ring-[#1B4332]">
             <Upload className="w-3.5 h-3.5" /> Preview a Backup
-            <input type="file" accept=".json,application/json" onChange={handlePreviewBackup} disabled={backupBusy}
+            <input ref={backupPicker} type="file" accept=".json,application/json" onChange={handlePreviewBackup} disabled={backupBusy}
               className="sr-only peer" aria-label="Choose a JSON backup to preview" />
           </label>
         </div>
@@ -679,7 +771,8 @@ export function SettingsPage() {
         {backupError && <p role="alert" className="text-xs text-red-700">{backupError}</p>}
         {backupPreview && (
           <section aria-label="Backup restore preview" className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm">
-            <h3 className="font-bold break-all">Preview: {backupPreview.file.name}</h3>
+            <h3 ref={backupReviewHeading} tabIndex={-1} className="font-bold">Review backup</h3>
+            <h4 className="[overflow-wrap:anywhere]">Preview: {backupPreview.file.name}</h4>
             <p>No changes have been saved.</p>
             <ul className="grid gap-1 sm:grid-cols-2">
               {Object.entries(backupPreview.summary.incomingCounts).filter(([, count]) => count > 0).map(([section, count]) => (
@@ -715,15 +808,15 @@ export function SettingsPage() {
             <div className="flex flex-wrap gap-2">
               {backupPreview.stale ? (
                 <button type="button" disabled={backupBusy} onClick={() => void previewBackupFile(backupPreview.file, true)}
-                  className="rounded-xl bg-[#1B4332] px-4 py-2 text-white">
+                  className="min-w-0 max-w-full rounded-xl bg-[#1B4332] px-4 py-2 text-white [overflow-wrap:anywhere]">
                   Refresh backup preview
                 </button>
               ) : !backupPreview.summary.alreadyImported && (
-                <button type="button" disabled={backupBusy} onClick={handleRestoreBackup} className="rounded-xl bg-[#1B4332] px-4 py-2 text-white">
+                <button type="button" disabled={backupBusy} onClick={handleRestoreBackup} className="min-w-0 max-w-full rounded-xl bg-[#1B4332] px-4 py-2 text-white [overflow-wrap:anywhere]">
                   Confirm restore
                 </button>
               )}
-              <button type="button" disabled={backupBusy} onClick={() => setBackupPreview(null)} className="rounded-xl border border-stone-300 px-4 py-2">
+              <button type="button" disabled={backupBusy} onClick={closeBackupPreview} className="min-w-0 max-w-full rounded-xl border border-stone-300 px-4 py-2 [overflow-wrap:anywhere]">
                 Close preview
               </button>
             </div>
