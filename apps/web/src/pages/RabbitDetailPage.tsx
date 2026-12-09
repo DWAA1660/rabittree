@@ -190,6 +190,24 @@ function RabbitProfile({ id }: { id?: string }) {
   const [weightDate, setWeightDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [weightNote, setWeightNote] = useState('');
   const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
+  const [savingWeight, setSavingWeight] = useState(false);
+  const [weightSaveError, setWeightSaveError] = useState('');
+  const [weightSaveStatus, setWeightSaveStatus] = useState('');
+  const [queuedWeight, setQueuedWeight] = useState<{ id: string; signature: string } | null>(null);
+  const weightSubmitPending = useRef(false);
+  const weightProfileMounted = useRef(false);
+  const weightFieldId = React.useId();
+  const weightGrams = lbsOzToGrams(Number(weightLbs || 0), Number(weightOz || 0));
+  const weightBody = JSON.stringify({ weightGrams, recordedAt: weightDate, notes: weightNote });
+  const weightPath = `/rabbits/${encodeURIComponent(id || '')}/weights${editingWeightId ? '/' + encodeURIComponent(editingWeightId) : ''}`;
+  const weightMethod = editingWeightId ? 'PUT' : 'POST';
+  const weightSignature = JSON.stringify([weightPath, weightMethod, weightBody]);
+  const sameQueuedWeight = queuedWeight?.signature === weightSignature;
+
+  useEffect(() => {
+    weightProfileMounted.current = true;
+    return () => { weightProfileMounted.current = false; };
+  }, []);
 
   // Pellet intake state
   const [pelletTargetOz, setPelletTargetOz] = useState('');
@@ -432,32 +450,94 @@ function RabbitProfile({ id }: { id?: string }) {
     load();
   }
 
-  async function handleLogWeight(e: React.FormEvent) {
-    e.preventDefault();
-    if (!id) return;
-    const grams = lbsOzToGrams(Number(weightLbs || 0), Number(weightOz || 0));
-    if (grams <= 0) return;
-    if (editingWeightId) {
-      await apiFetch(`/rabbits/${id}/weights/${editingWeightId}`, {
-        method: 'PUT',
-        body: JSON.stringify({ weightGrams: grams, recordedAt: weightDate, notes: weightNote }),
-      });
-    } else {
-      await apiFetch(`/rabbits/${id}/weights`, {
-        method: 'POST',
-        body: JSON.stringify({ weightGrams: grams, recordedAt: weightDate, notes: weightNote }),
-      });
-    }
+  function resetWeightForm() {
     setEditingWeightId(null);
     setWeightLbs('');
     setWeightOz('');
     setWeightDate(localDateKey(undefined, settings?.timeZone ?? undefined));
     setWeightNote('');
-    load();
+  }
+
+  useEffect(() => {
+    if (!queuedWeight) return;
+    function reconcileWeightQueue() {
+      if (!queuedWeight || !weightProfileMounted.current) return;
+      const pending = getOfflineQueue().find((write) => write.id === queuedWeight.id);
+      if (pending) {
+        if (pending.failure) {
+          setWeightSaveStatus('');
+          setWeightSaveError(`${pending.failure} Check this weight in the offline outbox before retrying.`);
+        } else {
+          setWeightSaveError('');
+          setWeightSaveStatus('Weight queued on this device. It has not been confirmed by the server.');
+        }
+        return;
+      }
+      setQueuedWeight(null);
+      if (getOfflineSavedWrites().some((write) => write.id === queuedWeight.id)) {
+        if (sameQueuedWeight) resetWeightForm();
+        setWeightSaveError('');
+        setWeightSaveStatus('Weight saved.');
+        void load();
+      } else {
+        setWeightSaveStatus('');
+        setWeightSaveError('This weight is no longer queued. Check the log before saving it again.');
+      }
+    }
+    const unsubscribe = subscribeOfflineQueue(reconcileWeightQueue);
+    reconcileWeightQueue();
+    return unsubscribe;
+  }, [queuedWeight, sameQueuedWeight]);
+
+  async function handleLogWeight(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id || weightSubmitPending.current || sameQueuedWeight) return;
+    if (!Number.isFinite(weightGrams) || weightGrams <= 0 || !weightDate) {
+      setWeightSaveError('Enter a weight above zero and a date.');
+      setWeightSaveStatus('');
+      return;
+    }
+    weightSubmitPending.current = true;
+    setSavingWeight(true);
+    setWeightSaveError('');
+    setWeightSaveStatus('');
+    try {
+      // Do not abort on navigation: the durable outbox must be allowed to
+      // reconcile delivery of the original profile's weight request.
+      const result = await apiFetch<WeightLog>(weightPath, { method: weightMethod, body: weightBody });
+      if (!weightProfileMounted.current) return;
+      if (isOfflineQueued(result)) {
+        const pending = getOfflineQueue().find((write) => write.id === result.id);
+        if (pending?.failure) {
+          setWeightSaveError(`${pending.failure} Check this weight in the offline outbox before retrying.`);
+        } else {
+          setWeightSaveStatus('Weight queued on this device. It has not been confirmed by the server.');
+        }
+        setQueuedWeight({ id: result.id, signature: weightSignature });
+        return;
+      }
+      setQueuedWeight(null);
+      resetWeightForm();
+      setWeightSaveStatus('Weight saved.');
+      void load();
+    } catch (error) {
+      if (!weightProfileMounted.current) return;
+      const pending = getOfflineQueue().find((write) =>
+        write.path === weightPath && write.method === weightMethod && write.body === weightBody,
+      );
+      setWeightSaveError(error instanceof Error ? error.message : 'Could not save this weight.');
+      if (pending) setQueuedWeight({ id: pending.id, signature: weightSignature });
+    } finally {
+      weightSubmitPending.current = false;
+      if (weightProfileMounted.current) setSavingWeight(false);
+    }
   }
 
   function startEditWeight(w: WeightLog) {
+    if (weightSubmitPending.current) return;
     const { lbs, oz } = gramsToLbsOz(w.weightGrams);
+    setWeightSaveError('');
+    setWeightSaveStatus('');
     setEditingWeightId(w.id);
     setWeightLbs(String(lbs));
     setWeightOz(String(oz));
@@ -466,7 +546,7 @@ function RabbitProfile({ id }: { id?: string }) {
   }
 
   async function deleteWeight(weightId: string) {
-    if (!id) return;
+    if (!id || weightSubmitPending.current) return;
     await apiFetch(`/rabbits/${id}/weights/${weightId}`, { method: 'DELETE' });
     load();
   }
@@ -704,6 +784,14 @@ function RabbitProfile({ id }: { id?: string }) {
       if (pedigreeCopySequence.current === sequence) setPedigreeCopy('manual');
     }
   }
+
+  const weightFeedback = (
+    <>
+      {weightSaveError && <p role="alert" className="text-sm text-red-800">{weightSaveError}</p>}
+      {weightSaveStatus && <p role="status" className="text-sm text-stone-700">{weightSaveStatus}</p>}
+      {savingWeight && <p role="status" className="text-sm text-stone-700">Saving weight…</p>}
+    </>
+  );
 
   if (!data) {
     return (
@@ -1146,12 +1234,15 @@ function RabbitProfile({ id }: { id?: string }) {
                 </div>
               )}
 
-              <form onSubmit={handleLogWeight} className="grid grid-cols-12 gap-2 pt-2 border-t border-stone-100">
+              <form aria-label="Quick weight log" aria-busy={savingWeight} onSubmit={handleLogWeight} className="grid grid-cols-12 gap-2 pt-2 border-t border-stone-100">
+                <div className="col-span-12">{weightFeedback}</div>
                 <input
                   type="number"
                   min="0"
                   step="1"
                   placeholder="lbs"
+                  aria-label="Pounds"
+                  disabled={savingWeight}
                   value={weightLbs}
                   onChange={(e) => setWeightLbs(e.target.value)}
                   className="col-span-3 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
@@ -1162,21 +1253,26 @@ function RabbitProfile({ id }: { id?: string }) {
                   max="15.9"
                   step="0.1"
                   placeholder="oz"
+                  aria-label="Ounces"
+                  disabled={savingWeight}
                   value={weightOz}
                   onChange={(e) => setWeightOz(e.target.value)}
                   className="col-span-3 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
                 />
                 <input
                   type="date"
+                  aria-label="Weight date"
+                  disabled={savingWeight}
                   value={weightDate}
                   onChange={(e) => setWeightDate(e.target.value)}
                   className="col-span-4 px-2 py-1.5 rounded-xl border border-stone-300 text-xs"
                 />
                 <button
                   type="submit"
+                  disabled={savingWeight || sameQueuedWeight}
                   className="col-span-2 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
                 >
-                  Log
+                  {savingWeight ? 'Saving…' : editingWeightId ? 'Update' : 'Log'}
                 </button>
               </form>
             </div>
@@ -1518,13 +1614,13 @@ function RabbitProfile({ id }: { id?: string }) {
                         <td className="break-words py-3 pr-1.5 text-stone-600">{w.notes || '—'}</td>
                         <td className="py-1.5">
                           <div className="flex flex-wrap justify-end gap-1">
-                            <button type="button" onClick={() => startEditWeight(w)}
-                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100 focus-visible:outline-2"
+                            <button type="button" disabled={savingWeight} onClick={() => startEditWeight(w)}
+                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100 focus-visible:outline-2 disabled:opacity-50"
                               title="Edit weight" aria-label={`Edit weight recorded ${w.recordedAt}`}>
                               <Pencil aria-hidden="true" className="w-3.5 h-3.5" />
                             </button>
-                            <button type="button" onClick={() => deleteWeight(w.id)}
-                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2"
+                            <button type="button" disabled={savingWeight} onClick={() => deleteWeight(w.id)}
+                              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 disabled:opacity-50"
                               title="Delete weight" aria-label={`Delete weight recorded ${w.recordedAt}`}>
                               <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                             </button>
@@ -1542,13 +1638,16 @@ function RabbitProfile({ id }: { id?: string }) {
             <h2 className="font-bold text-base mb-3 flex items-center gap-2">
               <Scale className="w-4 h-4 text-[#1B4332]" /> {editingWeightId ? 'Edit Weight Log' : 'Log Weight'}
             </h2>
-            <form onSubmit={handleLogWeight} className="space-y-3">
+            <form aria-label="Weight log form" aria-busy={savingWeight} onSubmit={handleLogWeight} className="space-y-3">
+              {weightFeedback}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Pounds</label>
+                  <label htmlFor={weightFieldId + '-pounds'} className="block text-xs font-semibold text-stone-700 mb-1">Pounds</label>
                   <input
                     type="number"
                     min="0"
+                    id={weightFieldId + '-pounds'}
+                    disabled={savingWeight}
                     value={weightLbs}
                     onChange={(e) => setWeightLbs(e.target.value)}
                     placeholder="3"
@@ -1556,12 +1655,14 @@ function RabbitProfile({ id }: { id?: string }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Ounces</label>
+                  <label htmlFor={weightFieldId + '-ounces'} className="block text-xs font-semibold text-stone-700 mb-1">Ounces</label>
                   <input
                     type="number"
                     min="0"
                     max="15.9"
                     step="0.1"
+                    id={weightFieldId + '-ounces'}
+                    disabled={savingWeight}
                     value={weightOz}
                     onChange={(e) => setWeightOz(e.target.value)}
                     placeholder="12"
@@ -1570,17 +1671,21 @@ function RabbitProfile({ id }: { id?: string }) {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Date</label>
+                <label htmlFor={weightFieldId + '-date'} className="block text-xs font-semibold text-stone-700 mb-1">Date</label>
                 <input
                   type="date"
+                  id={weightFieldId + '-date'}
+                  disabled={savingWeight}
                   value={weightDate}
                   onChange={(e) => setWeightDate(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
+                <label htmlFor={weightFieldId + '-notes'} className="block text-xs font-semibold text-stone-700 mb-1">Notes</label>
                 <input
+                  id={weightFieldId + '-notes'}
+                  disabled={savingWeight}
                   value={weightNote}
                   onChange={(e) => setWeightNote(e.target.value)}
                   placeholder="Pre-show check"
@@ -1591,7 +1696,8 @@ function RabbitProfile({ id }: { id?: string }) {
                 {editingWeightId && (
                   <button
                     type="button"
-                    onClick={() => { setEditingWeightId(null); setWeightLbs(''); setWeightOz(''); setWeightNote(''); }}
+                    disabled={savingWeight}
+                    onClick={resetWeightForm}
                     className="px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold cursor-pointer"
                   >
                     Cancel
@@ -1599,9 +1705,10 @@ function RabbitProfile({ id }: { id?: string }) {
                 )}
                 <button
                   type="submit"
+                  disabled={savingWeight || sameQueuedWeight}
                   className="flex-1 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
                 >
-                  {editingWeightId ? 'Update Weight' : 'Save Weight'}
+                  {savingWeight ? 'Saving…' : editingWeightId ? 'Update Weight' : 'Save Weight'}
                 </button>
               </div>
             </form>
