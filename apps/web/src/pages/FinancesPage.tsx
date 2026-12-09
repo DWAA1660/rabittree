@@ -25,6 +25,13 @@ type LedgerTransaction = Transaction & {
   }>;
 };
 
+const CONTACT_RELATIONSHIPS = [
+  ['buyer', 'Buyer'], ['waitlist', 'Waitlist lead'], ['breeder', 'Fellow breeder'],
+  ['supplier', 'Feed / supply'], ['vet', 'Veterinarian'], ['other', 'Other'],
+] as const satisfies ReadonlyArray<readonly [Contact['contactType'], string]>;
+
+type ContactSort = 'name-asc' | 'name-desc' | 'organization';
+
 interface FinanceSummary {
   incomeCents: number;
   expenseCents: number;
@@ -229,6 +236,30 @@ export function FinancesPage() {
       notes: c.notes,
     });
   }
+
+  const [contactQuery, setContactQuery] = useState('');
+  const [contactRelationship, setContactRelationship] = useState<Contact['contactType'] | ''>('');
+  const [contactSort, setContactSort] = useState<ContactSort>('name-asc');
+
+  const visibleContacts = useMemo(() => {
+    const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase();
+    const query = normalize(contactQuery.trim());
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    return contacts.filter((contact) =>
+      (!contactRelationship || contact.contactType === contactRelationship) &&
+      (!query || normalize(contact.name).includes(query) || normalize(contact.rabbitryName).includes(query)),
+    ).sort((first, second) => {
+      if (contactSort === 'organization') {
+        const firstOrg = first.rabbitryName.trim();
+        const secondOrg = second.rabbitryName.trim();
+        if (Boolean(firstOrg) !== Boolean(secondOrg)) return firstOrg ? -1 : 1;
+        const org = collator.compare(firstOrg, secondOrg);
+        if (org) return org;
+      }
+      const name = collator.compare(first.name, second.name);
+      return (contactSort === 'name-desc' ? -name : name) || first.id.localeCompare(second.id);
+    });
+  }, [contacts, contactQuery, contactRelationship, contactSort]);
 
   async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
@@ -728,13 +759,55 @@ export function FinancesPage() {
             </fieldset>
           </form>
 
+          <div className="min-w-0 lg:col-span-2 space-y-3">
+            <section aria-labelledby="contact-filter-heading" className="space-y-3 rounded-2xl border border-[#E5E2D8] bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="contact-filter-heading" className="font-semibold text-[#1C241E]">Find contacts</h2>
+                <button type="button" className="workspace-button" onClick={() => {
+                  setContactQuery('');
+                  setContactRelationship('');
+                  setContactSort('name-asc');
+                }}>Reset contact filters</button>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <label className="text-xs font-semibold text-stone-700">
+                  Search contacts
+                  <input type="search" placeholder="Name or organization" value={contactQuery}
+                    onChange={(event) => setContactQuery(event.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm" />
+                </label>
+                <label className="text-xs font-semibold text-stone-700">
+                  Relationship
+                  <select value={contactRelationship}
+                    onChange={(event) => setContactRelationship(event.target.value as Contact['contactType'] | '')}
+                    className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+                    <option value="">All relationships</option>
+                    {CONTACT_RELATIONSHIPS.map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+                  </select>
+                </label>
+                <label className="text-xs font-semibold text-stone-700">
+                  Sort contacts
+                  <select value={contactSort} onChange={(event) => setContactSort(event.target.value as ContactSort)}
+                    className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+                    <option value="name-asc">Name (A–Z)</option>
+                    <option value="name-desc">Name (Z–A)</option>
+                    <option value="organization">Organization (A–Z)</option>
+                  </select>
+                </label>
+              </div>
+              {!contactsPanel.loading && !contactsPanel.error && (
+                <p role="status" className="text-sm text-stone-600">
+                  {!contacts.length ? 'No contacts yet.' : !visibleContacts.length ? 'No contacts match the current filters.' :
+                    `${visibleContacts.length} of ${contacts.length} contacts`}
+                </p>
+              )}
+            </section>
           <div className="lg:col-span-2 grid sm:grid-cols-2 gap-3 h-fit">
             <div className="sm:col-span-2">
               <PanelStatus label="contacts" panel={contactsPanel} />
-              {!contactsPanel.loading && !contactsPanel.error && !contacts.length && <p className="text-sm text-stone-600">No contacts yet.</p>}
             </div>
-            {contacts.map((c) => (
-              <div key={c.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-1.5">
+            {visibleContacts.map((c) => (
+              <article key={c.id} aria-label={c.name} className="bg-white rounded-2xl border border-[#E5E2D8] p-4 space-y-1.5">
                 <div className="flex items-start justify-between">
                   <div>
                     <div className="font-bold text-sm text-[#1C241E]">{c.name}</div>
@@ -767,8 +840,9 @@ export function FinancesPage() {
                   {c.location && <div>{c.location}</div>}
                 </div>
                 {c.notes && <p className="text-xs text-stone-500 pt-1">{c.notes}</p>}
-              </div>
+              </article>
             ))}
+          </div>
           </div>
         </div>
       )}
