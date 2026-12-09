@@ -19,7 +19,7 @@ import {
   type PedigreeNode,
   type PedigreeTransfer,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
 import { TransferLinkActions } from '../components/TransferLinkActions';
@@ -32,6 +32,17 @@ interface SnapshotPhoto {
   caption: string;
 }
 
+interface PurchaseLedgerPreview {
+  amountCents: number;
+  currency: string;
+  date: string;
+}
+
+function exactLedgerAmount({ amountCents, currency }: PurchaseLedgerPreview) {
+  const digits = String(amountCents).padStart(3, '0');
+  return `${currency} ${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
 interface TransferPreviewPayload {
   transfer: PedigreeTransfer;
   tree: PedigreeNode | null;
@@ -39,6 +50,7 @@ interface TransferPreviewPayload {
   photos?: SnapshotPhoto[];
   isSeller: boolean;
   canAccept: boolean;
+  purchaseLedgerPreview?: PurchaseLedgerPreview | null;
 }
 
 export function TransferClaimPage() {
@@ -62,7 +74,7 @@ export function TransferClaimPage() {
   async function load() {
     if (!token) return;
     try {
-      const res = await apiFetch<TransferPreviewPayload>(`/public/transfers/${token}`);
+      const res = await apiFetch<TransferPreviewPayload>(`/public/transfers/${token}`, { cache: 'no-store', offlineCache: false });
       setData(res);
     } catch (err: any) {
       setError(err.message || 'Transfer link not found');
@@ -75,7 +87,13 @@ export function TransferClaimPage() {
 
   async function handleAccept(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) return;
+    if (!token || !data?.canAccept || accepting) return;
+    const pricedTransfer = (data.transfer.salePriceCents ?? 0) > 0;
+    const recordExpense = pricedTransfer && recordPurchaseExpense;
+    if (recordExpense && !data.purchaseLedgerPreview) {
+      setAcceptError('Refresh the ledger preview or opt out before importing.');
+      return;
+    }
     setAccepting(true);
     setAcceptError('');
     try {
@@ -90,15 +108,17 @@ export function TransferClaimPage() {
         body: JSON.stringify({
           status: buyerStatus,
           cage: buyerCage.trim(),
-          recordPurchaseExpense,
+          recordPurchaseExpense: recordExpense,
+          expectedPurchaseLedger: recordExpense ? data.purchaseLedgerPreview : undefined,
         }),
       });
       setImportedRabbitId(res.importedRabbitId);
       setImportedAncestorsCount(res.importedAncestorsCount);
       setImportedPhotosCount(res.importedPhotosCount || 0);
       load();
-    } catch (err: any) {
-      setAcceptError(err.message || 'Failed to accept pedigree transfer');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'purchase_ledger_preview_changed') await load();
+      setAcceptError(err instanceof Error ? err.message : 'Failed to accept pedigree transfer');
     } finally {
       setAccepting(false);
     }
@@ -139,7 +159,8 @@ export function TransferClaimPage() {
     );
   }
 
-  const { transfer, tree, analysis, photos = [], isSeller, canAccept } = data;
+  const { transfer, tree, analysis, photos = [], isSeller, canAccept, purchaseLedgerPreview } = data;
+  const pricedTransfer = (transfer.salePriceCents ?? 0) > 0;
   const fullRabbitName = `${transfer.rabbitPrefix ? `${transfer.rabbitPrefix} ` : ''}${transfer.rabbitName}`;
   const nextEncoded = encodeURIComponent(`/transfer/${transfer.transferToken}`);
 
@@ -198,7 +219,7 @@ export function TransferClaimPage() {
               </span>
               {transfer.salePriceCents ? (
                 <div className="text-sm font-bold text-[#D8F3DC]">
-                  Sale Price: {formatCurrency(transfer.salePriceCents, settings?.currency)}
+                  Sale Price: {formatCurrency(transfer.salePriceCents, purchaseLedgerPreview?.currency ?? settings?.currency)}
                 </div>
               ) : null}
             </div>
@@ -335,7 +356,7 @@ export function TransferClaimPage() {
                 <form onSubmit={handleAccept} className="rounded-2xl bg-[#EDF6F0] border border-[#B7E4C7] p-4 space-y-3">
                   <div className="font-bold text-sm text-[#1C241E]">Accept Into Your Rabbitry</div>
                   {acceptError && (
-                    <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                       {acceptError}
                     </div>
                   )}
@@ -362,22 +383,33 @@ export function TransferClaimPage() {
                     </div>
                   </div>
 
-                  {transfer.salePriceCents && transfer.salePriceCents > 0 ? (
-                    <label className="flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={recordPurchaseExpense}
-                        onChange={(e) => setRecordPurchaseExpense(e.target.checked)}
-                        className="accent-[#1B4332]"
-                      />
-                      Log {formatCurrency(transfer.salePriceCents, settings?.currency)} purchase expense in Finances
-                    </label>
-                  ) : null}
+                  <section aria-labelledby="transfer-ledger-preview" className="space-y-2 rounded-xl border border-[#B7E4C7] bg-white p-3 text-xs text-stone-700">
+                    <h2 id="transfer-ledger-preview" className="font-semibold text-[#1C241E]">Purchase expense preview</h2>
+                    {pricedTransfer && (
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" className="accent-[#1B4332]" checked={recordPurchaseExpense} disabled={accepting}
+                          onChange={(e) => setRecordPurchaseExpense(e.target.checked)} />
+                        Log purchase expense in Finances
+                      </label>
+                    )}
+                    {pricedTransfer && recordPurchaseExpense ? purchaseLedgerPreview ? (
+                      <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        <div><dt className="font-semibold">Amount</dt><dd>{exactLedgerAmount(purchaseLedgerPreview)}</dd></div>
+                        <div><dt className="font-semibold">Account date</dt><dd>{purchaseLedgerPreview.date}</dd></div>
+                      </dl>
+                    ) : (
+                      <div className="space-y-1">
+                        <p>Could not load the ledger preview. Refresh it or opt out before importing.</p>
+                        <button type="button" className="underline" onClick={() => void load()}>Refresh ledger preview</button>
+                      </div>
+                    ) : <p>No ledger entry will be created{pricedTransfer ? '.' : ' because this transfer has no positive purchase price.'}</p>}
+                    <p>This only records an expense. No payment or currency conversion is made.</p>
+                  </section>
 
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      disabled={accepting}
+                      disabled={accepting || (pricedTransfer && recordPurchaseExpense && !purchaseLedgerPreview)}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-4 h-4" />

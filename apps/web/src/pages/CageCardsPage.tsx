@@ -22,6 +22,17 @@ function getQrDetector(): QrDetectorConstructor | undefined {
   return (window as Window & { BarcodeDetector?: QrDetectorConstructor }).BarcodeDetector;
 }
 
+type CageQr = { state: 'ready'; dataUrl: string } | { state: 'failed' | 'loading' };
+
+async function prepareCageQr(id: string): Promise<CageQr> {
+  try {
+    const dataUrl = await QRCode.toDataURL(publicUrl(`/rabbits/${id}`), { width: 140, margin: 1 });
+    return { state: 'ready', dataUrl };
+  } catch {
+    return { state: 'failed' };
+  }
+}
+
 export function CageCardsPage() {
   const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree cage cards');
   const { settings } = useAuth();
@@ -29,7 +40,11 @@ export function CageCardsPage() {
   const { search } = useLocation();
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [qrMap, setQrMap] = useState<Record<string, string>>({});
+  const [qrMap, setQrMap] = useState<Record<string, CageQr>>({});
+  const qrGeneration = useRef(0);
+  const missingQrDialog = useRef<HTMLDialogElement>(null);
+  const printButton = useRef<HTMLButtonElement>(null);
+  const missingTitleId = React.useId();
   const [herdError, setHerdError] = useState('');
   const [cardsLoading, setCardsLoading] = useState(true);
   const [cardsRevision, setCardsRevision] = useState(0);
@@ -62,6 +77,8 @@ export function CageCardsPage() {
 
   useEffect(() => {
     let active = true;
+    const generation = ++qrGeneration.current;
+    setQrMap({});
     setCardsLoading(true);
     setHerdError('');
     apiFetch<Rabbit[]>('/rabbits').then(async (list) => {
@@ -69,22 +86,26 @@ export function CageCardsPage() {
       const printable = list.filter((r) => r.origin !== 'external' && ['active', 'junior', 'for_sale'].includes(r.status));
       setRabbits(printable);
 
-      const entries = await Promise.all(
-        printable.map(async (r) => {
-          const url = publicUrl(`/rabbits/${r.id}`);
-          const dataUrl = await QRCode.toDataURL(url, { width: 140, margin: 1 });
-          return [r.id, dataUrl] as const;
-        })
-      );
-      if (active) setQrMap(Object.fromEntries(entries));
+      const entries = await Promise.all(printable.map(async (rabbit) =>
+        [rabbit.id, await prepareCageQr(rabbit.id)] as const
+      ));
+      if (active && generation === qrGeneration.current) setQrMap(Object.fromEntries(entries));
     }).catch(() => {
-      if (active) setHerdError('Could not prepare the herd and its QR cards.');
+      if (active) setHerdError('Could not load the herd for cage cards.');
     }).finally(() => {
       if (active) setCardsLoading(false);
     });
 
-    return () => { active = false; };
+    return () => { active = false; qrGeneration.current++; };
   }, [cardsRevision]);
+
+  async function retryCageQr(id: string) {
+    if (qrMap[id]?.state !== 'failed' || cardsLoading || herdError) return;
+    const generation = qrGeneration.current;
+    setQrMap((current) => ({ ...current, [id]: { state: 'loading' } }));
+    const result = await prepareCageQr(id);
+    if (generation === qrGeneration.current) setQrMap((current) => ({ ...current, [id]: result }));
+  }
 
   useEffect(() => {
     setSelectedIds(cageCardSelectionForQuery(rabbits, search));
@@ -261,6 +282,18 @@ export function CageCardsPage() {
   const hiddenSelectionCount = cardsToPrint.length - visibleCards.filter(r => selectedIds.has(r.id)).length;
   const sheets = cageCardSheets(cardsToPrint);
   const activeSheet = Math.min(previewPage, Math.max(0, sheets.length - 1));
+  const missingQr = cardsToPrint.filter((rabbit) => qrMap[rabbit.id]?.state === 'failed');
+  const printBlocked = printing || cardsLoading || Boolean(herdError) || cardsToPrint.length === 0 ||
+    cardsToPrint.some((rabbit) => !qrMap[rabbit.id] || qrMap[rabbit.id].state === 'loading');
+
+  function reviewPrint() {
+    if (printBlocked) return;
+    if (missingQr.length) {
+      if (!missingQrDialog.current?.open) missingQrDialog.current?.showModal();
+    } else {
+      void openPrint();
+    }
+  }
 
   function selectCards(cards: Rabbit[]) {
     setSelectedIds(new Set(cards.map(r => r.id)));
@@ -277,14 +310,31 @@ export function CageCardsPage() {
           </p>
         </div>
         <button
-          onClick={() => void openPrint()}
-          disabled={printing || cardsLoading || Boolean(herdError) || cardsToPrint.length === 0}
+          ref={printButton}
+          onClick={reviewPrint}
+          disabled={printBlocked}
           className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
         >
           <Printer className="w-4 h-4" /> Print {cardsToPrint.length} Cage Card{cardsToPrint.length === 1 ? '' : 's'}
         </button>
       </div>
 
+      <dialog ref={missingQrDialog} aria-labelledby={missingTitleId}
+        onClose={() => printButton.current?.focus()}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        <h2 id={missingTitleId} className="font-bold text-lg text-[#1C241E]">Print without some QR codes?</h2>
+        <p className="mt-2 text-sm text-stone-700">The following cards will print without a scannable QR code. Cancel to retry or change your selection.</p>
+        <ul className="mt-2 max-h-48 list-disc overflow-auto pl-5 text-sm text-stone-700">
+          {missingQr.map((rabbit) => <li className="break-words" key={rabbit.id}>{rabbit.name}{rabbit.tattoo ? ` (${rabbit.tattoo})` : ''}</li>)}
+        </ul>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <button type="button" autoFocus className="workspace-button min-h-11" onClick={() => missingQrDialog.current?.close()}>Cancel</button>
+          <button type="button" className="workspace-button min-h-11" disabled={printBlocked || !missingQr.length}
+            onClick={() => { missingQrDialog.current?.close(); if (!printBlocked && missingQr.length) void openPrint(); }}>
+            Print anyway without missing QR codes
+          </button>
+        </div>
+      </dialog>
       {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
       {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
 
@@ -534,12 +584,23 @@ export function CageCardsPage() {
                       )}
                     </div>
 
-                    {qrMap[r.id] && (
-                      <div className="shrink-0 text-center">
-                        <img src={qrMap[r.id]} alt={`QR ${r.name}`} className="w-24 h-24 border border-stone-200 rounded-lg" />
-                        <div className="text-[9px] text-stone-500 mt-0.5">Scan for Profile</div>
-                      </div>
-                    )}
+                    {(() => {
+                      const qr = qrMap[r.id];
+                      return qr?.state === 'ready' ? (
+                        <div className="shrink-0 text-center">
+                          <img src={qr.dataUrl} alt={`QR ${r.name}`} className="w-24 h-24 border border-stone-200 rounded-lg" />
+                          <div className="text-[9px] text-stone-500 mt-0.5">Scan for Profile</div>
+                        </div>
+                      ) : (
+                        <div className="w-24 shrink-0 rounded-lg border border-stone-200 p-2 text-center text-xs">
+                          <p role={qr?.state === 'failed' ? 'status' : undefined}>
+                            {qr?.state === 'failed' ? `QR unavailable for ${r.name}` : 'Preparing QR…'}
+                          </p>
+                          {qr?.state === 'failed' && <button type="button" className="no-print mt-2 min-h-10 font-semibold underline"
+                            onClick={() => void retryCageQr(r.id)}>Retry QR for {r.name}</button>}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               ))}

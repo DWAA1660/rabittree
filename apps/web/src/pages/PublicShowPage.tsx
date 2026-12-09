@@ -150,8 +150,8 @@ function ShowDetail({ showId }: { showId: string }) {
                 </label>
               )}
               <h1 className="mt-3 break-words text-2xl font-extrabold text-[#1C241E] sm:text-3xl">{show.title}</h1>
-              {show.clubName && <p className="mt-1 text-sm font-semibold text-stone-600">{show.clubName}</p>}
-              <dl className="my-5 grid gap-4 text-sm sm:grid-cols-2">
+              {show.clubName && <p className="mt-1 text-sm font-semibold text-stone-600 [overflow-wrap:anywhere]">{show.clubName}</p>}
+              <dl className="my-5 grid gap-4 text-sm [overflow-wrap:anywhere] sm:grid-cols-2">
                 <div className="space-y-1">
                   <dt className="font-bold"><Calendar size={16} aria-hidden="true" className="mr-1 inline-block" /> Schedule</dt>
                   <dd>Starts <time dateTime={show.startDate}>{show.startDate}</time>{show.startTime ? ` at ${show.startTime}` : ' · start time not posted'}</dd>

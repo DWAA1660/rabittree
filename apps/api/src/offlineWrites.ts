@@ -39,7 +39,10 @@ export function createOfflineWrites(db: DB): { db: DB; middleware: RequestHandle
 
   const middleware: RequestHandler = (req: AuthRequest, res, next) => {
     const operationId = req.get('Idempotency-Key');
-    if (!operationId || !offlineWriteLabel(req.method, req.path)) return next();
+    // Broadcasts are online-only: accept explicit retry keys, but never add them
+    // to the shared list that would let the client enqueue an offline message.
+    const onlineAnnouncement = req.method === 'POST' && /^\/deliveries\/routes\/[a-z0-9_-]+\/announcements$/i.test(req.path);
+    if (!operationId || (!offlineWriteLabel(req.method, req.path) && !onlineAnnouncement)) return next();
     if (!/^[a-f0-9-]{36}$/i.test(operationId)) {
       res.status(400).json({ error: 'Invalid offline operation identifier' });
       return;
