@@ -19,6 +19,9 @@ async function measure(page: Page, name: string, caption: Locator, field: Locato
   for (const [w, h] of [[390, 844], [320, 640], [844, 390], [640, 320], [640, 250], [390, 250]]) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(40);
+    await caption.evaluate((element) => {
+      for (let n: HTMLElement | null = element as HTMLElement; n && n !== document.documentElement; n = n.parentElement) n.scrollTop = 0;
+    });
     const initial = await caption.boundingBox();
     await caption.evaluate((element) => element.scrollIntoView({ block: 'center' }));
     const headingBest = await caption.boundingBox();
@@ -48,7 +51,7 @@ test('diagnostic: Marketplace message overlay actually renders at short heights'
   const seller = await register(request, 'seller');
   const buyer = await register(request, 'buyer');
   await signIn(page, buyer.token);
-  await page.route('**/api/v1/public/marketplace?*', (route) => route.fulfill({ json: { breeds: [], listings: [{
+  await page.route(/\/api\/v1\/public\/marketplace(?:\?|$)/, (route) => route.fulfill({ json: { breeds: [], listings: [{
     id: 'fixture-listing', userId: seller.user.id, name: 'Fixture rabbit', species: 'rabbit',
     status: 'for_sale', breed: 'Mini Rex', variety: 'Black', sex: 'doe', priceCents: 2000, currency: 'USD',
     rabbitrySlug: 'fixture-seller', rabbitryName: 'Geometry fixture seller', rabbitryLocation: 'Fixture town',
