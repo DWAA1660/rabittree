@@ -52,6 +52,7 @@ import {
   type RouteStop,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { HandoffRemovalAction } from '../components/HandoffRemovalAction';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { FlightDateRangePicker, FlightDateTimePicker } from '../components/FlightDateRangePicker';
@@ -86,6 +87,7 @@ function newPickupForm() {
   return {
     pickupType: 'barn_pickup' as PickupType,
     routeId: '',
+    reservationId: '',
     rabbitId: '',
     contactId: '',
     contactName: '',
@@ -455,7 +457,7 @@ export function DeliveriesPage() {
     rabbitId?: string;
     contactName?: string;
     routeId?: string;
-    pickup?: { location: string; date: string; time: string };
+    pickup?: { location: string; date: string; time: string; reservationId?: string };
   } = {}) {
     const rabbit = rabbits.find((item) => item.id === rabbitId);
     setAllowHandoffCredit(false);
@@ -469,6 +471,7 @@ export function DeliveriesPage() {
       rabbitId: rabbit?.id || '',
       contactName,
       routeId: linkedRoute?.id || '',
+      reservationId: pickup?.reservationId || '',
       pickupType: pickup ? 'incoming_pickup' : linkedRoute ? 'route_delivery' : 'barn_pickup',
       scheduledDate: pickup?.date || linkedRoute?.departureDate || initialForm.scheduledDate,
       location: pickup?.location || '',
@@ -540,6 +543,7 @@ export function DeliveriesPage() {
     setPickupForm({
       pickupType: p.pickupType,
       routeId: p.routeId || '',
+      reservationId: '',
       rabbitId: p.rabbitId || '',
       contactId: p.contactId || '',
       contactName: p.contactName,
@@ -749,6 +753,7 @@ export function DeliveriesPage() {
     const payload = {
       pickupType: pickupForm.pickupType,
       routeId: pickupForm.routeId || null,
+      reservationId: pickupForm.reservationId || null,
       rabbitId: pickupForm.rabbitId || null,
       contactId: pickupForm.contactId || null,
       contactName: pickupForm.contactName,
@@ -1081,16 +1086,6 @@ export function DeliveriesPage() {
     }
   }
 
-  async function deletePickup(id: string) {
-    if (!confirm('Delete this handoff?')) return;
-    try {
-      await apiFetch(`/deliveries/pickups/${id}`, { method: 'DELETE' });
-      await loadAll();
-    } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Could not delete this handoff.');
-    }
-  }
-
   async function updateRouteStatus(id: string, status: DeliveryRoute['status']) {
     try {
       await apiFetch(`/deliveries/routes/${id}`, { method: 'PUT', body: JSON.stringify({ status }) });
@@ -1395,13 +1390,10 @@ export function DeliveriesPage() {
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => deletePickup(p.id)}
-                        className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 cursor-pointer"
-                        aria-label="Delete handoff" title="Delete handoff"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <HandoffRemovalAction pickupId={p.id} onRemoved={(cancelled) => {
+                        if (cancelled) setHandoffFilter('history');
+                        void loadAll();
+                      }} />
                     </div>
                   </div>
                 </div>
@@ -2859,6 +2851,7 @@ export function DeliveriesPage() {
                                     openNewPickup({
                                       contactName: route.driverRabbitryName || route.driverOwnerName,
                                       pickup: {
+                                        reservationId: r.id,
                                         location: stop?.meetingSpot || r.stopCity,
                                         date: returnDate || date || route.departureDate,
                                         time: returnDate ? '' : [time, stop?.timeZone].filter(Boolean).join(' '),
