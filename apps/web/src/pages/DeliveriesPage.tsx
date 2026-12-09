@@ -66,6 +66,15 @@ const PICKUP_TYPE_META = {
   incoming_pickup: { description: 'You collect an animal from a seller or transporter.', location: 'Your pickup address', icon: PackageCheck, color: 'violet' },
 } as const;
 
+type RouteRemovalPreview = {
+  activeReservations: number;
+  reservationHistory: number;
+  activeHandoffs: number;
+  handoffHistory: number;
+  canDelete: boolean;
+  revision: string;
+};
+
 const TRANSPORT_TABS = [
   { value: 'trains', label: 'Browse Routes', icon: Search },
   { value: 'dash', label: 'Dashboard', icon: Truck },
@@ -344,6 +353,13 @@ export function DeliveriesPage() {
   const [activeChatName, setActiveChatName] = useState('');
   const [chatMessages, setChatMessages] = useState<DirectMessage[]>([]);
   const [chatDraft, setChatDraft] = useState('');
+  const [routeRemoval, setRouteRemoval] = useState<{
+    route: DeliveryRoute; preview?: RouteRemovalPreview; loading: boolean; error: string;
+  } | null>(null);
+  const routeRemovalRevision = useRef(0);
+  const routeRemovalBusy = useRef(false);
+  const [removingRoute, setRemovingRoute] = useState(false);
+  const [routeRemovalNotice, setRouteRemovalNotice] = useState('');
   const [copiedRouteId, setCopiedRouteId] = useState<string | null>(null);
   const [hubError, setHubError] = useState('');
   const reserveCities = reservingRoute
@@ -1070,10 +1086,51 @@ export function DeliveriesPage() {
     }
   }
 
-  async function deleteRoute(id: string) {
-    if (!confirm('Delete this route?')) return;
-    await apiFetch(`/deliveries/routes/${id}`, { method: 'DELETE' });
-    loadAll();
+  function closeRouteRemoval() {
+    if (routeRemovalBusy.current) return;
+    ++routeRemovalRevision.current;
+    setRouteRemoval(null);
+  }
+
+  async function openRouteRemoval(route: DeliveryRoute) {
+    if (routeRemovalBusy.current) return;
+    const revision = ++routeRemovalRevision.current;
+    setRouteRemovalNotice('');
+    setRouteRemoval({ route, loading: true, error: '' });
+    try {
+      const preview = await apiFetch<RouteRemovalPreview>(`/deliveries/routes/${route.id}/removal-preview`, { cache: 'no-store' });
+      if (routeRemovalRevision.current === revision) setRouteRemoval({ route, preview, loading: false, error: '' });
+    } catch (err) {
+      if (routeRemovalRevision.current === revision) setRouteRemoval({
+        route, loading: false, error: err instanceof Error ? err.message : 'Could not check the route.',
+      });
+    }
+  }
+
+  async function removeRoute() {
+    if (!routeRemoval?.preview || routeRemovalBusy.current) return;
+    const { route, preview } = routeRemoval;
+    routeRemovalBusy.current = true;
+    setRemovingRoute(true);
+    try {
+      if (preview.canDelete) {
+        await apiFetch(`/deliveries/routes/${route.id}`, { method: 'DELETE' });
+      } else {
+        await apiFetch(`/deliveries/routes/${route.id}/retire`, {
+          method: 'POST', body: JSON.stringify({ revision: preview.revision }),
+        });
+      }
+      setRouteRemoval(null);
+      setRouteRemovalNotice(preview.canDelete ? 'Route deleted.' : 'Route closed. Its reservation and handoff history are retained.');
+      void loadAll();
+    } catch (err) {
+      setRouteRemoval({
+        route, loading: false, error: err instanceof Error ? err.message : 'Could not remove the route. Review the latest counts before retrying.',
+      });
+    } finally {
+      routeRemovalBusy.current = false;
+      setRemovingRoute(false);
+    }
   }
 
   const upcomingPickups = pickups.filter((p) => ['scheduled', 'confirmed', 'in_transit'].includes(p.status));
@@ -1106,6 +1163,7 @@ export function DeliveriesPage() {
         </div>
       </header>
 
+      {routeRemovalNotice && <p role="status" className="no-print text-sm text-stone-600">{routeRemovalNotice}</p>}
       {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
       {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
 
@@ -1479,7 +1537,9 @@ export function DeliveriesPage() {
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => deleteRoute(rt.id)}
+                        type="button"
+                        aria-label={`Remove route ${rt.title}`}
+                        onClick={() => void openRouteRemoval(rt)}
                         className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -2231,6 +2291,48 @@ export function DeliveriesPage() {
           </TransportDialog>
         );
       })()}
+
+      {routeRemoval && (
+        <TransportDialog title="Remove route" description={routeRemoval.route.title} onClose={closeRouteRemoval}>
+          <div className="transport-form">
+            {routeRemoval.loading && <p role="status">Checking reservations and handoffs…</p>}
+            {routeRemoval.error && <p role="alert" className="transport-error">{routeRemoval.error}</p>}
+            {routeRemoval.preview && (
+              <>
+                <p><strong>{routeRemoval.preview.activeReservations}</strong> active {routeRemoval.preview.activeReservations === 1 ? 'reservation' : 'reservations'} · <strong>{routeRemoval.preview.activeHandoffs}</strong> active {routeRemoval.preview.activeHandoffs === 1 ? 'handoff' : 'handoffs'}</p>
+                {routeRemoval.preview.canDelete ? <p>This permanently removes the route. Its share link will stop working.</p>
+                  : routeRemoval.preview.activeHandoffs > 0
+                    ? <p>Reschedule or cancel active handoffs before closing this route. This action will not change any handoffs.</p>
+                    : <p>Closing makes the route private and keeps its history. {routeRemoval.preview.activeReservations > 0 && 'Active reservations will be cancelled and affected riders and sellers notified.'}</p>}
+              </>
+            )}
+            <div className="transport-form-actions">
+              <button type="button" autoFocus disabled={removingRoute} onClick={closeRouteRemoval} className="workspace-button">Keep route</button>
+              {!routeRemoval.loading && !routeRemoval.preview && !removingRoute && (
+                <button type="button" onClick={() => void openRouteRemoval(routeRemoval.route)} className="workspace-button">Refresh counts</button>
+              )}
+              {routeRemoval.preview && !routeRemoval.preview.canDelete && (
+                <button type="button" disabled={removingRoute} onClick={() => {
+                  closeRouteRemoval();
+                  openEditRoute(routeRemoval.route);
+                }} className="workspace-button">Edit or reschedule route</button>
+              )}
+              {routeRemoval.preview && routeRemoval.preview.activeHandoffs > 0 && (
+                <button type="button" onClick={() => {
+                  closeRouteRemoval();
+                  setSearchParams({ tab: 'pickups' });
+                }} className="workspace-button">Review handoffs</button>
+              )}
+              {routeRemoval.preview && routeRemoval.preview.activeHandoffs === 0 && (
+                <button type="button" disabled={removingRoute} onClick={() => void removeRoute()} className="workspace-button">
+                  {removingRoute ? 'Working…' : routeRemoval.preview.canDelete ? 'Delete route'
+                    : routeRemoval.preview.activeReservations ? 'Cancel reservations and close route' : 'Close route and keep history'}
+                </button>
+              )}
+            </div>
+          </div>
+        </TransportDialog>
+      )}
 
       {reservingRoute && (
         <TransportDialog
