@@ -6,14 +6,16 @@ export function useTaskFocusRefresh(refresh: () => void) {
   const latest = useRef(refresh);
   useEffect(() => { latest.current = refresh; }, [refresh]);
   useEffect(() => {
-    let timer: number | undefined;
+    let refreshQueued = false;
+    let disposed = false;
     let nativeHandle: PluginListenerHandle | undefined;
     function scheduleRefresh() {
-      if (document.hidden) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (!document.hidden) latest.current();
-      }, 0);
+      if (document.hidden || refreshQueued || disposed) return;
+      refreshQueued = true;
+      queueMicrotask(() => {
+        refreshQueued = false;
+        if (!document.hidden && !disposed) latest.current();
+      });
     }
 
     document.addEventListener('visibilitychange', scheduleRefresh);
@@ -26,7 +28,7 @@ export function useTaskFocusRefresh(refresh: () => void) {
     }
 
     return () => {
-      window.clearTimeout(timer);
+      disposed = true;
       document.removeEventListener('visibilitychange', scheduleRefresh);
       window.removeEventListener('focus', scheduleRefresh);
       window.removeEventListener('pageshow', scheduleRefresh);
