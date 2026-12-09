@@ -85,6 +85,15 @@ test('iOS requires its launch PID and removes only the simulator fixture app', a
   assert.deepEqual(calls.slice(-3), [launch, terminate, uninstall]);
 });
 
+test('iOS publishes a launch confirmation only for a positive process ID', async () => {
+  const steps = [];
+  const { run, calls } = mock({ ...ios, [launch]: 'com.rabbittree.app: 0' });
+  await assert.rejects(iosSmoke(uuid, 'App.app', run, noWait, (message) => steps.push(message)),
+    /returned no RabbitTree process ID/);
+  assert.deepEqual(steps, ['Installing RabbitTree', 'RabbitTree installed; launching', 'RabbitTree fixture cleaned up']);
+  assert.equal(calls.at(-1), uninstall);
+});
+
 test('iOS does not attempt cleanup of an existing app or a different artifact', async () => {
   const existing = mock({ ...ios, [inventory]: present });
   await assert.rejects(iosSmoke(uuid, 'App.app', existing.run, noWait), /already installed/);

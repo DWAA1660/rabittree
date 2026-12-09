@@ -169,7 +169,8 @@ jobs:
       - name: Verify the packaged app launches in iOS Simulator
         if: matrix.platform == 'ios'
         shell: bash
-        timeout-minutes: 10
+        # Allow bounded app operations and both cleanup attempts to finish.
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           artifact=(native-artifacts/*-simulator.zip)

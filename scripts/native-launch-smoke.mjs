@@ -103,14 +103,16 @@ async function removeIosFixture(sim, udid, installed, wait) {
 }
 
 // simctl launch verifies the simulator process, not the contents of the WebView.
-export async function iosSmoke(udid, appPath, run = command, wait = sleep) {
+export async function iosSmoke(udid, appPath, run = command, wait = sleep, progress = () => {}) {
   assert.match(udid, /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i, 'Pass the UDID of a dedicated booted iOS Simulator.');
   const simWithTimeout = (timeout) => (...args) => run === command
     ? boundedCommand(timeout, 'xcrun', 'simctl', ...args)
     : run('xcrun', 'simctl', ...args);
-  const sim = simWithTimeout(65_000);
-  const inspectSim = simWithTimeout(20_000);
-  const cleanupSim = simWithTimeout(10_000);
+  // Match the previously successful 120-second install/launch budgets. A
+  // fresh simulator can still be busy after boot and Settings report their PID.
+  const sim = simWithTimeout(120_000);
+  const inspectSim = simWithTimeout(30_000);
+  const cleanupSim = simWithTimeout(35_000);
   const { devices } = JSON.parse(await inspectSim('list', 'devices', 'booted', '--json'));
   const runtime = Object.entries(devices).find(([, members]) => members.some(
     (device) => device.udid.toLowerCase() === udid.toLowerCase() && device.state === 'Booted' && device.isAvailable,
@@ -125,10 +127,15 @@ export async function iosSmoke(udid, appPath, run = command, wait = sleep) {
   let installed = false;
   let launchFailure;
   try {
+    progress('Installing RabbitTree');
     await sim('install', udid, appPath);
     installed = true;
+    progress('RabbitTree installed; launching');
     const launch = await sim('launch', udid, app);
-    assert.match(launch, /^com\.rabbittree\.app:\s+\d+$/, 'iOS Simulator returned no RabbitTree process ID.');
+    if (!/^com\.rabbittree\.app:\s+[1-9]\d*$/.test(launch)) {
+      throw new Error('Simulator returned no RabbitTree process ID.');
+    }
+    progress('RabbitTree launch confirmed');
   } catch (error) {
     const step = installed ? 'launch' : 'install';
     launchFailure = new Error('iOS Simulator ' + step + ' failed: ' + describeSimulatorFailure(error), { cause: error });
@@ -136,6 +143,7 @@ export async function iosSmoke(udid, appPath, run = command, wait = sleep) {
 
   try {
     await removeIosFixture(cleanupSim, udid, installed, wait);
+    progress('RabbitTree fixture cleaned up');
   } catch (error) {
     const cleanupMessage = 'iOS Simulator fixture cleanup failed: ' + describeSimulatorFailure(error);
     if (launchFailure) throw new AggregateError([launchFailure, error], launchFailure.message + '; ' + cleanupMessage);
@@ -148,7 +156,7 @@ export async function iosSmoke(udid, appPath, run = command, wait = sleep) {
 // CI owns this simulator from creation to deletion. A system app must return
 // a process ID before we attempt RabbitTree, so system launch failures are
 // distinguishable from failures specific to the packaged fixture.
-export async function iosDedicatedSmoke(appPath, run = command, check = (udid, path) => iosSmoke(udid, path)) {
+export async function iosDedicatedSmoke(appPath, run = command, check, progress = () => {}) {
   const sim = (timeout, ...args) => run === command
     ? boundedCommand(timeout, 'xcrun', 'simctl', ...args)
     : run('xcrun', 'simctl', ...args);
@@ -172,7 +180,8 @@ export async function iosDedicatedSmoke(appPath, run = command, check = (udid, p
     await step('boot readiness', 165_000, 'bootstatus', udid, '-b');
     const settings = await step('system app readiness (Settings)', 45_000, 'launch', udid, 'com.apple.Preferences');
     assert.match(settings, /^com\.apple\.Preferences:\s+[1-9]\d*$/, 'Settings did not report a Simulator process ID.');
-    result = await check(udid, appPath);
+    progress('Simulator boot and system app launch confirmed');
+    result = check ? await check(udid, appPath) : await iosSmoke(udid, appPath, run, sleep, progress);
   } catch (error) {
     primary = error;
   }
@@ -182,6 +191,7 @@ export async function iosDedicatedSmoke(appPath, run = command, check = (udid, p
     // definitive cleanup gate; make the attempt even if shutdown failed.
     try { await step('fixture shutdown', 20_000, 'shutdown', udid); } catch {}
     await step('fixture deletion', 35_000, 'delete', udid);
+    progress('Dedicated simulator deleted');
   } catch (error) {
     if (primary) throw new AggregateError([primary, error], primary.message + '; ' + error.message);
     throw error;
@@ -196,7 +206,10 @@ async function main() {
     assert.ok(filename && process.argv.length === 4, 'Usage: node scripts/native-launch-smoke.mjs ios-ci App.app');
     const path = resolve(filename);
     assert.ok(path.endsWith('.app') && (await stat(path)).isDirectory(), 'Unzip and pass the simulator App.app.');
-    const result = await iosDedicatedSmoke(path);
+    const started = performance.now();
+    const result = await iosDedicatedSmoke(path, undefined, undefined, (message) => {
+      console.error('[iOS smoke +' + ((performance.now() - started) / 1000).toFixed(1) + 's] ' + message);
+    });
     console.log(JSON.stringify({ ...result, artifact: basename(path), physicalDeviceVerified: false }, null, 2));
     return;
   }
