@@ -524,9 +524,9 @@ function RabbitProfile({ id }: { id?: string }) {
           </label>
         </div>
 
-        <div className="flex-1 min-w-0">
+        <div className="w-full min-w-0 flex-1 [overflow-wrap:anywhere] sm:w-auto">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold text-[#1C241E]">{fullName}</h1>
+            <h1 className="min-w-0 max-w-full text-2xl font-bold text-[#1C241E]">{fullName}</h1>
             <span
               className={`text-xs font-bold uppercase px-2.5 py-0.5 rounded-full ${
                 rabbit.sex === 'buck'
@@ -861,7 +861,7 @@ function RabbitProfile({ id }: { id?: string }) {
             {/* Pellet Intake Tracker Card */}
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
                   <h2 className="font-bold text-base text-[#1C241E]">Pellet Intake</h2>
                   <p className="text-xs text-stone-500">
                     Daily ration target &amp; logged feedings for {rabbit.name}
@@ -1340,11 +1340,11 @@ function RabbitProfile({ id }: { id?: string }) {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-xl border border-[#E5E2D8]">
             <div className="sticky top-0 bg-white px-6 py-4 border-b border-stone-200 flex items-center justify-between z-10">
-              <h2 className="font-bold text-lg text-[#1C241E]">Edit {rabbit.name}</h2>
+              <h2 className="min-w-0 font-bold text-lg text-[#1C241E] [overflow-wrap:anywhere]">Edit {rabbit.name}</h2>
               <button
                 type="button"
                 onClick={() => setShowEditRabbit(false)}
-                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+                className="ml-2 shrink-0 p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
