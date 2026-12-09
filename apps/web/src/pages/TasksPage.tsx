@@ -5,6 +5,7 @@ import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/share
 import { ApiError, apiFetch, discardOfflineWrite, getOfflineQueue, isOfflineQueued } from '../lib/api';
 import { publicCalendarUrl } from '../lib/publicUrl';
 import { useAuth } from '../context/AuthContext';
+import { useTaskFocusRefresh } from '../lib/useTaskFocusRefresh';
 import { CompleteTaskModal, getTaskCompletionKind } from '../components/CompleteTaskModal';
 
 function saveFailure(error: unknown) {
@@ -134,6 +135,8 @@ export function TasksPage() {
       if (generation === taskRequest.current) setTaskLoad('failed');
     }
   }
+
+  useTaskFocusRefresh(() => { void loadTasks(); });
 
   async function loadChains() {
     const generation = ++chainRequest.current;
@@ -414,7 +417,8 @@ export function TasksPage() {
               const isToday = t.dueDate === today;
               return (
                 <div key={t.id} className="p-4 flex items-center gap-3">
-                  <button onClick={() => toggleTask(t)} className="text-stone-400 hover:text-emerald-600 cursor-pointer">
+                  <button type="button" aria-label={(t.status === 'completed' ? 'Reopen ' : 'Complete ') + t.title}
+                    onClick={() => void toggleTask(t)} className="text-stone-400 hover:text-emerald-600 cursor-pointer">
                     {t.status === 'completed' ? (
                       <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                     ) : (
