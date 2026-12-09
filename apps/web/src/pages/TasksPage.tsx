@@ -418,26 +418,32 @@ export function TasksPage() {
       </form>
 
       {/* Tabs */}
-      <div className="flex gap-1.5">
+      <div role="group" aria-label="Task views" className="flex flex-wrap gap-1.5">
         <button
+          type="button"
+          aria-pressed={tab === 'pending'}
           onClick={() => setTab('pending')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+          className={`min-w-0 max-w-full [overflow-wrap:anywhere] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
             tab === 'pending' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
           }`}
         >
           Pending{taskLoad === 'loaded' || tasks.length ? ` (${pending.length})` : ''}
         </button>
         <button
+          type="button"
+          aria-pressed={tab === 'completed'}
           onClick={() => setTab('completed')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+          className={`min-w-0 max-w-full [overflow-wrap:anywhere] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
             tab === 'completed' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
           }`}
         >
           Completed{taskLoad === 'loaded' || tasks.length ? ` (${completed.length})` : ''}
         </button>
         <button
+          type="button"
+          aria-pressed={tab === 'chains'}
           onClick={() => setTab('chains')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+          className={`min-w-0 max-w-full [overflow-wrap:anywhere] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
             tab === 'chains' ? 'bg-[#1B4332] text-white' : 'bg-white border border-[#E5E2D8] text-stone-700'
           }`}
         >
