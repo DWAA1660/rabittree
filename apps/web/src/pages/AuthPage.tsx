@@ -29,11 +29,19 @@ export function AuthPage() {
   const [speciesMode, setSpeciesMode] = useState<SpeciesMode>('rabbits');
   const [error, setError] = useState<{ message: string } | null>(null);
   const [notice, setNotice] = useState('');
+  const modeHeading = useRef<HTMLHeadingElement>(null);
+  const previousMode = useRef(mode);
   const errorSummary = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   useEffect(() => { if (error) errorSummary.current?.focus(); }, [error]);
   const [submitting, setSubmitting] = useState(false);
   const [seedDemo, setSeedDemo] = useState(false);
+
+  useEffect(() => {
+    if (previousMode.current === mode) return;
+    previousMode.current = mode;
+    modeHeading.current?.focus();
+  }, [mode]);
 
   useEffect(() => {
     if (mode !== 'reset') {
@@ -123,7 +131,7 @@ export function AuthPage() {
         </div>
         <div className="text-center mb-6">
           <img src="/logo.png" alt="RabbitTree" width="112" height="112" className="mx-auto mb-3 rounded-2xl shadow-xs" />
-          <h1 className="auth-title">{title}</h1>
+          <h1 ref={modeHeading} tabIndex={-1} className="auth-title rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1B4332]">{title}</h1>
           <p className="text-sm text-stone-600 mt-2">
             {description}
           </p>
