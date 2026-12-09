@@ -508,8 +508,9 @@ export function TransferClaimPage() {
         onClose={restorePhotoFocus}
         onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
         aria-labelledby="transfer-photo-preview-title"
-        className="fixed inset-0 m-auto w-auto max-w-3xl overflow-hidden rounded-2xl bg-stone-950 text-white backdrop:bg-black/85 [max-height:calc(100dvh-max(8px,env(safe-area-inset-top))-max(8px,env(safe-area-inset-bottom)))]"
+        className="fixed inset-0 m-auto w-auto max-w-3xl overflow-hidden rounded-2xl bg-stone-950 text-white backdrop:bg-black/85"
         style={{
+          maxHeight: 'calc(100dvh - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)))',
           width: 'calc(100% - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)))',
           transform: 'translate(calc((env(safe-area-inset-left) - env(safe-area-inset-right)) / 2), calc((env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2))',
         }}
@@ -532,7 +533,7 @@ export function TransferClaimPage() {
               <figure className="space-y-2">
                 <img
                   src={apiUrl(lightboxPhoto.photoUrl)}
-                  alt=""
+                  alt={`Transfer photo${lightboxPhoto.tag ? `: ${lightboxPhoto.tag.replaceAll('_', ' ')}` : ''}`}
                   className="mx-auto max-h-[60dvh] max-w-full rounded-xl object-contain"
                 />
                 <figcaption className="rounded-xl bg-white/10 px-3 py-2 text-center text-sm [overflow-wrap:anywhere]">
