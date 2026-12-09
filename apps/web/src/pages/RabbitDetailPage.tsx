@@ -80,6 +80,12 @@ export function RabbitDetailPage() {
   return <RabbitProfile key={id} id={id} />;
 }
 
+const PROFILE_PHOTO_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+};
+const PROFILE_PHOTO_ACCEPT = [...new Set(Object.values(PROFILE_PHOTO_TYPES))].join(',');
+const PROFILE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+
 function RabbitProfile({ id }: { id?: string }) {
   const navigate = useNavigate();
   const { settings } = useAuth();
@@ -95,6 +101,24 @@ function RabbitProfile({ id }: { id?: string }) {
   const [tab, setTab] = useState<'overview' | 'pedigree' | 'photos' | 'weights' | 'litters' | 'records'>('overview');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [photoUploadError, setPhotoUploadError] = useState('');
+  const [photoPreviewInvalid, setPhotoPreviewInvalid] = useState(false);
+  const [photoProgress, setPhotoProgress] = useState<'idle' | 'uploading' | 'saved'>('idle');
+  const photoRequestRef = useRef<AbortController | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => () => photoRequestRef.current?.abort(), []);
+  useEffect(() => {
+    if (!photoFile) {
+      setPhotoPreview('');
+      return;
+    }
+    const preview = URL.createObjectURL(photoFile);
+    setPhotoPreview(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [photoFile]);
 
   // Weight modal / edit state
   const [weightLbs, setWeightLbs] = useState('');
@@ -205,13 +229,51 @@ function RabbitProfile({ id }: { id?: string }) {
     return () => requestRef.current?.abort();
   }, [id, generations]);
 
-  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !id) return;
-    const fd = new FormData();
-    fd.append('photo', file);
-    await apiFetch(`/rabbits/${id}/photo`, { method: 'POST', body: fd });
-    load();
+  function chooseProfilePhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || photoRequestRef.current) return;
+    setPhotoProgress('idle');
+    setPhotoUploadError('');
+    const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const expectedType = Object.hasOwn(PROFILE_PHOTO_TYPES, extension) ? PROFILE_PHOTO_TYPES[extension] : '';
+    if (!expectedType || (file.type && file.type !== expectedType)) {
+      setPhotoUploadError('Choose a JPEG, PNG, WebP, or GIF photo.');
+      return;
+    }
+    if (!file.size || file.size > PROFILE_PHOTO_MAX_BYTES) {
+      setPhotoUploadError('Choose a non-empty photo no larger than 8 MB.');
+      return;
+    }
+    setPhotoPreviewInvalid(false);
+    setPhotoFile(file);
+  }
+
+  async function uploadProfilePhoto() {
+    if (!id || !photoFile || !photoPreview || photoPreviewInvalid || photoRequestRef.current) return;
+    const controller = new AbortController();
+    photoRequestRef.current = controller;
+    setPhotoProgress('uploading');
+    setPhotoUploadError('');
+    const form = new FormData();
+    form.append('photo', photoFile);
+    try {
+      const result = await apiFetch<{ photoUrl: string }>(`/rabbits/${encodeURIComponent(id)}/photo`, {
+        method: 'POST', body: form, signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!result?.photoUrl) throw new Error('The server did not confirm a new profile photo.');
+      setData(previous => previous ? { ...previous, rabbit: { ...previous.rabbit, photoUrl: result.photoUrl } } : previous);
+      setPhotoFile(null);
+      setPhotoProgress('saved');
+      void load();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setPhotoProgress('idle');
+      setPhotoUploadError(error instanceof Error ? error.message : 'The photo could not be uploaded.');
+    } finally {
+      if (photoRequestRef.current === controller) photoRequestRef.current = null;
+    }
   }
 
   function openEditRabbitModal() {
@@ -618,16 +680,46 @@ function RabbitProfile({ id }: { id?: string }) {
 
       {/* Hero Profile Header */}
       <div className="no-print bg-white rounded-2xl border border-[#E5E2D8] p-5 flex flex-col sm:flex-row items-start gap-5">
-        <div className="relative group w-24 h-24 rounded-2xl bg-stone-100 border border-stone-200 overflow-hidden shrink-0 flex items-center justify-center">
-          {rabbit.photoUrl ? (
-            <img src={apiUrl(rabbit.photoUrl)} alt={fullName} className="w-full h-full object-cover" />
-          ) : (
-            <span className="text-4xl">{rabbit.sex === 'buck' ? '♂️' : rabbit.sex === 'doe' ? '♀️' : '🐇'}</span>
+        <div className="w-full max-w-60 shrink-0 space-y-2 sm:w-48">
+          <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl border border-stone-200 bg-stone-100">
+            {rabbit.photoUrl ? (
+              <img src={apiUrl(rabbit.photoUrl)} alt={`Current profile photo of ${fullName}`} className="h-full w-full object-cover" />
+            ) : (
+              <span className="text-4xl">{rabbit.sex === 'buck' ? '♂️' : rabbit.sex === 'doe' ? '♀️' : '🐇'}</span>
+            )}
+          </div>
+          <input ref={photoInputRef} type="file" accept={PROFILE_PHOTO_ACCEPT}
+            aria-label="Choose profile photo file" onChange={chooseProfilePhoto} hidden />
+          <button type="button" className="workspace-button" disabled={photoProgress === 'uploading'}
+            onClick={() => photoInputRef.current?.click()}>
+            <Camera aria-hidden="true" className="h-4 w-4" /> Choose photo
+          </button>
+          <p className="text-xs text-stone-600">JPEG, PNG, WebP, or GIF up to 8 MB.</p>
+          {photoFile && photoPreview && (
+            <div className="space-y-2 rounded-lg border border-stone-200 p-2">
+              {!photoPreviewInvalid && <img key={photoPreview} src={photoPreview} alt="Selected photo preview"
+                className="max-h-28 w-full rounded object-contain" onError={() => {
+                  setPhotoPreviewInvalid(true);
+                  setPhotoUploadError('This file could not be previewed. Choose another photo.');
+                }} />}
+              <p className="break-all text-xs">{photoFile.name}</p>
+              <div className="flex flex-wrap gap-1">
+                <button type="button" className="workspace-button"
+                  disabled={photoPreviewInvalid || photoProgress === 'uploading'}
+                  onClick={() => void uploadProfilePhoto()}>
+                  {photoProgress === 'uploading' ? 'Uploading…' : photoUploadError ? 'Retry upload' : 'Upload photo'}
+                </button>
+                <button type="button" className="workspace-button" disabled={photoProgress === 'uploading'}
+                  onClick={() => { setPhotoFile(null); setPhotoUploadError(''); setPhotoPreviewInvalid(false); }}>
+                  Cancel
+                </button>
+              </div>
+            </div>
           )}
-          <label className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white cursor-pointer">
-            <Camera className="w-5 h-5" />
-            <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
-          </label>
+          {photoUploadError && <p role="alert" className="text-sm text-red-800">{photoUploadError}</p>}
+          <p role="status" className="text-sm text-stone-700">
+            {photoProgress === 'uploading' ? 'Uploading profile photo…' : photoProgress === 'saved' ? 'Profile photo saved.' : ''}
+          </p>
         </div>
 
         <div className="flex-1 min-w-0">
