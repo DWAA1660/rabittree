@@ -31,17 +31,12 @@ function isHerdSort(value: string | null): value is HerdSort {
   return HERD_SORT.some((option) => option === value);
 }
 
-function animalName(rabbit: Rabbit) {
+function animalName(rabbit: Pick<Rabbit, 'name' | 'prefix'>) {
   return [rabbit.prefix, rabbit.name].filter(Boolean).join(' ');
 }
 
-function compareHerd(a: Rabbit, b: Rabbit, sort: HerdSort) {
-  const key = (r: Rabbit) => sort === 'name' ? animalName(r) : sort === 'age' ? r.dob : r[sort];
-  const left = key(a);
-  const right = key(b);
-  return (left && right ? natural.compare(left, right) : left ? -1 : right ? 1 : 0)
-    || natural.compare(animalName(a), animalName(b)) || natural.compare(a.id, b.id);
-}
+type ParentCandidate = Pick<Rabbit, 'id' | 'name' | 'prefix' | 'tattoo' | 'status' | 'sex' | 'species'>;
+type HerdPage = { items: Rabbit[]; page: number; pages: number; total: number; hasCavies: boolean };
 
 function readHerdSort(key: string): HerdSort {
   try {
@@ -51,7 +46,7 @@ function readHerdSort(key: string): HerdSort {
   return 'name';
 }
 
-function parentOption(animal: Rabbit) {
+function parentOption(animal: ParentCandidate) {
   const status = animal.status === 'archived' ? 'Archived'
     : animal.status.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
   return [animalName(animal), animal.tattoo ? `#${animal.tattoo}` : 'No tattoo', status]
@@ -59,11 +54,11 @@ function parentOption(animal: Rabbit) {
 }
 
 function ParentChoice({ label, value, choices, onChange }: {
-  label: string; value: string; choices: Rabbit[]; onChange: (value: string) => void;
+  label: string; value: string; choices: ParentCandidate[]; onChange: (value: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const search = query.trim().toLocaleLowerCase();
-  const ordered = [...choices].sort((a, b) => compareHerd(a, b, 'name'));
+  const ordered = [...choices].sort((a, b) => natural.compare(animalName(a), animalName(b)) || natural.compare(a.id, b.id));
   const matched = ordered.filter((animal) => animal.id === value || parentOption(animal).toLocaleLowerCase().includes(search));
   return <div className="min-w-0 space-y-1">
     <label className="block text-xs font-semibold text-stone-700">
@@ -89,14 +84,18 @@ export function RabbitsPage() {
   const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
   const [tattooSaveError, setTattooSaveError] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
-  const [rabbits, setRabbits] = useState<Rabbit[]>([]);
-  const [allBreeders, setAllBreeders] = useState<Rabbit[]>([]);
+  const [herd, setHerd] = useState<HerdPage>({ items: [], page: 1, pages: 1, total: 0, hasCavies: false });
+  const [herdError, setHerdError] = useState('');
+  const [allBreeders, setAllBreeders] = useState<ParentCandidate[]>([]);
+  const [parentError, setParentError] = useState('');
+  const [parentRetry, setParentRetry] = useState(0);
   const [batchMode, setBatchMode] = useState(false);
   const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const location = useLocation();
   const navigationType = useNavigationType();
-  const q = searchParams.get('q') || '';
+  const q = (searchParams.get('q') || '').slice(0, 120);
+  const requestedPage = searchParams.get('page') || '1';
   const requestedSpecies = searchParams.get('species');
   const speciesFilter = requestedSpecies === 'cavy' || requestedSpecies === 'rabbit' ? requestedSpecies : 'all';
   const requestedSex = searchParams.get('sex');
@@ -113,6 +112,7 @@ export function RabbitsPage() {
 
   function updateParam(key: string, value: string) {
     const next = new URLSearchParams(searchParams);
+    if (['q', 'species', 'sex', 'status', 'includeExternal', 'sort'].includes(key)) next.delete('page');
     if (!value || value === 'all') next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
@@ -168,32 +168,45 @@ export function RabbitsPage() {
     const generation = ++requestSequence.current;
     setLoading(true);
     try {
-      const qs = new URLSearchParams();
+      setHerdError('');
+      const qs = new URLSearchParams({ sort, page: requestedPage });
+      if (q.trim()) qs.set('q', q);
       if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
       if (status !== 'all') qs.set('status', status);
       if (includeExternal) qs.set('includeExternal', 'true');
-      const [list, full, xfr] = await Promise.all([
-        apiFetch<Rabbit[]>(`/rabbits?${qs.toString()}`),
-        apiFetch<Rabbit[]>('/rabbits?includeExternal=true'),
+      const [result, xfr] = await Promise.all([
+        apiFetch<HerdPage>(`/rabbits/herd-page?${qs.toString()}`),
         apiFetch<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>('/transfers').catch(() => ({
           incoming: [],
           sent: [],
         })),
       ]);
       if (generation !== requestSequence.current) return;
-      setRabbits(list);
-      setAllBreeders(full);
+      setHerd(result);
       setTransfers(xfr);
+    } catch (error) {
+      if (generation === requestSequence.current) setHerdError(error instanceof Error ? error.message : 'Could not load the Herd.');
     } finally {
       if (generation === requestSequence.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    void load().catch(() => { /* A later filter change can retry the list. */ });
-    return () => { requestSequence.current++; };
-  }, [speciesFilter, sex, status, includeExternal]);
+    setLoading(true);
+    const timer = window.setTimeout(() => void load(), 120);
+    return () => { window.clearTimeout(timer); requestSequence.current++; };
+  }, [speciesFilter, sex, status, includeExternal, requestedPage, q, sort]);
+
+  useEffect(() => {
+    if (!showNew) return;
+    const controller = new AbortController();
+    setParentError('');
+    void apiFetch<ParentCandidate[]>('/rabbits/herd-parent-choices', { signal: controller.signal })
+      .then((choices) => { if (!controller.signal.aborted) setAllBreeders(choices); })
+      .catch(() => { if (!controller.signal.aborted) setParentError('Could not load parent choices.'); });
+    return () => controller.abort();
+  }, [showNew, parentRetry]);
 
   useEffect(() => {
     if (loading || navigationType !== 'POP' || restoredHistoryKey.current === scrollKey) return;
@@ -320,18 +333,7 @@ export function RabbitsPage() {
     setShowNew(true);
   }
 
-  const filtered = rabbits.filter((r) => {
-    if (!q.trim()) return true;
-    const term = q.trim().toLowerCase();
-    return (
-      r.name.toLowerCase().includes(term) ||
-      r.prefix.toLowerCase().includes(term) ||
-      r.tattoo.toLowerCase().includes(term) ||
-      r.breed.toLowerCase().includes(term) ||
-      r.variety.toLowerCase().includes(term) ||
-      r.cage.toLowerCase().includes(term)
-    );
-  }).sort((a, b) => compareHerd(a, b, sort));
+  const filtered = herd.items;
 
   const filteredRabbits = filtered.filter((r) => (r.species || 'rabbit') === 'rabbit');
   const filteredCavies = filtered.filter((r) => r.species === 'cavy');
@@ -744,12 +746,13 @@ export function RabbitsPage() {
           <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             value={q}
+            maxLength={120}
             onChange={(e) => updateParam('q', e.target.value)}
             placeholder="Search name, tattoo, breed, variety, cage..."
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
           />
         </div>
-        {(settings?.speciesMode === 'both' || speciesFilter !== 'all' || allBreeders.some((r) => r.species === 'cavy')) && (
+        {(settings?.speciesMode === 'both' || speciesFilter !== 'all' || herd.hasCavies) && (
           <select
             aria-label="Filter by species"
             value={speciesFilter}
@@ -808,9 +811,14 @@ export function RabbitsPage() {
 
       {/* Distinct Rabbits & Cavies Sections on the Same Herd Page */}
       {loading ? (
-        <div className="py-12 text-center text-stone-500 text-sm">Loading herd...</div>
+        <div role="status" className="py-12 text-center text-stone-500 text-sm">Loading herd...</div>
+      ) : herdError ? (
+        <p role="alert" className="text-sm text-red-700">{herdError}{' '}
+          <button type="button" className="font-semibold underline" onClick={() => void load()}>Retry Herd</button>
+        </p>
       ) : (
         <div className="space-y-8">
+          <p role="status" className="text-sm text-stone-600">Showing {herd.items.length} of {herd.total} animals</p>
           {caviesFirst ? (
             <>
               {caviesSection}
@@ -821,6 +829,15 @@ export function RabbitsPage() {
               {rabbitsSection}
               {caviesSection}
             </>
+          )}
+          {herd.pages > 1 && (
+            <nav aria-label="Herd pagination" className="flex flex-wrap items-center justify-center gap-3">
+              <button type="button" className="workspace-button" disabled={herd.page === 1}
+                onClick={() => updateParam('page', String(herd.page - 1))}>Previous page</button>
+              <span className="text-sm text-stone-700">Page {herd.page} of {herd.pages}</span>
+              <button type="button" className="workspace-button" disabled={herd.page === herd.pages}
+                onClick={() => updateParam('page', String(herd.page + 1))}>Next page</button>
+            </nav>
           )}
         </div>
       )}
@@ -1013,6 +1030,9 @@ export function RabbitsPage() {
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
+                {parentError && <p role="alert" className="sm:col-span-2 text-sm text-red-700">{parentError}{' '}
+                  <button type="button" className="font-semibold underline" onClick={() => setParentRetry((n) => n + 1)}>Retry parent choices</button>
+                </p>}
                 <ParentChoice key={`sire-${form.species}`} label="Sire (Father)" value={form.sireId}
                   choices={bucks} onChange={(sireId) => setForm((f) => ({ ...f, sireId }))} />
                 <ParentChoice key={`dam-${form.species}`} label="Dam (Mother)" value={form.damId}
