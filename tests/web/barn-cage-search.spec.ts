@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 test('finds cages by section, code, and occupant while preserving collapsed sections and selection', async ({ page, request }, info) => {
-  const email = `barn-cage-search-${info.project.name}@example.test`;
+  const runId = randomUUID();
+  const email = `barn-cage-search-${info.project.name}-${runId}@example.test`;
   const password = 'fixture-only-password';
   const registered = await request.post('/api/v1/auth/register', { data: {
-    email, password, ownerName: 'Cage search fixture', rabbitryName: 'Barn fixture', seedDemo: false,
+    email, password, ownerName: 'Cage search fixture', rabbitryName: `Barn fixture ${runId}`, seedDemo: false,
   } });
   expect(registered.status()).toBe(201);
   const base = { dimensions: '', status: 'active', cageType: 'breeder_doe', notes: '',
@@ -27,6 +29,14 @@ test('finds cages by section, code, and occupant while preserving collapsed sect
   await search.fill('CloVer');
   await expect(page.getByRole('link', { name: /Clover/ })).toBeVisible();
   await expect(page.getByText('N-2', { exact: true })).toHaveCount(0);
+  await search.fill(' ｎ１０１ ');
+  await expect(page.getByRole('link', { name: /Clover/ })).toBeVisible();
+  await expect(page.getByText('N-2', { exact: true })).toHaveCount(0);
+  const cleaning = page.getByLabel('Cleaning status');
+  await cleaning.selectOption('upcoming');
+  await expect(page.getByText('No cages match this search and cleaning status.')).toBeVisible();
+  await cleaning.selectOption('unlogged');
+  await expect(page.getByRole('link', { name: /Clover/ })).toBeVisible();
   await search.fill('South row');
   await expect(page.getByText('S-2', { exact: true })).toBeVisible();
   await expect(north).toHaveCount(0);

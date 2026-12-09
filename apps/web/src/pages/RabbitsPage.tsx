@@ -23,6 +23,33 @@ import { useAuth } from '../context/AuthContext';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 import { canSelectForBatch, HerdBatchActions } from '../components/HerdBatchActions';
 
+const TRANSFER_STATUS_LABELS = {
+  pending: 'Pending',
+  accepted: 'Accepted',
+  cancelled: 'Revoked',
+  declined: 'Declined',
+} satisfies Record<PedigreeTransfer['status'], string>;
+
+type TransferFilter = 'all' | PedigreeTransfer['status'];
+
+function readTransferFilter(value: string | null): TransferFilter {
+  return value === 'pending' || value === 'accepted' || value === 'cancelled' || value === 'declined' ? value : 'all';
+}
+
+function TransferStatusFilter({ label, value, onChange }: {
+  label: string; value: TransferFilter; onChange: (value: string) => void;
+}) {
+  return <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}
+    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm sm:w-auto">
+    <option value="all">All statuses</option>
+    {Object.entries(TRANSFER_STATUS_LABELS).map(([key, status]) => <option key={key} value={key}>{status}</option>)}
+  </select>;
+}
+
+function TransferDate({ value }: { value: string }) {
+  return <div className="text-stone-500">Created <time dateTime={value}>{value.slice(0, 10)}</time></div>;
+}
+
 const HERD_SORT = ['name', 'tattoo', 'age', 'cage'] as const;
 type HerdSort = (typeof HERD_SORT)[number];
 const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -31,17 +58,12 @@ function isHerdSort(value: string | null): value is HerdSort {
   return HERD_SORT.some((option) => option === value);
 }
 
-function animalName(rabbit: Rabbit) {
+function animalName(rabbit: Pick<Rabbit, 'name' | 'prefix'>) {
   return [rabbit.prefix, rabbit.name].filter(Boolean).join(' ');
 }
 
-function compareHerd(a: Rabbit, b: Rabbit, sort: HerdSort) {
-  const key = (r: Rabbit) => sort === 'name' ? animalName(r) : sort === 'age' ? r.dob : r[sort];
-  const left = key(a);
-  const right = key(b);
-  return (left && right ? natural.compare(left, right) : left ? -1 : right ? 1 : 0)
-    || natural.compare(animalName(a), animalName(b)) || natural.compare(a.id, b.id);
-}
+type ParentCandidate = Pick<Rabbit, 'id' | 'name' | 'prefix' | 'tattoo' | 'status' | 'sex' | 'species'>;
+type HerdPage = { items: Rabbit[]; page: number; pages: number; total: number; hasCavies: boolean };
 
 function readHerdSort(key: string): HerdSort {
   try {
@@ -51,7 +73,7 @@ function readHerdSort(key: string): HerdSort {
   return 'name';
 }
 
-function parentOption(animal: Rabbit) {
+function parentOption(animal: ParentCandidate) {
   const status = animal.status === 'archived' ? 'Archived'
     : animal.status.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
   return [animalName(animal), animal.tattoo ? `#${animal.tattoo}` : 'No tattoo', status]
@@ -59,11 +81,11 @@ function parentOption(animal: Rabbit) {
 }
 
 function ParentChoice({ label, value, choices, onChange }: {
-  label: string; value: string; choices: Rabbit[]; onChange: (value: string) => void;
+  label: string; value: string; choices: ParentCandidate[]; onChange: (value: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const search = query.trim().toLocaleLowerCase();
-  const ordered = [...choices].sort((a, b) => compareHerd(a, b, 'name'));
+  const ordered = [...choices].sort((a, b) => natural.compare(animalName(a), animalName(b)) || natural.compare(a.id, b.id));
   const matched = ordered.filter((animal) => animal.id === value || parentOption(animal).toLocaleLowerCase().includes(search));
   return <div className="min-w-0 space-y-1">
     <label className="block text-xs font-semibold text-stone-700">
@@ -84,35 +106,92 @@ function ParentChoice({ label, value, choices, onChange }: {
   </div>;
 }
 
+function newAnimalDefaults(species: Species, prefix: string, breederName: string) {
+  return ({
+    species,
+    prefix: prefix,
+    name: '',
+    breederName: breederName,
+    tattoo: '',
+    registrationNumber: '',
+    gcNumber: '',
+    sex: 'doe' as 'buck' | 'doe' | 'unknown',
+    breed: species === 'cavy' ? 'American' : 'Holland Lop',
+    variety: '',
+    genotype: '',
+    dob: '',
+    cage: '',
+    weightLbs: '',
+    weightOz: '',
+    status: 'active' as Rabbit['status'],
+    sireId: '',
+    damId: '',
+    isPedigreePublic: true,
+    notes: '',
+  });
+}
+
+type NewAnimalDraft = ReturnType<typeof newAnimalDefaults>;
+
+function readNewAnimalDraft(key: string): NewAnimalDraft | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== 'object') return null;
+    const candidate = saved as Record<string, unknown>;
+    if (candidate.species !== 'rabbit' && candidate.species !== 'cavy') return null;
+    if (!['buck', 'doe', 'unknown'].includes(String(candidate.sex))) return null;
+    if (!['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(String(candidate.status))) return null;
+    const template = newAnimalDefaults(candidate.species, '', '');
+    const keys = Object.keys(template) as (keyof NewAnimalDraft)[];
+    if (keys.some((key) => typeof candidate[key] !== typeof template[key])) return null;
+    return Object.fromEntries(keys.map((key) => [key, candidate[key]])) as NewAnimalDraft;
+  } catch {
+    return null;
+  }
+}
+
 export function RabbitsPage() {
-  const { settings, user } = useAuth();
+  const { user } = useAuth();
+  return user ? <AccountRabbitsPage key={user.id} accountId={user.id} /> : null;
+}
+
+function AccountRabbitsPage({ accountId }: { accountId: string }) {
+  const { settings } = useAuth();
   const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
   const [tattooSaveError, setTattooSaveError] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
-  const [rabbits, setRabbits] = useState<Rabbit[]>([]);
-  const [allBreeders, setAllBreeders] = useState<Rabbit[]>([]);
+  const [herd, setHerd] = useState<HerdPage>({ items: [], page: 1, pages: 1, total: 0, hasCavies: false });
+  const [herdError, setHerdError] = useState('');
+  const [allBreeders, setAllBreeders] = useState<ParentCandidate[]>([]);
+  const [parentError, setParentError] = useState('');
+  const [parentRetry, setParentRetry] = useState(0);
   const [batchMode, setBatchMode] = useState(false);
   const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const location = useLocation();
   const navigationType = useNavigationType();
-  const q = searchParams.get('q') || '';
+  const q = (searchParams.get('q') || '').slice(0, 120);
+  const requestedPage = searchParams.get('page') || '1';
   const requestedSpecies = searchParams.get('species');
   const speciesFilter = requestedSpecies === 'cavy' || requestedSpecies === 'rabbit' ? requestedSpecies : 'all';
   const requestedSex = searchParams.get('sex');
   const sex = requestedSex === 'buck' || requestedSex === 'doe' ? requestedSex : 'all';
   const requestedStatus = searchParams.get('status');
   const status = requestedStatus && ['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(requestedStatus) ? requestedStatus : 'all';
-  const includeExternal = searchParams.get('includeExternal') === 'true';
-  const sortPreferenceKey = `rabbittree:herd-sort:${user?.id || 'local'}`;
+  const activeDashboardHerd = searchParams.get('dashboard') === 'active-herd';
+  const includeExternal = !activeDashboardHerd && searchParams.get('includeExternal') === 'true';
+  const sortPreferenceKey = `rabbittree:herd-sort:${accountId}`;
   const urlSort = searchParams.get('sort');
   const sort = isHerdSort(urlSort) ? urlSort : readHerdSort(sortPreferenceKey);
   const requestSequence = useRef(0);
   const restoredHistoryKey = useRef<string | null>(null);
-  const scrollKey = `rabbittree:herd-scroll:${user?.id || 'local'}:${location.key}`;
+  const scrollKey = `rabbittree:herd-scroll:${accountId}:${location.key}`;
 
   function updateParam(key: string, value: string) {
     const next = new URLSearchParams(searchParams);
+    if (['dashboard', 'q', 'species', 'sex', 'status', 'includeExternal', 'sort'].includes(key)) next.delete('page');
     if (!value || value === 'all') next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
@@ -136,64 +215,127 @@ export function RabbitsPage() {
     incoming: [],
     sent: [],
   });
-  const [showTransfers, setShowTransfers] = useState(false);
+  const showTransfers = searchParams.get('transfers') === '1';
+  const incomingFilter = readTransferFilter(searchParams.get('incomingStatus'));
+  const sentFilter = readTransferFilter(searchParams.get('sentStatus'));
+  const incomingTransfers = transfers.incoming.filter((t) => incomingFilter === 'all' || t.status === incomingFilter);
+  const sentTransfers = transfers.sent.filter((t) => sentFilter === 'all' || t.status === sentFilter);
+  const [transfersLoaded, setTransfersLoaded] = useState(false);
+  const [transferLoadFailed, setTransferLoadFailed] = useState(false);
+  const [transferActionError, setTransferActionError] = useState('');
+  const transferAction = useRef<string | null>(null);
+  const [updatingTransfer, setUpdatingTransfer] = useState<string | null>(null);
   const [copiedTransferId, setCopiedTransferId] = useState<string | null>(null);
   const [genotypeError, setGenotypeError] = useState('');
 
-  // New animal form state
-  const [form, setForm] = useState({
-    species: defaultSpecies as Species,
-    prefix: settings?.prefix || '',
-    name: '',
-    breederName: settings?.name || '',
-    tattoo: '',
-    registrationNumber: '',
-    gcNumber: '',
-    sex: 'doe' as 'buck' | 'doe' | 'unknown',
-    breed: defaultSpecies === 'cavy' ? 'American' : 'Holland Lop',
-    variety: '',
-    genotype: '',
-    dob: '',
-    cage: '',
-    weightLbs: '',
-    weightOz: '',
-    status: 'active' as Rabbit['status'],
-    sireId: '',
-    damId: '',
-    isPedigreePublic: true,
-    notes: '',
-  });
+  const freshForm = (species = defaultSpecies) => newAnimalDefaults(species, settings?.prefix || '', settings?.name || '');
+  const draftKey = `rabbittree:herd-create-draft:v1:${accountId}`;
+  const [form, setForm] = useState(() => freshForm());
+  const [formBaseline, setFormBaseline] = useState(() => JSON.stringify(freshForm()));
+  const [pendingDraft, setPendingDraft] = useState(() => readNewAnimalDraft(draftKey));
+  const [draftStorageFailed, setDraftStorageFailed] = useState(false);
+  const lastWrittenDraft = useRef<string | null>(null);
+  const serialized = JSON.stringify(form);
+  const formDirty = serialized !== formBaseline;
+
+  useEffect(() => {
+    if (!showNew || pendingDraft) return;
+    try {
+      if (formDirty) {
+        localStorage.setItem(draftKey, serialized);
+        lastWrittenDraft.current = serialized;
+      } else if (lastWrittenDraft.current) {
+        // If every edit was undone, remove only the draft this form wrote.
+        if (localStorage.getItem(draftKey) === lastWrittenDraft.current) localStorage.removeItem(draftKey);
+        lastWrittenDraft.current = null;
+      }
+      setDraftStorageFailed(false);
+    } catch {
+      setDraftStorageFailed(true);
+    }
+  }, [draftKey, showNew, pendingDraft, formDirty, serialized]);
+
+  function closeAnimalForm() {
+    setShowNew(false);
+    if (searchParams.has('new')) updateParam('new', '');
+  }
+
+  function restartAnimalForm(species = defaultSpecies) {
+    const next = freshForm(species);
+    setForm(next);
+    setFormBaseline(JSON.stringify(next));
+    setTattooSaveError('');
+    setGenotypeError('');
+  }
+
+  function clearAnimalDraft() {
+    try {
+      localStorage.removeItem(draftKey);
+      lastWrittenDraft.current = null;
+      setDraftStorageFailed(false);
+      setPendingDraft(null);
+      restartAnimalForm(form.species);
+      return true;
+    } catch {
+      setDraftStorageFailed(true);
+      return false;
+    }
+  }
+
+  function restoreAnimalDraft() {
+    if (!pendingDraft) return;
+    const draft = pendingDraft;
+    const baseline = freshForm(draft.species);
+    setForm(draft);
+    setFormBaseline(JSON.stringify(baseline));
+    setPendingDraft(null);
+  }
 
   async function load() {
     const generation = ++requestSequence.current;
     setLoading(true);
     try {
-      const qs = new URLSearchParams();
+      setHerdError('');
+      const qs = new URLSearchParams({ sort, page: requestedPage });
+      if (q.trim()) qs.set('q', q);
       if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
       if (status !== 'all') qs.set('status', status);
+      if (activeDashboardHerd) qs.set('scope', 'active-herd');
       if (includeExternal) qs.set('includeExternal', 'true');
-      const [list, full, xfr] = await Promise.all([
-        apiFetch<Rabbit[]>(`/rabbits?${qs.toString()}`),
-        apiFetch<Rabbit[]>('/rabbits?includeExternal=true'),
-        apiFetch<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>('/transfers').catch(() => ({
-          incoming: [],
-          sent: [],
-        })),
+      const [result, xfr] = await Promise.all([
+        apiFetch<HerdPage>(`/rabbits/herd-page?${qs.toString()}`),
+        apiFetch<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>('/transfers').catch(() => null),
       ]);
       if (generation !== requestSequence.current) return;
-      setRabbits(list);
-      setAllBreeders(full);
-      setTransfers(xfr);
+      setHerd(result);
+      if (xfr) {
+        setTransfers(xfr);
+        setTransfersLoaded(true);
+      }
+      setTransferLoadFailed(!xfr);
+    } catch (error) {
+      if (generation === requestSequence.current) setHerdError(error instanceof Error ? error.message : 'Could not load the Herd.');
     } finally {
       if (generation === requestSequence.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    void load().catch(() => { /* A later filter change can retry the list. */ });
-    return () => { requestSequence.current++; };
-  }, [speciesFilter, sex, status, includeExternal]);
+    setLoading(true);
+    const timer = window.setTimeout(() => void load(), 120);
+    return () => { window.clearTimeout(timer); requestSequence.current++; };
+  }, [speciesFilter, sex, status, includeExternal, requestedPage, q, sort, activeDashboardHerd]);
+
+  useEffect(() => {
+    if (!showNew) return;
+    const controller = new AbortController();
+    setParentError('');
+    void apiFetch<ParentCandidate[]>('/rabbits/herd-parent-choices', { signal: controller.signal })
+      .then((choices) => { if (!controller.signal.aborted) setAllBreeders(choices); })
+      .catch(() => { if (!controller.signal.aborted) setParentError('Could not load parent choices.'); });
+    return () => controller.abort();
+  }, [showNew, parentRetry]);
 
   useEffect(() => {
     if (loading || navigationType !== 'POP' || restoredHistoryKey.current === scrollKey) return;
@@ -260,40 +402,28 @@ export function RabbitsPage() {
     });
     if (!saved) return;
 
-    setShowNew(false);
-    if (searchParams.has('new')) updateParam('new', '');
-    setForm((f) => ({
-      ...f,
-      name: '',
-      tattoo: '',
-      registrationNumber: '',
-      gcNumber: '',
-      variety: '',
-      genotype: '',
-      dob: '',
-      cage: '',
-      weightLbs: '',
-      weightOz: '',
-      status: 'active',
-      sireId: '',
-      damId: '',
-      notes: '',
-    }));
+    clearAnimalDraft();
+    closeAnimalForm();
     load();
   }
 
   const pendingIncoming = transfers.incoming.filter((t) => t.status === 'pending');
 
-  async function handleCancelTransfer(transferId: string) {
-    if (!confirm('Revoke this pending pedigree transfer?')) return;
-    await apiFetch(`/transfers/${transferId}/cancel`, { method: 'POST' });
-    load();
-  }
-
-  async function handleDeclineTransfer(transferId: string) {
-    if (!confirm('Decline this incoming pedigree transfer?')) return;
-    await apiFetch(`/transfers/${transferId}/decline`, { method: 'POST' });
-    load();
+  async function changeTransfer(transferId: string, action: 'cancel' | 'decline') {
+    if (transferAction.current) return;
+    if (!confirm(action === 'cancel' ? 'Revoke this pending pedigree transfer?' : 'Decline this incoming pedigree transfer?')) return;
+    transferAction.current = transferId;
+    setUpdatingTransfer(transferId);
+    setTransferActionError('');
+    try {
+      await apiFetch(`/transfers/${transferId}/${action}`, { method: 'POST' });
+      await load();
+    } catch (error) {
+      setTransferActionError(error instanceof Error ? error.message : 'Could not update this transfer.');
+    } finally {
+      transferAction.current = null;
+      setUpdatingTransfer(null);
+    }
   }
 
   function copyTransferLink(t: PedigreeTransfer) {
@@ -307,37 +437,18 @@ export function RabbitsPage() {
   const does = eligibleParents.filter((r) => r.sex === 'doe');
 
   function openAddModal(species: Species) {
-    setGenotypeError('');
-    setForm((f) => ({
-      ...f,
-      species,
-      sireId: f.species === species ? f.sireId : '',
-      damId: f.species === species ? f.damId : '',
-      breed: species === 'cavy' ? 'American' : 'Holland Lop',
-      variety: '',
-      genotype: '',
-    }));
+    restartAnimalForm(species);
+    setPendingDraft(readNewAnimalDraft(draftKey));
     setShowNew(true);
   }
 
-  const filtered = rabbits.filter((r) => {
-    if (!q.trim()) return true;
-    const term = q.trim().toLowerCase();
-    return (
-      r.name.toLowerCase().includes(term) ||
-      r.prefix.toLowerCase().includes(term) ||
-      r.tattoo.toLowerCase().includes(term) ||
-      r.breed.toLowerCase().includes(term) ||
-      r.variety.toLowerCase().includes(term) ||
-      r.cage.toLowerCase().includes(term)
-    );
-  }).sort((a, b) => compareHerd(a, b, sort));
+  const filtered = herd.items;
 
   const filteredRabbits = filtered.filter((r) => (r.species || 'rabbit') === 'rabbit');
   const filteredCavies = filtered.filter((r) => r.species === 'cavy');
 
-  const showRabbitSection = speciesFilter !== 'cavy';
-  const showCavySection = speciesFilter !== 'rabbit';
+  const showRabbitSection = speciesFilter !== 'cavy' && (herd.pages === 1 || filteredRabbits.length > 0);
+  const showCavySection = speciesFilter !== 'rabbit' && (herd.pages === 1 || filteredCavies.length > 0);
   const caviesFirst = settings?.speciesMode === 'cavies';
 
   const renderAnimalCard = (r: Rabbit) => (
@@ -402,12 +513,12 @@ export function RabbitsPage() {
 
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
           {r.tattoo && (
-            <span className="font-mono bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded">
+            <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded">
               #{r.tattoo}
             </span>
           )}
           {r.cage && (
-            <span className="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded">Cage {r.cage}</span>
+            <span className="min-w-0 max-w-full [overflow-wrap:anywhere] bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded">Cage {r.cage}</span>
           )}
           {r.weightGrams ? (
             <span className="text-stone-600">{formatWeight(r.weightGrams, settings?.weightUnit)}</span>
@@ -520,7 +631,7 @@ export function RabbitsPage() {
             {batchMode ? 'Done selecting' : 'Select animals'}
           </button>
           <button
-            onClick={() => setShowTransfers((s) => !s)}
+            onClick={() => updateParam('transfers', showTransfers ? '' : '1')}
             className={`inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border text-sm font-semibold shadow-xs cursor-pointer ${
               showTransfers || pendingIncoming.length > 0
                 ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950'
@@ -555,6 +666,10 @@ export function RabbitsPage() {
         </div>
       </div>
 
+      {activeDashboardHerd && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: active, junior, or for sale animals in your herd.</span>
+        <button type="button" onClick={() => updateParam('dashboard', '')} className="workspace-button">Clear dashboard herd filter</button>
+      </div>}
       <HerdBatchActions active={batchMode} selected={batchSelected} setSelected={setBatchSelected} visible={filtered}
         onChanged={() => { void load(); }} onClose={() => { setBatchMode(false); setBatchSelected(new Set()); }} />
 
@@ -590,7 +705,7 @@ export function RabbitsPage() {
               Review &amp; Accept →
             </Link>
             <button
-              onClick={() => setShowTransfers(true)}
+              onClick={() => updateParam('transfers', '1')}
               className="px-3 py-2 rounded-xl bg-white border border-amber-300 text-amber-950 text-xs font-semibold cursor-pointer"
             >
               View All
@@ -611,26 +726,35 @@ export function RabbitsPage() {
                 Accept incoming rabbits &amp; full lineages from sellers, or copy/manage transfer links for rabbits you&apos;ve sold.
               </p>
             </div>
-            <button onClick={() => setShowTransfers(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+            <button type="button" aria-label="Close pedigree transfers" onClick={() => updateParam('transfers', '')} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="grid md:grid-cols-2 gap-4">
+          {transferLoadFailed && (
+            <p role="alert" className="text-xs text-red-700">Could not refresh pedigree transfers.{' '}
+              <button type="button" className="font-semibold underline" onClick={() => void load().catch(() => {})}>Retry transfers</button>
+            </p>
+          )}
+          {transferActionError && <p role="alert" className="text-xs text-red-700">{transferActionError}</p>}
+          {!transfersLoaded && !transferLoadFailed && <p role="status" className="text-xs text-stone-600">Loading pedigree transfers…</p>}
+          {transfersLoaded && <div className="grid md:grid-cols-2 gap-4">
             {/* Incoming */}
-            <div className="space-y-2">
+            <section aria-label="Incoming transfers" className="min-w-0 space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                Incoming ({transfers.incoming.length})
+                Incoming ({incomingTransfers.length}{incomingFilter !== 'all' ? ` of ${transfers.incoming.length}` : ''})
               </h3>
-              {transfers.incoming.length === 0 ? (
+              <TransferStatusFilter label="Filter incoming transfers by status" value={incomingFilter}
+                onChange={(value) => updateParam('incomingStatus', value)} />
+              {incomingTransfers.length === 0 ? (
                 <div className="rounded-xl bg-stone-50 p-4 text-xs text-stone-500">
-                  No incoming pedigree transfers yet.
+                  {incomingFilter === 'all' ? 'No incoming pedigree transfers yet.' : 'No incoming transfers match this status.'}
                 </div>
               ) : (
-                transfers.incoming.map((t) => (
+                incomingTransfers.map((t) => (
                   <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 basis-[min(9rem,100%)] [overflow-wrap:anywhere]">
                         <div className="font-bold text-[#1C241E]">
                           {t.rabbitPrefix ? `${t.rabbitPrefix} ` : ''}{t.rabbitName}
                         </div>
@@ -638,9 +762,10 @@ export function RabbitsPage() {
                           From {t.sellerRabbitryName} • {t.ancestorsCount} ancestors
                           {t.photosCount > 0 ? ` • ${t.photosCount} photos` : ''}
                         </div>
+                        <TransferDate value={t.createdAt} />
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        className={`max-w-full rounded-full px-2 py-0.5 text-[10px] font-bold uppercase [overflow-wrap:anywhere] ${
                           t.status === 'pending'
                             ? 'bg-amber-100 text-amber-900'
                             : t.status === 'accepted'
@@ -648,19 +773,19 @@ export function RabbitsPage() {
                               : 'bg-stone-100 text-stone-600'
                         }`}
                       >
-                        {t.status}
+                        {TRANSFER_STATUS_LABELS[t.status]}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Link
                         to={`/transfer/${t.transferToken}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white font-bold"
+                        className="inline-flex max-w-full min-w-0 items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white font-bold"
                       >
                         {t.status === 'pending' ? 'Review & Accept' : 'View Transfer'} <ExternalLink className="w-3 h-3" />
                       </Link>
                       {t.status === 'pending' && (
                         <button
-                          onClick={() => handleDeclineTransfer(t.id)}
+                          type="button" disabled={updatingTransfer !== null} onClick={() => void changeTransfer(t.id, 'decline')}
                           className="px-2.5 py-1 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-50 cursor-pointer"
                         >
                           Decline
@@ -670,22 +795,24 @@ export function RabbitsPage() {
                   </div>
                 ))
               )}
-            </div>
+            </section>
 
             {/* Sent */}
-            <div className="space-y-2">
+            <section aria-label="Sent transfers" className="min-w-0 space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                Sent ({transfers.sent.length})
+                Sent ({sentTransfers.length}{sentFilter !== 'all' ? ` of ${transfers.sent.length}` : ''})
               </h3>
-              {transfers.sent.length === 0 ? (
+              <TransferStatusFilter label="Filter sent transfers by status" value={sentFilter}
+                onChange={(value) => updateParam('sentStatus', value)} />
+              {sentTransfers.length === 0 ? (
                 <div className="rounded-xl bg-stone-50 p-4 text-xs text-stone-500">
-                  No outgoing transfers yet. Open any rabbit and click <strong>Sell &amp; Transfer Pedigree</strong>!
+                  {sentFilter === 'all' ? 'No outgoing transfers yet. Open any rabbit to start a transfer.' : 'No sent transfers match this status.'}
                 </div>
               ) : (
-                transfers.sent.map((t) => (
+                sentTransfers.map((t) => (
                   <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 basis-[min(9rem,100%)] [overflow-wrap:anywhere]">
                         <div className="font-bold text-[#1C241E]">
                           {t.rabbitPrefix ? `${t.rabbitPrefix} ` : ''}{t.rabbitName}
                         </div>
@@ -694,9 +821,10 @@ export function RabbitsPage() {
                           {t.ancestorsCount} ancestors
                           {t.photosCount > 0 ? ` • ${t.photosCount} photos` : ''}
                         </div>
+                        <TransferDate value={t.createdAt} />
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        className={`max-w-full rounded-full px-2 py-0.5 text-[10px] font-bold uppercase [overflow-wrap:anywhere] ${
                           t.status === 'pending'
                             ? 'bg-amber-100 text-amber-900'
                             : t.status === 'accepted'
@@ -704,26 +832,26 @@ export function RabbitsPage() {
                               : 'bg-stone-100 text-stone-600'
                         }`}
                       >
-                        {t.status}
+                        {TRANSFER_STATUS_LABELS[t.status]}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
+                      {t.status === 'pending' && <button type="button"
                         onClick={() => copyTransferLink(t)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] text-[#1B4332] font-bold cursor-pointer"
+                        className="inline-flex max-w-full min-w-0 items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] text-[#1B4332] font-bold cursor-pointer"
                       >
                         {copiedTransferId === t.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         {copiedTransferId === t.id ? 'Copied!' : 'Copy Claim Link'}
-                      </button>
+                      </button>}
                       <Link
                         to={`/transfer/${t.transferToken}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
+                        className="inline-flex max-w-full min-w-0 items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
                       >
                         Open <ExternalLink className="w-3 h-3" />
                       </Link>
                       {t.status === 'pending' && (
                         <button
-                          onClick={() => handleCancelTransfer(t.id)}
+                          type="button" disabled={updatingTransfer !== null} onClick={() => void changeTransfer(t.id, 'cancel')}
                           className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
                         >
                           Revoke
@@ -733,8 +861,8 @@ export function RabbitsPage() {
                   </div>
                 ))
               )}
-            </div>
-          </div>
+            </section>
+          </div>}
         </div>
       )}
 
@@ -744,12 +872,13 @@ export function RabbitsPage() {
           <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             value={q}
+            maxLength={120}
             onChange={(e) => updateParam('q', e.target.value)}
             placeholder="Search name, tattoo, breed, variety, cage..."
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
           />
         </div>
-        {(settings?.speciesMode === 'both' || speciesFilter !== 'all' || allBreeders.some((r) => r.species === 'cavy')) && (
+        {(settings?.speciesMode === 'both' || speciesFilter !== 'all' || herd.hasCavies) && (
           <select
             aria-label="Filter by species"
             value={speciesFilter}
@@ -799,6 +928,7 @@ export function RabbitsPage() {
           <input
             type="checkbox"
             checked={includeExternal}
+            disabled={activeDashboardHerd}
             onChange={(e) => updateParam('includeExternal', e.target.checked ? 'true' : '')}
             className="accent-[#1B4332]"
           />
@@ -808,9 +938,14 @@ export function RabbitsPage() {
 
       {/* Distinct Rabbits & Cavies Sections on the Same Herd Page */}
       {loading ? (
-        <div className="py-12 text-center text-stone-500 text-sm">Loading herd...</div>
+        <div role="status" className="py-12 text-center text-stone-500 text-sm">Loading herd...</div>
+      ) : herdError ? (
+        <p role="alert" className="text-sm text-red-700">{herdError}{' '}
+          <button type="button" className="font-semibold underline" onClick={() => void load()}>Retry Herd</button>
+        </p>
       ) : (
         <div className="space-y-8">
+          <p role="status" className="text-sm text-stone-600">Showing {herd.items.length} of {herd.total} animals</p>
           {caviesFirst ? (
             <>
               {caviesSection}
@@ -821,6 +956,15 @@ export function RabbitsPage() {
               {rabbitsSection}
               {caviesSection}
             </>
+          )}
+          {herd.pages > 1 && (
+            <nav aria-label="Herd pagination" className="flex flex-wrap items-center justify-center gap-3">
+              <button type="button" className="workspace-button" disabled={herd.page === 1}
+                onClick={() => updateParam('page', String(herd.page - 1))}>Previous page</button>
+              <span className="text-sm text-stone-700">Page {herd.page} of {herd.pages}</span>
+              <button type="button" className="workspace-button" disabled={herd.page === herd.pages}
+                onClick={() => updateParam('page', String(herd.page + 1))}>Next page</button>
+            </nav>
           )}
         </div>
       )}
@@ -834,13 +978,23 @@ export function RabbitsPage() {
                 Add New {form.species === 'cavy' ? 'Cavy (Guinea Pig)' : 'Rabbit'}
               </h2>
               <button
-                onClick={() => { setShowNew(false); if (searchParams.has('new')) updateParam('new', ''); }}
+                onClick={closeAnimalForm}
+                aria-label={formDirty ? 'Close and keep animal draft' : 'Close new animal form'}
                 className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="p-6 space-y-4">
+            {draftStorageFailed && <p role="alert" className="px-6 pt-3 text-sm text-red-700">This browser could not update the saved draft. Keep the form open to avoid losing edits.</p>}
+            {pendingDraft ? (
+              <div className="p-6 space-y-3">
+                <p role="status" className="text-sm font-semibold">You have an unsaved animal draft on this device.</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={restoreAnimalDraft} className="workspace-button workspace-button-primary">Restore draft</button>
+                  <button type="button" onClick={clearAnimalDraft} className="workspace-button">Discard draft</button>
+                </div>
+              </div>
+            ) : <form onSubmit={handleCreate} className="p-6 space-y-4">
               {tattooSaveError && <p role="alert" className="text-sm text-red-700">{tattooSaveError}</p>}
               <div className="grid grid-cols-2 gap-2">
                 {[
@@ -1013,6 +1167,9 @@ export function RabbitsPage() {
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
+                {parentError && <p role="alert" className="sm:col-span-2 text-sm text-red-700">{parentError}{' '}
+                  <button type="button" className="font-semibold underline" onClick={() => setParentRetry((n) => n + 1)}>Retry parent choices</button>
+                </p>}
                 <ParentChoice key={`sire-${form.species}`} label="Sire (Father)" value={form.sireId}
                   choices={bucks} onChange={(sireId) => setForm((f) => ({ ...f, sireId }))} />
                 <ParentChoice key={`dam-${form.species}`} label="Dam (Mother)" value={form.damId}
@@ -1043,11 +1200,12 @@ export function RabbitsPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => { setShowNew(false); if (searchParams.has('new')) updateParam('new', ''); }}
+                  onClick={closeAnimalForm}
                   className="px-4 py-2 rounded-xl border border-stone-300 text-sm font-medium cursor-pointer"
                 >
-                  Cancel
+                  {formDirty ? 'Keep draft and close' : 'Cancel'}
                 </button>
+                {formDirty && <button type="button" className="workspace-button" onClick={() => { if (clearAnimalDraft()) closeAnimalForm(); }}>Discard draft</button>}
                 <button
                   type="submit"
                   className={`px-5 py-2 rounded-xl text-white text-sm font-semibold cursor-pointer ${
@@ -1059,7 +1217,7 @@ export function RabbitsPage() {
                   {form.species === 'cavy' ? 'Save Cavy' : 'Save Rabbit'}
                 </button>
               </div>
-            </form>
+            </form>}
           </div>
         </div>
       )}

@@ -13,7 +13,9 @@ test('archives a supply with quantity history, retains that history, and shows d
     expect(res.status()).toBe(201);
     return (await res.json()).id as string;
   }
-  const hay = await supply('Audit hay');
+  const enlarged = info.project.name === 'small-phone';
+  const hayName = enlarged ? `Audit hay ${'LongBarnSupply'.repeat(8)}` : 'Audit hay';
+  const hay = await supply(hayName);
   const plain = await supply('Unused audit supply');
   const add = await request.put(`/api/v1/barn/inventory/${hay}`, { headers, data: { delta: 1 } });
   expect(add.status()).toBe(200);
@@ -27,12 +29,31 @@ test('archives a supply with quantity history, retains that history, and shows d
   await expect(page.getByRole('heading', { name: 'Rabbitry overview' })).toBeVisible();
   await page.goto('/barn');
   await page.getByRole('button', { name: /Feed & Supply Inventory/ }).click();
-  const card = page.getByRole('article', { name: 'Audit hay' });
+  const card = page.getByRole('article', { name: hayName, exact: true });
+  if (enlarged) await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  async function expectHeaderFits(action: 'Archive' | 'Restore') {
+    if (!enlarged) return;
+    const title = card.getByRole('heading', { name: hayName, exact: true });
+    const button = card.getByRole('button', { name: action, exact: true });
+    await expect(button).toBeVisible();
+    const bounds = await card.boundingBox();
+    const actionBounds = await button.boundingBox();
+    const titleBounds = await title.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(321);
+    for (const child of [titleBounds, actionBounds]) {
+      expect(child).not.toBeNull();
+      expect(child!.x).toBeGreaterThanOrEqual(bounds!.x - 1);
+      expect(child!.x + child!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width + 1);
+    }
+    expect(await title.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await expectHeaderFits('Archive');
   await expect(card.getByText(/without losing its history/)).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Permanently delete Audit hay' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: `Permanently delete ${hayName}` })).toHaveCount(0);
   page.once('dialog', (dialog) => dialog.accept());
   await card.getByRole('button', { name: 'Archive', exact: true }).click();
-  await expect(page.getByText('Audit hay archived. Quantity history retained.')).toBeVisible();
+  await expect(page.getByText(`${hayName} archived. Quantity history retained.`)).toBeVisible();
   await expect(card).toHaveCount(0);
   const archivedUpdate = await request.put(`/api/v1/barn/inventory/${hay}`, { headers, data: { delta: 1 } });
   expect(archivedUpdate.status()).toBe(409);
@@ -40,10 +61,13 @@ test('archives a supply with quantity history, retains that history, and shows d
   await expect(card).toBeVisible();
   await card.getByText('Recent adjustment history', { exact: true }).click();
   await expect(card.getByText(/\+1 bags/)).toBeVisible();
+  await expectHeaderFits('Restore');
   await card.getByRole('button', { name: 'Restore', exact: true }).click();
-  await expect(page.getByText('Audit hay restored to active inventory.')).toBeVisible();
+  await expect(page.getByText(`${hayName} restored to active inventory.`)).toBeVisible();
   await page.getByRole('button', { name: 'Active supplies' }).click();
   await expect(card).toBeVisible();
+
+  if (enlarged) await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
 
   await page.route(`**/api/v1/barn/inventory/${plain}`, (route) => route.fulfill({
     status: 503, json: { error: 'Fixture: inventory removal unavailable' },
