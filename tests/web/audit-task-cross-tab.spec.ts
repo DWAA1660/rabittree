@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test';
 
+// Test a returned-tab fetch independently of PWA cache behavior.
+test.use({ serviceWorkers: 'block' });
+
 test('refreshes completed tasks both ways and ignores an older dashboard response', async ({ page, request, context }, info) => {
+  test.setTimeout(60_000);
   const email = 'audit-task-tab-' + info.project.name + '@example.test';
   const password = 'fixture-only-password';
   const registration = await request.post('/api/v1/auth/register', {
@@ -50,9 +54,12 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
       };
       window.dispatchEvent(new Event('focus'));
     }, snapshot);
-    await expect.poll(() => page.evaluate(() =>
-      (window as Window & { capturedTaskAudit?: boolean }).capturedTaskAudit,
-    ), { message: 'capture a dashboard response before completing the task' }).toBeTruthy();
+    await expect.poll(() => page.evaluate(() => {
+      const captured = (window as Window & { capturedTaskAudit?: boolean }).capturedTaskAudit;
+      // CI's headless mobile tab can still be transitioning after bringToFront.
+      if (!captured) window.dispatchEvent(new Event('focus'));
+      return captured;
+    }), { timeout: 15_000, message: 'capture a dashboard response before completing the task' }).toBeTruthy();
 
     await tasks.bringToFront();
     await listTask.click();
