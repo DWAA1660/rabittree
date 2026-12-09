@@ -1640,6 +1640,10 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const reservationId = typeof b.reservationId === 'string' && b.reservationId ? b.reservationId : null;
+    if (reservationId && (b.pickupType !== 'incoming_pickup' || b.routeId)) {
+      res.status(400).json({ error: 'A rider reservation can only link to an incoming pickup, not to a separate route.' });
+      return;
+    }
     if (reservationId && !db.prepare(`
       SELECT id FROM route_reservations WHERE id = ? AND (requester_user_id = ? OR seller_user_id = ?)
         AND status = 'approved'
@@ -1772,6 +1776,10 @@ export function createDeliveriesRouter(db: DB): Router {
     const nextStatus = completeAndRecordSale ? 'completed' : b.status ?? existing.status;
     const nextType: PickupType = b.pickupType ?? existing.pickup_type;
     const nextRouteId = b.routeId === undefined ? existing.route_id : b.routeId;
+    if (existing.route_reservation_id && (nextType !== 'incoming_pickup' || nextRouteId)) {
+      res.status(409).json({ error: 'This reservation-linked handoff must stay an incoming pickup. Create a separate handoff for another type.' });
+      return;
+    }
     const previousBookedRoute = existing.status !== 'cancelled' ? existing.route_id : null;
     const nextBookedRoute = nextStatus !== 'cancelled' ? nextRouteId : null;
     if (nextBookedRoute && nextBookedRoute !== previousBookedRoute) {
