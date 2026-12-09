@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Router, type Response } from 'express';
 import multer from 'multer';
 import {
@@ -1088,6 +1089,82 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       return;
     }
     res.json({ ok: true });
+  });
+
+  function marketplaceListingState(id: string, uid: string) {
+    const row = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(id, uid) as
+      (Record<string, unknown> & { id: string; name: string; status: Rabbit['status']; is_public_for_sale: number }) | undefined;
+    if (!row) return null;
+    const photos = db.prepare('SELECT * FROM rabbit_photos WHERE rabbit_id = ? ORDER BY id').all(id);
+    const pins = db.prepare('SELECT * FROM rabbit_route_pins WHERE rabbit_id = ? ORDER BY id').all(id);
+    return {
+      row, version: createHash('sha256').update(JSON.stringify([row, photos, pins])).digest('hex'),
+      discoverable: (Boolean(row.is_public_for_sale) || row.status === 'for_sale') &&
+        !['sold', 'butchered', 'deceased', 'archived'].includes(row.status) && row.origin !== 'external',
+    };
+  }
+
+  type ListingUndo = { id: string; uid: string; version: string; result: 'sold' | 'unlist'; status: Rabbit['status']; isPublic: boolean; expires: number };
+  function listingUndoSignature(body: string) {
+    return createHmac('sha256', config.jwtSecret).update('marketplace-listing-undo:' + body).digest();
+  }
+  function encodeListingUndo(value: ListingUndo) {
+    const body = Buffer.from(JSON.stringify(value)).toString('base64url');
+    return `${body}.${listingUndoSignature(body).toString('base64url')}`;
+  }
+  function readListingUndo(value: unknown): ListingUndo | null {
+    if (typeof value !== 'string' || value.length > 1500) return null;
+    const [body, signature, ...rest] = value.split('.');
+    if (!body || !signature || rest.length) return null;
+    const actual = Buffer.from(signature, 'base64url');
+    const expected = listingUndoSignature(body);
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+    try { return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as ListingUndo; } catch { return null; }
+  }
+
+  router.get('/rabbits/:id/listing-status', (req: AuthRequest, res) => {
+    const state = marketplaceListingState(String(req.params.id), req.userId!);
+    if (!state) { res.status(404).json({ error: 'Listing not found' }); return; }
+    res.set('Cache-Control', 'private, no-store').json({
+      version: state.version, status: state.row.status, discoverable: state.discoverable,
+    });
+  });
+
+  router.post('/rabbits/:id/listing-status', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    const action: unknown = req.body?.action;
+    if (action !== 'sold' && action !== 'unlist' && action !== 'undo') {
+      res.status(400).json({ error: 'Choose sold, unlist, or undo.' }); return;
+    }
+    const outcome = db.transaction(() => {
+      const state = marketplaceListingState(id, uid);
+      if (!state) return { code: 404, error: 'Listing not found' };
+      if (action === 'undo') {
+        const previous = readListingUndo(req.body?.undo);
+        if (!previous || previous.uid !== uid || previous.id !== id || previous.expires < Date.now() ||
+            previous.version !== state.version) {
+          return { code: 409, error: 'Undo expired or this listing changed. Review the current herd record before editing.' };
+        }
+        db.prepare('UPDATE rabbits SET status = ?, is_public_for_sale = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+          .run(previous.status, Number(previous.isPublic), new Date().toISOString(), id, uid);
+        return { code: 200, result: { status: previous.status, discoverable: Boolean(previous.isPublic || previous.status === 'for_sale') } };
+      }
+      if (!state.discoverable || req.body?.version !== state.version) {
+        return { code: 409, error: 'This listing changed. Review the latest status before trying again.' };
+      }
+      const nextStatus = action === 'sold' ? 'sold' : state.row.status === 'for_sale' ? 'active' : state.row.status;
+      db.prepare('UPDATE rabbits SET status = ?, is_public_for_sale = 0, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(nextStatus, new Date().toISOString(), id, uid);
+      const next = marketplaceListingState(id, uid)!;
+      const undo = encodeListingUndo({
+        id, uid, version: next.version, result: action, status: state.row.status,
+        isPublic: Boolean(state.row.is_public_for_sale), expires: Date.now() + 5 * 60_000,
+      });
+      return { code: 200, result: { status: nextStatus, discoverable: next.discoverable, undo } };
+    })();
+    if (outcome.error) res.status(outcome.code).json({ error: outcome.error });
+    else res.json(outcome.result);
   });
 
   return router;
