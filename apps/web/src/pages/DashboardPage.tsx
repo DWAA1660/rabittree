@@ -1,5 +1,5 @@
 import { localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Link } from 'react-router-dom';
 import {
@@ -10,6 +10,7 @@ import {
 import { formatCurrency, getSpeciesTerms, type Litter, type Task } from '@rabbittree/shared';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { useTaskFocusRefresh } from '../lib/useTaskFocusRefresh';
 import { CompleteTaskModal, getTaskCompletionKind } from '../components/CompleteTaskModal';
 
 interface DashboardData {
@@ -57,6 +58,7 @@ export function DashboardPage() {
   const [overview, setOverview] = useState<{ key: string; data?: DashboardData; error?: string; loading: boolean } | null>(null);
   const [, refreshClock] = useState(0);
   const [refresh, setRefresh] = useState(0);
+  const overviewRequest = useRef<AbortController | null>(null);
   const [taskError, setTaskError] = useState('');
   const [pendingTask, setPendingTask] = useState<string | null>(null);
   const [completingTask, setCompletingTask] = useState<Task | null>(null);
@@ -70,9 +72,12 @@ export function DashboardPage() {
   const terms = getSpeciesTerms(settings?.speciesMode);
 
   function refreshOverview() {
+    overviewRequest.current?.abort();
     setTaskError('');
     setRefresh((value) => value + 1);
   }
+
+  useTaskFocusRefresh(refreshOverview);
 
   useEffect(() => {
     let minuteTimer: number | undefined;
@@ -111,6 +116,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     const request = new AbortController();
+    overviewRequest.current = request;
     setOverview((previous) => ({
       key: overviewKey,
       data: previous?.key === overviewKey ? previous.data : undefined,
@@ -133,7 +139,10 @@ export function DashboardPage() {
         }));
       }
     });
-    return () => request.abort();
+    return () => {
+      request.abort();
+      if (overviewRequest.current === request) overviewRequest.current = null;
+    };
   }, [overviewKey, today, refresh]);
 
   async function completeTask(task: Task) {
