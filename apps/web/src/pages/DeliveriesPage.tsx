@@ -218,6 +218,8 @@ export function DeliveriesPage() {
   const [buyerRequestError, setBuyerRequestError] = useState(false);
   const [dashReservations, setDashReservations] = useState<TransporterDashboardReservation[]>([]);
   const [breederRequests, setBreederRequests] = useState<TransporterDashboardReservation[]>([]);
+  const [breederRequestState, setBreederRequestState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const breederRequestGeneration = useRef(0);
   const [myBuyerRequests, setMyBuyerRequests] = useState<TransporterDashboardReservation[]>([]);
   const [sellerPickupEdits, setSellerPickupEdits] = useState<Record<string, string>>({});
   const [denyingTarget, setDenyingTarget] = useState<{ resId: string; label: string } | null>(null);
@@ -375,17 +377,30 @@ export function DeliveriesPage() {
     });
   }
 
+  async function loadBreederRequests() {
+    const generation = ++breederRequestGeneration.current;
+    setBreederRequestState('loading');
+    try {
+      const requests = await apiFetch<TransporterDashboardReservation[]>('/deliveries/breeder-requests', { offlineCache: false });
+      if (generation !== breederRequestGeneration.current) return;
+      setBreederRequests(requests);
+      setBreederRequestState('ready');
+    } catch {
+      if (generation === breederRequestGeneration.current) setBreederRequestState('error');
+    }
+  }
+
   async function loadAll() {
     setPageError('');
+    void loadBreederRequests();
     try {
-      const [pk, mr, cr, rabs, cnts, dashRes, breederRes, buyerRes] = await Promise.all([
+      const [pk, mr, cr, rabs, cnts, dashRes, buyerRes] = await Promise.all([
         apiFetch<PickupHandoff[]>('/deliveries/pickups'),
         apiFetch<DeliveryRoute[]>('/deliveries/routes?scope=mine'),
         apiFetch<DeliveryRoute[]>(`/deliveries/routes?scope=community${trainSearch ? `&q=${encodeURIComponent(trainSearch)}` : ''}`),
         apiFetch<Rabbit[]>('/rabbits'),
         apiFetch<Contact[]>('/contacts'),
         apiFetch<TransporterDashboardReservation[]>('/deliveries/transporter-dashboard').catch(() => null),
-        apiFetch<TransporterDashboardReservation[]>('/deliveries/breeder-requests').catch(() => []),
         apiFetch<TransporterDashboardReservation[]>('/deliveries/my-requests').catch(() => null),
       ]);
       setPickups(pk);
@@ -395,7 +410,6 @@ export function DeliveriesPage() {
       setContacts(cnts);
       setDashReservations(dashRes ?? []);
       setDashRequestError(dashRes === null);
-      setBreederRequests(breederRes);
       setMyBuyerRequests(buyerRes ?? []);
       setBuyerRequestError(buyerRes === null);
       setTransportLoaded(true);
@@ -1723,6 +1737,21 @@ export function DeliveriesPage() {
               </div>
             )}
 
+            {breederRequestState !== 'ready' && (
+              <section className="rounded-2xl border border-indigo-200 bg-white p-4" aria-label="Seller transport request status">
+                {breederRequestState === 'error' ? (
+                  <>
+                    <p role="alert" className="text-sm text-red-800">
+                      Could not load seller transport requests.{breederRequests.length > 0 ? ' Showing the last loaded requests below.' : ''}
+                    </p>
+                    <button type="button" className="workspace-button mt-2" onClick={() => void loadBreederRequests()}>Retry seller requests</button>
+                  </>
+                ) : <p role="status" className="text-sm text-stone-600">Checking seller transport requests…</p>}
+              </section>
+            )}
+            {breederRequestState === 'ready' && breederRequests.length === 0 && (
+              <p className="text-sm text-stone-600">No seller transport requests.</p>
+            )}
             {breederRequests.length > 0 && (
               <div id="seller-transport-requests" className="bg-white rounded-2xl border border-indigo-200 overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-indigo-200 bg-indigo-50/70">
