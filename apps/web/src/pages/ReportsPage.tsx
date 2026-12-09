@@ -189,15 +189,18 @@ export function ReportsPage() {
       {/* Breeder Production Leaderboard */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
-            <Trophy className="w-4 h-4 text-amber-600" /> Doe &amp; Buck Production Leaderboard
+          <div className="flex min-w-0 max-w-full items-center gap-2 font-bold text-base text-[#1C241E]">
+            <Trophy className="w-4 h-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">Doe &amp; Buck Production Leaderboard</span>
           </div>
-          <div className="no-print inline-flex bg-stone-100 rounded-xl p-0.5 text-xs font-bold">
+          <div role="group" aria-label="Filter breeder leaderboard" className="no-print inline-flex min-w-0 max-w-full flex-wrap bg-stone-100 rounded-xl p-0.5 text-xs font-bold">
             {(['all', 'doe', 'buck'] as const).map((s) => (
               <button
                 key={s}
+                type="button"
+                aria-pressed={sexFilter === s}
                 onClick={() => setSexFilter(s)}
-                className={`px-3 py-1 rounded-lg capitalize cursor-pointer ${
+                className={`min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] px-3 py-1 rounded-lg capitalize cursor-pointer ${
                   sexFilter === s ? 'bg-white text-[#1B4332] shadow-2xs' : 'text-stone-600'
                 }`}
               >
