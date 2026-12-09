@@ -132,10 +132,12 @@ export function createRabbitsRouter(db: DB): Router {
 
   router.get('/rabbits/herd-page', (req: AuthRequest, res) => {
     const uid = req.userId!;
-    const { status, sex, species, q, includeExternal, sort } = req.query;
+    const { status, sex, species, q, includeExternal, sort, scope } = req.query;
     const conditions = ['r.user_id = ?'];
     const params: string[] = [uid];
-    if (includeExternal !== 'true') conditions.push("r.origin != 'external'");
+    const activeHerd = scope === 'active-herd';
+    if (activeHerd || includeExternal !== 'true') conditions.push("r.origin != 'external'");
+    if (activeHerd) conditions.push("r.status IN ('active', 'junior', 'for_sale')");
     if (species === 'rabbit' || species === 'cavy') {
       conditions.push('r.species = ?');
       params.push(species);

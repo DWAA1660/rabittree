@@ -1860,7 +1860,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           return (
                             <div key={m.id} data-conversation-message-id={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                               <div
-                                className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm space-y-2 ${
+                                className={`min-w-0 max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm space-y-2 ${
                                   isMe
                                     ? 'bg-[#1B4332] text-white rounded-br-sm'
                                     : 'bg-stone-100 text-[#1C241E] rounded-bl-sm'
@@ -1914,7 +1914,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                                     </div>
                                   </div>
                                 )}
-                                <div className="whitespace-pre-wrap">{m.body}</div>
+                                <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.body}</div>
                                 <div className={`text-[10px] ${isMe ? 'text-[#B7E4C7]' : 'text-stone-400'}`}>
                                   {timeAgo(m.createdAt)}
                                 </div>

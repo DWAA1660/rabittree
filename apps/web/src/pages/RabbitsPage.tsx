@@ -180,7 +180,8 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
   const sex = requestedSex === 'buck' || requestedSex === 'doe' ? requestedSex : 'all';
   const requestedStatus = searchParams.get('status');
   const status = requestedStatus && ['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(requestedStatus) ? requestedStatus : 'all';
-  const includeExternal = searchParams.get('includeExternal') === 'true';
+  const activeDashboardHerd = searchParams.get('dashboard') === 'active-herd';
+  const includeExternal = !activeDashboardHerd && searchParams.get('includeExternal') === 'true';
   const sortPreferenceKey = `rabbittree:herd-sort:${accountId}`;
   const urlSort = searchParams.get('sort');
   const sort = isHerdSort(urlSort) ? urlSort : readHerdSort(sortPreferenceKey);
@@ -190,7 +191,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
 
   function updateParam(key: string, value: string) {
     const next = new URLSearchParams(searchParams);
-    if (['q', 'species', 'sex', 'status', 'includeExternal', 'sort'].includes(key)) next.delete('page');
+    if (['dashboard', 'q', 'species', 'sex', 'status', 'includeExternal', 'sort'].includes(key)) next.delete('page');
     if (!value || value === 'all') next.delete(key);
     else next.set(key, value);
     setSearchParams(next, { replace: true });
@@ -300,6 +301,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
       if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
       if (status !== 'all') qs.set('status', status);
+      if (activeDashboardHerd) qs.set('scope', 'active-herd');
       if (includeExternal) qs.set('includeExternal', 'true');
       const [result, xfr] = await Promise.all([
         apiFetch<HerdPage>(`/rabbits/herd-page?${qs.toString()}`),
@@ -323,7 +325,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
     setLoading(true);
     const timer = window.setTimeout(() => void load(), 120);
     return () => { window.clearTimeout(timer); requestSequence.current++; };
-  }, [speciesFilter, sex, status, includeExternal, requestedPage, q, sort]);
+  }, [speciesFilter, sex, status, includeExternal, requestedPage, q, sort, activeDashboardHerd]);
 
   useEffect(() => {
     if (!showNew) return;
@@ -664,6 +666,10 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
         </div>
       </div>
 
+      {activeDashboardHerd && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: active, junior, or for sale animals in your herd.</span>
+        <button type="button" onClick={() => updateParam('dashboard', '')} className="workspace-button">Clear dashboard herd filter</button>
+      </div>}
       <HerdBatchActions active={batchMode} selected={batchSelected} setSelected={setBatchSelected} visible={filtered}
         onChanged={() => { void load(); }} onClose={() => { setBatchMode(false); setBatchSelected(new Set()); }} />
 
@@ -747,8 +753,8 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
               ) : (
                 incomingTransfers.map((t) => (
                   <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 basis-[min(9rem,100%)] [overflow-wrap:anywhere]">
                         <div className="font-bold text-[#1C241E]">
                           {t.rabbitPrefix ? `${t.rabbitPrefix} ` : ''}{t.rabbitName}
                         </div>
@@ -759,7 +765,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
                         <TransferDate value={t.createdAt} />
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        className={`max-w-full rounded-full px-2 py-0.5 text-[10px] font-bold uppercase [overflow-wrap:anywhere] ${
                           t.status === 'pending'
                             ? 'bg-amber-100 text-amber-900'
                             : t.status === 'accepted'
@@ -770,10 +776,10 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
                         {TRANSFER_STATUS_LABELS[t.status]}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Link
                         to={`/transfer/${t.transferToken}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white font-bold"
+                        className="inline-flex max-w-full min-w-0 items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] text-white font-bold"
                       >
                         {t.status === 'pending' ? 'Review & Accept' : 'View Transfer'} <ExternalLink className="w-3 h-3" />
                       </Link>
@@ -805,8 +811,8 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
               ) : (
                 sentTransfers.map((t) => (
                   <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 basis-[min(9rem,100%)] [overflow-wrap:anywhere]">
                         <div className="font-bold text-[#1C241E]">
                           {t.rabbitPrefix ? `${t.rabbitPrefix} ` : ''}{t.rabbitName}
                         </div>
@@ -818,7 +824,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
                         <TransferDate value={t.createdAt} />
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        className={`max-w-full rounded-full px-2 py-0.5 text-[10px] font-bold uppercase [overflow-wrap:anywhere] ${
                           t.status === 'pending'
                             ? 'bg-amber-100 text-amber-900'
                             : t.status === 'accepted'
@@ -832,14 +838,14 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
                     <div className="flex flex-wrap items-center gap-2">
                       {t.status === 'pending' && <button type="button"
                         onClick={() => copyTransferLink(t)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] text-[#1B4332] font-bold cursor-pointer"
+                        className="inline-flex max-w-full min-w-0 items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] text-[#1B4332] font-bold cursor-pointer"
                       >
                         {copiedTransferId === t.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         {copiedTransferId === t.id ? 'Copied!' : 'Copy Claim Link'}
                       </button>}
                       <Link
                         to={`/transfer/${t.transferToken}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
+                        className="inline-flex max-w-full min-w-0 items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
                       >
                         Open <ExternalLink className="w-3 h-3" />
                       </Link>
@@ -922,6 +928,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
           <input
             type="checkbox"
             checked={includeExternal}
+            disabled={activeDashboardHerd}
             onChange={(e) => updateParam('includeExternal', e.target.checked ? 'true' : '')}
             className="accent-[#1B4332]"
           />

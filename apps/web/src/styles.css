@@ -179,6 +179,12 @@ body { background: var(--paper); color: var(--ink); }
 .workspace-button-primary:hover { background: #265943; border-color: #265943; }
 .workspace-button:disabled { opacity: .55; cursor: default; }
 
+@media (width < 1024px) {
+  /* Treat the sticky header and Quick navigation as outside the scrollable focus area. */
+  html:has(.workspace-mobile-nav) {
+    scroll-padding-block: calc(72px + env(safe-area-inset-top, 0px)) calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+}
 @media (min-width: 1024px) {
   .workspace-sidebar { display: flex; }
   .workspace-body { margin-left: 232px; }

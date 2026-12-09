@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { HANDOFF_LABELS, handoffPayment, stopEtaOutsideRoute, formatRouteEta, isRouteTimeZone } from '@rabbittree/shared';
+import { HANDOFF_LABELS, handoffPayment, stopEtaOutsideRoute, formatRouteEta, isRouteTimeZone, reservationRouteRevision } from '@rabbittree/shared';
 import type {
   DeliveryRoute,
   PickupHandoff,
@@ -1209,6 +1209,15 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const b = req.body || {};
+    const routeSchedule = mapRoute(route);
+    if (b.expectedRouteRevision !== undefined && b.expectedRouteRevision !== reservationRouteRevision(routeSchedule)) {
+      res.status(409).json({
+        code: 'reservation_route_changed',
+        error: 'This route changed while your request was open. Review the latest stops and availability before sending.',
+        route: routeSchedule,
+      });
+      return;
+    }
     const species: 'rabbit' | 'cavy' = b.species === 'cavy' ? 'cavy' : 'rabbit';
     const acceptedSpecies = (route.accepted_species || 'both') as 'rabbits' | 'cavies' | 'both';
     if (species === 'rabbit' && acceptedSpecies === 'cavies') {
@@ -1264,7 +1273,6 @@ export function createDeliveriesRouter(db: DB): Router {
 
     const id = newId('res');
     const now = new Date().toISOString();
-    const routeSchedule = mapRoute(route);
     const stopDetails = [
       `Departs ${describeDeparture(routeSchedule)}.`,
       pickupCity ? `Pickup: ${describeRouteStop(routeSchedule, pickupCity)}.` : '',
@@ -1321,6 +1329,28 @@ export function createDeliveriesRouter(db: DB): Router {
       WHERE rr.id = ?
     `).get(id);
     res.status(201).json(mapReservation(row));
+  });
+
+  // Participant-only audit timeline. Older reservations get an explicitly labeled snapshot,
+  // never inferred events for decisions that were not recorded.
+  router.get('/deliveries/reservations/:resId/timeline', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const record = db.prepare(`
+      SELECT rr.id, rr.status, rr.workflow_stage AS stage, rr.pickup_city AS pickupCity, rr.stop_city AS dropoffCity,
+        rr.proposed_dropoff_city AS proposedDropoffCity, rr.decline_reason AS reason, rr.declined_by AS deniedBy,
+        COALESCE(rr.updated_at, rr.created_at) AS occurredAt
+      FROM route_reservations rr JOIN delivery_routes r ON r.id = rr.route_id
+      WHERE rr.id = ? AND (rr.requester_user_id = ? OR rr.seller_user_id = ? OR
+        (r.user_id = ? AND rr.workflow_stage IS NOT 'seller_review'))
+    `).get(req.params.resId, uid, uid, uid) as { status: string } | undefined;
+    if (!record) { res.status(404).json({ error: 'Reservation not found' }); return; }
+    const events = db.prepare(`
+      SELECT id, kind, status, stage, pickup_city AS pickupCity, dropoff_city AS dropoffCity,
+        proposed_dropoff_city AS proposedDropoffCity, reason, denied_by AS deniedBy, occurred_at AS occurredAt
+      FROM route_reservation_decisions WHERE reservation_id = ? ORDER BY id ASC
+    `).all(req.params.resId);
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ status: record.status, events: events.length ? events : [{ ...record, id: 'legacy', kind: 'legacy_snapshot' }] });
   });
 
   // Update reservation: staged workflow (Seller -> Transporter -> optional Buyer drop-off approval)
