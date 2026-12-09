@@ -21,7 +21,7 @@ interface PedigreeTreeProps {
   showGenotype?: boolean;
   selectedPosition?: string | null;
   onSelectNode?: (position: string, node: PedigreeNode | null, parentChildId: string | null, role: 'root' | 'sire' | 'dam') => void;
-  onAddParent?: (childId: string, role: 'sire' | 'dam') => void;
+  onAddParent?: (childId: string, role: 'sire' | 'dam', trigger: HTMLButtonElement) => void;
 }
 
 interface SlotItem {
@@ -103,7 +103,7 @@ function AncestorView({ columns, readOnly, showBreeder, onSelectNode, onAddParen
             </button>}
             {!readOnly && !onSelectNode && active.node?.id && <Link className="mt-2 inline-flex text-sm text-emerald-800 underline" to={`/rabbits/${active.node.id}`}>Open animal record</Link>}
             {!readOnly && !active.node && active.parentChildId && active.role !== 'root' && onAddParent &&
-              <button type="button" className="btn-secondary mt-2" onClick={() => onAddParent(active.parentChildId!, active.role as 'sire' | 'dam')}>Add {active.role}</button>}
+              <button type="button" className="btn-secondary mt-2" onClick={(event) => onAddParent(active.parentChildId!, active.role as 'sire' | 'dam', event.currentTarget)}>Add {active.role}</button>}
           </div>
           {parents.length > 0 && active.node && (
             <div className="grid grid-cols-2 gap-2">
@@ -226,7 +226,7 @@ export function PedigreeTree({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onAddParent(slot.parentChildId!, isSire ? 'sire' : 'dam');
+                            onAddParent(slot.parentChildId!, isSire ? 'sire' : 'dam', e.currentTarget);
                           }}
                           className="no-print inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-stone-200 text-stone-700 hover:border-[#1B4332] hover:text-[#1B4332] text-[11px] font-medium cursor-pointer"
                         >

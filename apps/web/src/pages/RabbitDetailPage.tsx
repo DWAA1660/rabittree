@@ -263,6 +263,11 @@ function RabbitProfile({ id }: { id?: string }) {
 
   // Inline ancestor modal
   const [ancestorTarget, setAncestorTarget] = useState<{ childId: string; role: 'sire' | 'dam' } | null>(null);
+  const ancestorDialog = useRef<HTMLDialogElement>(null);
+  const ancestorTitle = useRef<HTMLHeadingElement>(null);
+  const ancestorClose = useRef<HTMLButtonElement>(null);
+  const ancestorSubmit = useRef<HTMLButtonElement>(null);
+  const ancestorOpener = useRef<HTMLButtonElement | null>(null);
   const [ancestorForm, setAncestorForm] = useState({
     prefix: '',
     name: '',
@@ -745,6 +750,21 @@ function RabbitProfile({ id }: { id?: string }) {
     }
   }
 
+  useEffect(() => {
+    const dialog = ancestorDialog.current;
+    if (!ancestorTarget || !dialog || dialog.open) return;
+    dialog.showModal();
+    ancestorTitle.current?.focus({ preventScroll: true });
+  }, [ancestorTarget]);
+
+  function dismissAncestor() {
+    ancestorDialog.current?.close();
+    setAncestorTarget(null);
+    const opener = ancestorOpener.current;
+    ancestorOpener.current = null;
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+  }
+
   async function handleAddAncestor(e: React.FormEvent) {
     e.preventDefault();
     if (!ancestorTarget) return;
@@ -755,7 +775,7 @@ function RabbitProfile({ id }: { id?: string }) {
         ...ancestorForm,
       }),
     });
-    setAncestorTarget(null);
+    dismissAncestor();
     setAncestorForm({ prefix: '', name: '', breederName: '', tattoo: '', variety: '', genotype: '', registrationNumber: '', gcNumber: '' });
     load();
   }
@@ -1623,7 +1643,10 @@ function RabbitProfile({ id }: { id?: string }) {
             generations={generations}
             weightUnit={settings?.weightUnit}
             rabbitry={settings}
-            onAddParent={(childId, role) => setAncestorTarget({ childId, role })}
+            onAddParent={(childId, role, trigger) => {
+              ancestorOpener.current = trigger;
+              setAncestorTarget({ childId, role });
+            }}
             onBeforePrint={() => {
               if (generations > 4) setGenerations(4);
             }}
@@ -2153,15 +2176,28 @@ function RabbitProfile({ id }: { id?: string }) {
       )}
 
       {/* Add Ancestor Modal */}
-      {ancestorTarget && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-base">
+      <dialog ref={ancestorDialog} aria-labelledby="ancestor-dialog-title"
+        onCancel={(event) => { event.preventDefault(); dismissAncestor(); }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return;
+          if (event.shiftKey && (event.target === ancestorTitle.current || event.target === ancestorClose.current)) {
+            event.preventDefault();
+            ancestorSubmit.current?.focus();
+          } else if (!event.shiftKey && event.target === ancestorSubmit.current) {
+            event.preventDefault();
+            ancestorClose.current?.focus();
+          }
+        }}
+        className="no-print m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-3 shadow-xl backdrop:bg-black/50 sm:p-5">
+        {ancestorTarget && (
+          <>
+            <div className="mb-4 flex items-start justify-between gap-2">
+              <h3 id="ancestor-dialog-title" ref={ancestorTitle} tabIndex={-1} className="min-w-0 break-words text-base font-bold">
                 Add Pedigree {ancestorTarget.role === 'sire' ? 'Sire (Buck)' : 'Dam (Doe)'}
               </h3>
-              <button onClick={() => setAncestorTarget(null)} className="p-1 rounded-lg hover:bg-stone-100">
-                <X className="w-5 h-5" />
+              <button type="button" ref={ancestorClose} onClick={dismissAncestor} aria-label="Close"
+                className="shrink-0 rounded-lg p-1 hover:bg-stone-100">
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
             <form onSubmit={handleAddAncestor} className="space-y-3">
@@ -2170,75 +2206,76 @@ function RabbitProfile({ id }: { id?: string }) {
                   placeholder="Prefix"
                   value={ancestorForm.prefix}
                   onChange={(e) => setAncestorForm({ ...ancestorForm, prefix: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
                 <input
                   required
                   placeholder="Name *"
                   value={ancestorForm.name}
                   onChange={(e) => setAncestorForm({ ...ancestorForm, name: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
               <input
                 placeholder="Breeder Name / Rabbitry (optional)"
                 value={ancestorForm.breederName}
                 onChange={(e) => setAncestorForm({ ...ancestorForm, breederName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                className="min-w-0 w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
                   placeholder="Tattoo"
                   value={ancestorForm.tattoo}
                   onChange={(e) => setAncestorForm({ ...ancestorForm, tattoo: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
+                  className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
                 />
                 <input
                   placeholder="Variety / Color"
                   value={ancestorForm.variety}
                   onChange={(e) => setAncestorForm({ ...ancestorForm, variety: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
               <input
                 placeholder="Genotype (e.g. aa BB CC Dd ee)"
                 value={ancestorForm.genotype}
                 onChange={(e) => setAncestorForm({ ...ancestorForm, genotype: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
+                className="min-w-0 w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
                   placeholder="ARBA Reg #"
                   value={ancestorForm.registrationNumber}
                   onChange={(e) => setAncestorForm({ ...ancestorForm, registrationNumber: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
                 <input
                   placeholder="GC #"
                   value={ancestorForm.gcNumber}
                   onChange={(e) => setAncestorForm({ ...ancestorForm, gcNumber: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-stone-300 text-sm"
+                  className="min-w-0 px-3 py-2 rounded-xl border border-stone-300 text-sm"
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setAncestorTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-stone-300 text-sm"
+                  onClick={dismissAncestor}
+                  className="min-w-0 max-w-full break-words rounded-xl border border-stone-300 px-4 py-2 text-sm"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
+                  ref={ancestorSubmit}
+                  className="min-w-0 max-w-full cursor-pointer break-words rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white"
                 >
                   Save Ancestor
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </dialog>
 
       <dialog ref={weightDeleteDialog} aria-labelledby="delete-weight-heading" aria-describedby="delete-weight-details"
         onCancel={(event) => {
