@@ -56,6 +56,7 @@ import {
 import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useTattooConfirmation } from '../components/TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
+import { getOfflineQueue, getOfflineSavedWrites, isOfflineQueued, subscribeOfflineQueue } from '../lib/api';
 import { PedigreeCertificate } from '../components/PedigreeCertificate';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RabbitPhotoLog } from '../components/RabbitPhotoLog';
@@ -109,6 +110,34 @@ function RabbitProfile({ id }: { id?: string }) {
   const [pelletUnit, setPelletUnit] = useState<PelletUnit>('oz');
   const [pelletDate, setPelletDate] = useState(localDateKey(undefined, settings?.timeZone ?? undefined));
   const [pelletNote, setPelletNote] = useState('');
+  const [pelletSaving, setPelletSaving] = useState(false);
+  const [pelletError, setPelletError] = useState('');
+  const [pelletStatus, setPelletStatus] = useState('');
+  const [queuedPellet, setQueuedPellet] = useState<{ id: string; body: string } | null>(null);
+  const pelletWritePending = useRef(false);
+  const pelletProfileMounted = useRef(false);
+  const [pelletToRemove, setPelletToRemove] = useState<PelletLog | null>(null);
+  const [pelletRemoving, setPelletRemoving] = useState(false);
+  const [pelletRemovalError, setPelletRemovalError] = useState('');
+  const pelletRemovePending = useRef(false);
+  const pelletRemoveDialog = useRef<HTMLDialogElement>(null);
+  const pelletForm = useRef<HTMLFormElement>(null);
+  const pelletRemoveTrigger = useRef<HTMLButtonElement | null>(null);
+  const pelletRemoveTitle = React.useId();
+  const pelletPath = `/rabbits/${encodeURIComponent(id || '')}/pellets`;
+  const pelletBody = JSON.stringify({ amount: Number(pelletAmount), unit: pelletUnit, recordedAt: pelletDate, notes: pelletNote });
+  const sameQueuedPellet = queuedPellet?.body === pelletBody;
+
+  useEffect(() => {
+    pelletProfileMounted.current = true;
+    return () => { pelletProfileMounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const dialog = pelletRemoveDialog.current;
+    if (pelletToRemove && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [pelletToRemove]);
 
   // Full Edit Rabbit modal state
   const [allRabbits, setAllRabbits] = useState<Rabbit[]>([]);
@@ -338,29 +367,106 @@ function RabbitProfile({ id }: { id?: string }) {
     }
   }
 
+  useEffect(() => {
+    if (!queuedPellet) return;
+    function reconcilePelletWrite() {
+      if (!queuedPellet || !pelletProfileMounted.current) return;
+      const pending = getOfflineQueue().find((write) => write.id === queuedPellet.id);
+      if (pending) {
+        setPelletError(pending.failure ? `${pending.failure} Check this feeding log in the offline outbox before retrying.` : '');
+        setPelletStatus(pending.failure ? '' : 'Feeding log queued on this device. The server has not confirmed it.');
+        return;
+      }
+      setQueuedPellet(null);
+      if (getOfflineSavedWrites().some((write) => write.id === queuedPellet.id)) {
+        if (sameQueuedPellet) {
+          setPelletAmount('');
+          setPelletNote('');
+        }
+        setPelletError('');
+        setPelletStatus('Feeding log saved.');
+        void load();
+      } else {
+        setPelletStatus('');
+        setPelletError('This feeding log is no longer queued. Check the recent log before trying again.');
+      }
+    }
+    const unsubscribe = subscribeOfflineQueue(reconcilePelletWrite);
+    reconcilePelletWrite();
+    return unsubscribe;
+  }, [queuedPellet, sameQueuedPellet]);
+
   async function handleLogPellets(e: React.FormEvent) {
     e.preventDefault();
-    if (!id) return;
-    const amt = Number(pelletAmount);
-    if (!Number.isFinite(amt) || amt <= 0) return;
-    await apiFetch(`/rabbits/${id}/pellets`, {
-      method: 'POST',
-      body: JSON.stringify({
-        amount: amt,
-        unit: pelletUnit,
-        recordedAt: pelletDate,
-        notes: pelletNote,
-      }),
-    });
-    setPelletAmount('');
-    setPelletNote('');
-    load();
+    if (!id || pelletWritePending.current || sameQueuedPellet) return;
+    const amount = Number(pelletAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 5000 || !pelletDate) {
+      setPelletStatus('');
+      setPelletError('Enter a feeding amount above zero and up to 5000, plus the feeding date.');
+      return;
+    }
+    pelletWritePending.current = true;
+    setPelletSaving(true);
+    setPelletError('');
+    setPelletStatus('');
+    try {
+      const result = await apiFetch<PelletLog>(pelletPath, { method: 'POST', body: pelletBody });
+      if (!pelletProfileMounted.current) return;
+      if (isOfflineQueued(result)) {
+        setQueuedPellet({ id: result.id, body: pelletBody });
+        return;
+      }
+      setQueuedPellet(null);
+      setPelletAmount('');
+      setPelletNote('');
+      setPelletStatus('Feeding log saved.');
+      void load();
+    } catch (error) {
+      if (!pelletProfileMounted.current) return;
+      setPelletError(error instanceof Error ? error.message : 'Could not save this feeding log.');
+      const pending = getOfflineQueue().find((write) =>
+        write.method === 'POST' && write.path === pelletPath && write.body === pelletBody,
+      );
+      if (pending) setQueuedPellet({ id: pending.id, body: pelletBody });
+    } finally {
+      pelletWritePending.current = false;
+      if (pelletProfileMounted.current) setPelletSaving(false);
+    }
   }
 
-  async function deletePelletLog(pelletId: string) {
-    if (!id) return;
-    await apiFetch(`/rabbits/${id}/pellets/${pelletId}`, { method: 'DELETE' });
-    load();
+  function cancelPelletRemoval() {
+    if (pelletRemovePending.current) return;
+    pelletRemoveDialog.current?.close();
+    setPelletToRemove(null);
+    pelletRemoveTrigger.current?.focus();
+  }
+
+  async function confirmPelletRemoval() {
+    if (!id || !pelletToRemove || pelletRemovePending.current) return;
+    const selected = pelletToRemove;
+    pelletRemovePending.current = true;
+    setPelletRemoving(true);
+    setPelletRemovalError('');
+    try {
+      // Do not silently replay removal later; require live confirmation.
+      const signal = new AbortController().signal;
+      await apiFetch(`${pelletPath}/${encodeURIComponent(selected.id)}`, { method: 'DELETE', signal });
+      if (!pelletProfileMounted.current) return;
+      setData((previous) => previous ? { ...previous, pelletLogs: previous.pelletLogs?.filter((entry) => entry.id !== selected.id) } : previous);
+      pelletRemovePending.current = false;
+      pelletRemoveDialog.current?.close();
+      setPelletToRemove(null);
+      pelletForm.current?.focus();
+      setPelletStatus('Feeding log removed.');
+      void load();
+    } catch (error) {
+      if (pelletProfileMounted.current) {
+        setPelletRemovalError(error instanceof Error ? error.message : 'Could not remove this feeding log. The entry is still shown.');
+      }
+    } finally {
+      pelletRemovePending.current = false;
+      if (pelletProfileMounted.current) setPelletRemoving(false);
+    }
   }
 
   async function handleAddAncestor(e: React.FormEvent) {
@@ -927,7 +1033,10 @@ function RabbitProfile({ id }: { id?: string }) {
               </div>
 
               {/* Log Pellet Feeding Form */}
-              <form onSubmit={handleLogPellets} className="space-y-2">
+              <form ref={pelletForm} tabIndex={-1} aria-label="Feeding log form" aria-busy={pelletSaving} onSubmit={handleLogPellets} className="space-y-2">
+                {pelletError && <p role="alert" className="text-sm text-red-800">{pelletError}</p>}
+                {pelletStatus && <p role="status" className="text-sm text-stone-700">{pelletStatus}</p>}
+                {pelletSaving && <p role="status" className="text-sm text-stone-700">Saving feeding log…</p>}
                 <div className="grid grid-cols-12 gap-2">
                   <input
                     type="number"
@@ -935,11 +1044,15 @@ function RabbitProfile({ id }: { id?: string }) {
                     step="0.1"
                     required
                     placeholder="Amount"
+                    aria-label="Feeding amount"
+                    disabled={pelletSaving}
                     value={pelletAmount}
                     onChange={(e) => setPelletAmount(e.target.value)}
                     className="col-span-3 px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
                   />
                   <select
+                    aria-label="Feeding unit"
+                    disabled={pelletSaving}
                     value={pelletUnit}
                     onChange={(e) => setPelletUnit(e.target.value as PelletUnit)}
                     className="col-span-3 px-2 py-1.5 rounded-xl border border-stone-300 text-xs bg-white"
@@ -950,24 +1063,47 @@ function RabbitProfile({ id }: { id?: string }) {
                   </select>
                   <input
                     type="date"
+                    aria-label="Feeding date"
+                    disabled={pelletSaving}
                     value={pelletDate}
                     onChange={(e) => setPelletDate(e.target.value)}
                     className="col-span-4 px-2 py-1.5 rounded-xl border border-stone-300 text-xs"
                   />
                   <button
                     type="submit"
+                    disabled={pelletSaving || sameQueuedPellet}
                     className="col-span-2 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
                   >
-                    Log
+                    {pelletSaving ? 'Saving…' : 'Log'}
                   </button>
                 </div>
                 <input
                   placeholder="Optional note (e.g. finished all, left 1/4, switched to 18% protein)..."
+                  aria-label="Feeding note"
+                  disabled={pelletSaving}
                   value={pelletNote}
                   onChange={(e) => setPelletNote(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs"
                 />
               </form>
+
+              {pelletToRemove && (
+                <dialog ref={pelletRemoveDialog} aria-labelledby={pelletRemoveTitle}
+                  className="m-auto w-11/12 max-w-md space-y-3 rounded-2xl bg-white p-5 backdrop:bg-black/50"
+                  onCancel={(event) => { event.preventDefault(); cancelPelletRemoval(); }}>
+                  <h3 className="font-bold" id={pelletRemoveTitle}>Remove this feeding log?</h3>
+                  <p className="text-sm">Remove {pelletToRemove.amount} {pelletToRemove.unit} recorded on {pelletToRemove.recordedAt}?</p>
+                  <p className="text-sm text-stone-600">The weekly view and recent list update after the server confirms removal.</p>
+                  {pelletRemovalError && <p role="alert" className="text-sm text-red-800">{pelletRemovalError}</p>}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button type="button" autoFocus disabled={pelletRemoving} onClick={cancelPelletRemoval} className="workspace-button">Keep feeding log</button>
+                    <button type="button" disabled={pelletRemoving} onClick={() => void confirmPelletRemoval()}
+                      className="rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                      {pelletRemoving ? 'Removing…' : 'Remove feeding log'}
+                    </button>
+                  </div>
+                </dialog>
+              )}
 
               {/* Recent Pellet Intake Logs */}
               <div className="space-y-1.5 max-h-40 overflow-y-auto pt-1">
@@ -996,7 +1132,12 @@ function RabbitProfile({ id }: { id?: string }) {
                         </div>
                         <button
                           type="button"
-                          onClick={() => deletePelletLog(p.id)}
+                          aria-label={`Remove feeding log: ${p.amount} ${p.unit} on ${p.recordedAt}`}
+                          onClick={(e) => {
+                            pelletRemoveTrigger.current = e.currentTarget;
+                            setPelletRemovalError('');
+                            setPelletToRemove(p);
+                          }}
                           className="p-1 rounded hover:bg-red-50 text-stone-400 hover:text-red-600 cursor-pointer shrink-0"
                           title="Delete entry"
                         >
