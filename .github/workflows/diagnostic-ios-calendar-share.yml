@@ -1,0 +1,39 @@
+name: Diagnostic iOS calendar sheet
+on:
+  pull_request:
+    paths: ['.github/workflows/diagnostic-ios-calendar-share.yml', 'tests/diagnostics/ios-calendar-share/**']
+permissions:
+  contents: read
+jobs:
+  ios-calendar:
+    if: github.head_ref == 'diagnostic/ios-calendar-share-282'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      VITE_API_BASE_URL: https://rabbit-fixture.invalid
+      VITE_PUBLIC_URL: https://rabbit-fixture.invalid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: |
+          sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+      - run: npm ci
+      - name: Build disposable simulator wrapper with isolated fixture instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          copy="$RUNNER_TEMP/calendar-fixture-bin"
+          mkdir -p "$copy"
+          cp tests/diagnostics/ios-calendar-share/xcodebuild.sh "$copy/xcodebuild"
+          chmod 700 "$copy/xcodebuild"
+          export RABBITTREE_DIAGNOSTIC_ROOT="$PWD"
+          PATH="$copy:$PATH" bash scripts/native-build.sh ios
+      - name: Verify real iOS share sheet and staged calendar attachment
+        run: python3 tests/diagnostics/ios-calendar-share/prove.py
