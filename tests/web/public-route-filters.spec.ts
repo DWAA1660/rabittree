@@ -40,9 +40,9 @@ test('public route keeps shareable filters, restores Back state, and never reuse
   await price.fill('40.50');
   await search.fill('fixture barn search');
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
-  await expect.poll(() => requested.some((query) =>
-    query.get('pickupStopIndex') === '2' && query.get('species') === 'rabbit' &&
-    query.get('sex') === 'doe' && query.get('maxPriceCents') === '4050' && query.get('q') === 'fixture barn search')).toBe(true);
+  await expect.poll(() => requested.map((query) => Object.fromEntries(query)), { timeout: 10_000 }).toContainEqual({
+    pickupStopIndex: '2', species: 'rabbit', sex: 'doe', maxPriceCents: '4050', q: 'fixture barn search',
+  });
   await expect(stop).toHaveValue('2');
 
   await page.getByRole('button', { name: 'Copy Shareable Route Link' }).click();
@@ -64,6 +64,9 @@ test('public route keeps shareable filters, restores Back state, and never reuse
   const removeEarlier = await request.put(`/api/v1/deliveries/routes/${id}`, { headers, data: { stops: [midpoint] } });
   expect(removeEarlier.status()).toBe(200);
   requested = [];
+  // A navigation to the identical current URL is a reload, which preserves
+  // browser history state. Start from another page to open a fresh shared URL.
+  await page.goto('/marketplace');
   await page.goto(shared.pathname + shared.search);
   await expect(stop).toHaveValue('1');
   await expect(search).toHaveValue('');
