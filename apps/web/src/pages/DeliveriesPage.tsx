@@ -58,6 +58,7 @@ import { FlightDateRangePicker, FlightDateTimePicker } from '../components/Fligh
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RouteLoopMap } from '../components/RouteLoopMap';
 import { deliveryItinerary, RouteItinerary } from '../components/RouteItinerary';
+import { RouteAnnouncementComposer } from '../components/RouteAnnouncementComposer';
 
 const PICKUP_TYPE_META = {
   barn_pickup: { description: 'The buyer collects the animal from your barn.', location: 'Barn pickup address', icon: Home, color: 'sage' },
@@ -353,8 +354,6 @@ export function DeliveriesPage() {
   // Route Hub Modal (Announcements + Rider Reservations + Individual Messages)
   const [hubData, setHubData] = useState<RouteHubPayload | null>(null);
   const [hubTab, setHubTab] = useState<'announcements' | 'riders'>('announcements');
-  const [announcementText, setAnnouncementText] = useState('');
-  const [announcementStatus, setAnnouncementStatus] = useState('');
   const [routeChatTarget, setRouteChatTarget] = useState<RouteChatTarget | null>(null);
   const [routeChatRead, setRouteChatRead] = useState<RouteChatRead | null>(null);
   const [routeChatDrafts, setRouteChatDrafts] = useState<Record<string, string>>({});
@@ -933,7 +932,6 @@ export function DeliveriesPage() {
     preferred?: { recipientId: string; name: string },
   ) {
     const revision = ++hubRevision.current;
-    setAnnouncementStatus('');
     const data = await apiFetch<RouteHubPayload>(`/deliveries/routes/${routeId}/hub`).catch((error: unknown) => {
       if (hubRevision.current === revision) setPageError(error instanceof Error ? error.message : 'Could not open this route.');
       return null;
@@ -1127,20 +1125,6 @@ export function DeliveriesPage() {
     } else {
       setTweakError('Could not send drop-off tweak. Please try again.');
     }
-  }
-
-  async function handlePostAnnouncement(e: React.FormEvent) {
-    e.preventDefault();
-    if (!hubData || !announcementText.trim()) return;
-    const res = await apiFetch<{ announcement: RouteAnnouncement; notifiedRidersCount: number }>(
-      `/deliveries/routes/${hubData.route.id}/announcements`,
-      { method: 'POST', body: JSON.stringify({ body: announcementText.trim() }) }
-    );
-    setAnnouncementText('');
-    setAnnouncementStatus(
-      `Broadcast sent to ${res.notifiedRidersCount} reserved rider${res.notifiedRidersCount === 1 ? '' : 's'}!`
-    );
-    openRouteHub(hubData.route.id);
   }
 
   async function updatePickup(id: string, patch: Record<string, unknown>) {
@@ -2685,34 +2669,25 @@ export function DeliveriesPage() {
 
             <div className="p-4 sm:p-6 space-y-5">
               {hubError && <p role="alert" className="transport-error">{hubError}</p>}
+              {/* Keep the composer mounted while switching between the hub tabs. */}
+              {hubData.isDriver && (
+                <div hidden={hubTab !== 'announcements'}>
+                  <RouteAnnouncementComposer
+                    key={hubData.route.id}
+                    routeId={hubData.route.id}
+                    routeTitle={hubData.route.title}
+                    reservations={hubData.reservations}
+                    onPublished={(announcement) => setHubData((current) => (
+                      current?.route.id === announcement.routeId && !current.announcements.some((item) => item.id === announcement.id)
+                        ? { ...current, announcements: [announcement, ...current.announcements] }
+                        : current
+                    ))}
+                  />
+                </div>
+              )}
               {/* Broadcast Announcements Tab */}
               {hubTab === 'announcements' && (
                 <div className="space-y-4">
-                  {hubData.isDriver && (
-                    <form onSubmit={handlePostAnnouncement} className="p-4 rounded-2xl bg-[#EDF6F0] border border-[#B7E4C7] space-y-2.5">
-                      <div className="font-bold text-xs text-[#1B4332]">
-                        Post Broadcast Announcement (notifies all reserved riders on this route)
-                      </div>
-                      <textarea
-                        rows={2}
-                        required
-                        value={announcementText}
-                        onChange={(e) => setAnnouncementText(e.target.value)}
-                        placeholder="e.g. Leaving on schedule! Running 10 mins ahead for Fort Collins stop — parked by north gas pumps..."
-                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm"
-                      />
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-emerald-800">{announcementStatus}</span>
-                        <button
-                          type="submit"
-                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
-                        >
-                          <Megaphone className="w-3.5 h-3.5" /> Send to All Riders
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
                   {hubData.announcements.length === 0 ? (
                     <div className="text-center py-8 text-sm text-stone-500">
                       No road announcements posted yet. Updates on ETAs, traffic, or parking spots will appear here.

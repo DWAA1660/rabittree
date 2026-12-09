@@ -13,7 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { formatWeight, lbsOzToGramsExact, type Kit, type Litter, type LitterLog, type LitterLogEventType, type Task } from '@rabbittree/shared';
-import { apiFetch, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
+import { apiFetch, getOfflineQueue, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { BatchWeighKits } from '../components/BatchWeighKits';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
@@ -33,6 +33,15 @@ interface LitterDetailPayload {
     avgDressOutPercent: number | null;
   };
   financials: { incomeCents: number; expenseCents: number; netCents: number };
+}
+
+interface LitterDeletionImpact {
+  code: string;
+  removed: { kits: number; kitWeights: number; observationLogs: number };
+  retained: { tasks: number; promotedAnimals: number; ledgerEntries: number; fosterHistory: number };
+  records: { kits: string[]; observations: string[]; tasks: string[]; animals: string[] };
+  blocker: string | null;
+  version: string;
 }
 
 const LITTER_EVENT_PRESETS: Array<{ type: LitterLogEventType; label: string }> = [
@@ -66,6 +75,12 @@ export function LitterDetailPage() {
   const [showEditLitter, setShowEditLitter] = useState(false);
   const [litterForm, setLitterForm] = useState<any>(null);
   const [editingKit, setEditingKit] = useState<Kit | null>(null);
+  const addKitLock = useRef<symbol | null>(null);
+  const editKitLock = useRef<symbol | null>(null);
+  const [addingKit, setAddingKit] = useState(false);
+  const [savingKit, setSavingKit] = useState(false);
+  const [editKitError, setEditKitError] = useState('');
+  const [kitNote, setKitNote] = useState<{ error: boolean; text: string } | null>(null);
   const [fosterKit, setFosterKit] = useState<Kit | null>(null);
   const [fosterChoices, setFosterChoices] = useState<Litter[]>([]);
   const [fosterDestination, setFosterDestination] = useState('');
@@ -85,6 +100,24 @@ export function LitterDetailPage() {
     if (fosterOpen && dialog && !dialog.open) dialog.showModal();
     return () => dialog?.close();
   }, [fosterOpen]);
+  const [deletePreviewId, setDeletePreviewId] = useState<string | null>(null);
+  const [deleteImpact, setDeleteImpact] = useState<LitterDeletionImpact | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [loadingDeleteImpact, setLoadingDeleteImpact] = useState(false);
+  const [deletingLitter, setDeletingLitter] = useState(false);
+  const deleteInFlight = useRef(false);
+  const deletePreviewSequence = useRef(0);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const deleteTitle = React.useId();
+  const deleteOpen = Boolean(id && deletePreviewId === id);
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (deleteOpen && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [deleteOpen]);
+  useEffect(() => () => { deletePreviewSequence.current++; }, [id]);
+
   const [dateError, setDateError] = useState('');
   const [allowDateCorrection, setAllowDateCorrection] = useState(false);
   const [dateCorrectionReason, setDateCorrectionReason] = useState('');
@@ -136,7 +169,13 @@ export function LitterDetailPage() {
 
   useEffect(() => {
     setFosterNotice(null);
+    setAddingKit(false);
+    setSavingKit(false);
+    setEditingKit(null);
+    setEditKitError('');
+    setKitNote(null);
     load();
+    return () => { addKitLock.current = null; editKitLock.current = null; };
   }, [id]);
 
   async function saveDateAction(patch: object) {
@@ -244,12 +283,35 @@ export function LitterDetailPage() {
   }
 
   async function addSingleKit() {
-    if (!id || !data) return;
-    await apiFetch(`/litters/${id}/kits`, {
-      method: 'POST',
-      body: JSON.stringify({ name: `Kit #${data.kits.length + 1}` }),
-    });
-    load();
+    if (!id || !data || data.litter.id !== id || addKitLock.current) return;
+    const operation = Symbol();
+    addKitLock.current = operation;
+    setAddingKit(true);
+    setKitNote(null);
+    try {
+      const result = await apiFetch<Kit | OfflineQueuedResult>(`/litters/${id}/kits`, {
+        method: 'POST', body: JSON.stringify({ name: `Kit #${data.kits.length + 1}` }),
+      });
+      if (addKitLock.current !== operation) return;
+      if (isOfflineQueued(result)) {
+        const failed = getOfflineQueue().find((item) => item.id === result.id)?.failure;
+        if (failed) throw new Error(failed);
+        setKitNote({ error: false, text: 'New kit queued. Check the outbox for confirmation.' });
+      } else {
+        setKitNote({ error: false, text: 'Kit added.' });
+        await load().catch(() => {
+          if (addKitLock.current === operation) setKitNote({ error: false, text: 'Kit added. Refresh to see the updated litter.' });
+        });
+      }
+    } catch (error) {
+      if (addKitLock.current === operation) setKitNote({ error: true, text: error instanceof Error
+        ? `Could not add kit: ${error.message}` : 'Could not add kit. Try again.' });
+    } finally {
+      if (addKitLock.current === operation) {
+        addKitLock.current = null;
+        setAddingKit(false);
+      }
+    }
   }
 
   async function openFoster(kit: Kit) {
@@ -298,13 +360,52 @@ export function LitterDetailPage() {
     }
   }
 
-  async function deleteLitter() {
-    if (!id || !confirm('Delete this litter and its kits?')) return;
+  async function reviewLitterDeletion() {
+    if (!id) return;
+    const sequence = ++deletePreviewSequence.current;
+    setDeletePreviewId(id);
+    setDeleteImpact(null);
+    setDeleteError('');
+    setLoadingDeleteImpact(true);
     try {
-      await apiFetch(`/litters/${id}`, { method: 'DELETE' });
-      navigate('/litters');
+      const impact = await apiFetch<LitterDeletionImpact>(`/litters/${id}/deletion-impact`, { offlineCache: false, cache: 'no-store' });
+      if (sequence === deletePreviewSequence.current) setDeleteImpact(impact);
     } catch (error) {
-      setDateError(error instanceof Error ? error.message : 'Could not delete this litter.');
+      if (sequence === deletePreviewSequence.current) {
+        setDeleteError(error instanceof Error ? error.message : 'Could not load the deletion preview.');
+      }
+    } finally {
+      if (sequence === deletePreviewSequence.current) setLoadingDeleteImpact(false);
+    }
+  }
+
+  function cancelLitterDeletion() {
+    if (deleteInFlight.current) return;
+    deletePreviewSequence.current++;
+    deleteDialog.current?.close();
+    setDeletePreviewId(null);
+    deleteTrigger.current?.focus();
+  }
+
+  async function deleteLitter() {
+    if (!id || !deleteOpen || !deleteImpact || deleteImpact.blocker || deleteInFlight.current) return;
+    const sequence = deletePreviewSequence.current;
+    deleteInFlight.current = true;
+    setDeletingLitter(true);
+    setDeleteError('');
+    try {
+      // A destructive preview-based operation must not be queued for later replay.
+      const signal = new AbortController().signal;
+      await apiFetch(`/litters/${id}?preview=${encodeURIComponent(deleteImpact.version)}`, { method: 'DELETE', signal });
+      if (sequence === deletePreviewSequence.current) navigate('/litters');
+    } catch (error) {
+      if (sequence === deletePreviewSequence.current) {
+        setDeleteImpact(null);
+        setDeleteError(error instanceof Error ? error.message : 'Could not delete this litter.');
+      }
+    } finally {
+      deleteInFlight.current = false;
+      setDeletingLitter(false);
     }
   }
 
@@ -373,20 +474,40 @@ export function LitterDetailPage() {
 
   async function saveEditKit(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingKit) return;
-    await updateKit(editingKit.id, {
-      name: editingKit.name,
-      tattoo: editingKit.tattoo,
-      sex: editingKit.sex,
-      variety: editingKit.variety,
-      genotype: editingKit.genotype,
-      status: editingKit.status,
-      liveWeightGrams: editingKit.liveWeightGrams,
-      dressedWeightGrams: editingKit.dressedWeightGrams,
-      salePriceCents: editingKit.salePriceCents,
-      notes: editingKit.notes,
-    });
-    setEditingKit(null);
+    if (!editingKit || editKitLock.current) return;
+    const operation = Symbol();
+    editKitLock.current = operation;
+    setSavingKit(true);
+    setEditKitError('');
+    setKitNote(null);
+    try {
+      const result = await apiFetch<Kit | OfflineQueuedResult>(`/kits/${editingKit.id}`, {
+        method: 'PUT', body: JSON.stringify({
+          name: editingKit.name, tattoo: editingKit.tattoo, sex: editingKit.sex,
+          variety: editingKit.variety, genotype: editingKit.genotype, status: editingKit.status,
+          liveWeightGrams: editingKit.liveWeightGrams, dressedWeightGrams: editingKit.dressedWeightGrams,
+          salePriceCents: editingKit.salePriceCents, notes: editingKit.notes,
+        }),
+      });
+      if (editKitLock.current !== operation) return;
+      if (isOfflineQueued(result)) {
+        const failed = getOfflineQueue().find((item) => item.id === result.id)?.failure;
+        if (failed) throw new Error(failed);
+        setKitNote({ error: false, text: 'Kit update queued. The list shows its last confirmed details.' });
+      } else {
+        setKitNote({ error: false, text: 'Kit updated.' });
+        void load().catch(() => {});
+      }
+      setEditingKit(null);
+    } catch (error) {
+      if (editKitLock.current === operation) setEditKitError(error instanceof Error
+        ? `Could not save kit: ${error.message}` : 'Could not save kit. Your edits are still here.');
+    } finally {
+      if (editKitLock.current === operation) {
+        editKitLock.current = null;
+        setSavingKit(false);
+      }
+    }
   }
 
   async function saveLitterLog(e: React.FormEvent) {
@@ -446,13 +567,71 @@ export function LitterDetailPage() {
           >
             <Pencil className="w-3.5 h-3.5" /> Edit Litter
           </button>
-          <button onClick={deleteLitter} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
+          <button ref={deleteTrigger} type="button" aria-label="Review litter deletion" onClick={reviewLitterDeletion} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
 
       {dateError && !showEditLitter && <p role="alert" className="text-sm text-red-800">{dateError}</p>}
+      {deleteOpen && (
+        <dialog ref={deleteDialog} aria-labelledby={deleteTitle}
+          className="no-print w-11/12 max-w-md max-h-[85dvh] m-auto overflow-y-auto rounded-2xl bg-white p-5 backdrop:bg-black/50"
+          onCancel={(event) => { event.preventDefault(); cancelLitterDeletion(); }}>
+          <h2 id={deleteTitle} className="font-bold text-lg break-words">Delete litter {deleteImpact?.code ?? litter.code}?</h2>
+          {loadingDeleteImpact && <p role="status" className="my-3 text-sm">Checking affected records…</p>}
+          {deleteError && <p role="alert" className="my-3 text-sm text-red-800">{deleteError}</p>}
+          {deleteImpact && (
+            <div className="space-y-3 py-2 text-sm">
+              {deleteImpact.blocker && <p role="alert" className="text-red-800">{deleteImpact.blocker}</p>}
+              <p className="font-semibold">Permanently removed</p>
+              <ul className="list-disc space-y-1 pl-5">
+                <li>Kit records: {deleteImpact.removed.kits}</li>
+                <li>Kit weight entries: {deleteImpact.removed.kitWeights}</li>
+                <li>Litter observation entries: {deleteImpact.removed.observationLogs}</li>
+              </ul>
+              <p className="font-semibold">Kept</p>
+              <ul className="list-disc space-y-1 pl-5">
+                <li>Linked tasks (including Breed Chain tasks): {deleteImpact.retained.tasks}. They stay on your task list but are no longer linked to this litter.</li>
+                <li>Promoted or linked herd animals: {deleteImpact.retained.promotedAnimals}. Their animal records and any weights already copied to them stay in the herd.</li>
+                <li>Ledger entries: {deleteImpact.retained.ledgerEntries}. Their litter links are cleared.</li>
+                <li>Foster history entries: {deleteImpact.retained.fosterHistory}. The history is kept, but this litter's link is cleared.</li>
+              </ul>
+              {Object.values(deleteImpact.records).some((entries) => entries.length > 0) && (
+                <details>
+                  <summary className="cursor-pointer font-semibold">Review affected record names</summary>
+                  {([
+                    ['Kits removed', deleteImpact.records.kits],
+                    ['Observations removed', deleteImpact.records.observations],
+                    ['Tasks retained', deleteImpact.records.tasks],
+                    ['Herd animals retained', deleteImpact.records.animals],
+                  ] as const).filter(([, entries]) => entries.length > 0).map(([label, entries]) => (
+                    <div key={label} className="mt-2">
+                      <p className="font-medium">{label}</p>
+                      <ul className="list-disc space-y-1 break-words pl-5">
+                        {entries.map((entry, index) => <li key={index}>{entry}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                </details>
+              )}
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <button autoFocus type="button" disabled={deletingLitter} onClick={cancelLitterDeletion}
+              className="rounded-xl border border-stone-300 px-4 py-2 text-sm">Cancel</button>
+            {!loadingDeleteImpact && !deleteImpact && (
+              <button type="button" onClick={reviewLitterDeletion} className="rounded-xl border border-stone-300 px-4 py-2 text-sm">
+                Reload preview
+              </button>
+            )}
+            <button type="button" disabled={!deleteImpact || Boolean(deleteImpact.blocker) || deletingLitter} onClick={deleteLitter}
+              className="rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+              {deletingLitter ? 'Deleting…' : 'Permanently delete litter'}
+            </button>
+          </div>
+        </dialog>
+      )}
       {/* Litter Summary Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -669,14 +848,17 @@ export function LitterDetailPage() {
                 preferredUnit={settings?.weightUnit} timeZone={settings?.timeZone} onSaved={() => void load().catch(() => {})} />
             )}
             <button
-              onClick={addSingleKit}
+              type="button"
+              onClick={() => void addSingleKit()}
+              disabled={addingKit}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" /> Add Kit
+              <Plus className="w-3.5 h-3.5" /> {addingKit ? 'Adding kit…' : 'Add Kit'}
             </button>
           </div>
         </div>
 
+        {kitNote && <p role={kitNote.error ? 'alert' : 'status'} className="text-sm">{kitNote.text}</p>}
         {kits.length === 0 ? (
           <p className="text-sm text-stone-500 py-4 text-center">
             Record kindling above or add kits manually to track individual weights, statuses, harvest dress-out, and promotions.
@@ -785,7 +967,7 @@ export function LitterDetailPage() {
                       </td>
                       <td className="py-3 text-right space-x-1.5 whitespace-nowrap">
                         <button
-                          onClick={() => setEditingKit({ ...k })}
+                          onClick={() => { setEditKitError(''); setEditingKit({ ...k }); }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-xs font-semibold cursor-pointer"
                           title="Edit kit details"
                         >
@@ -1119,12 +1301,14 @@ export function LitterDetailPage() {
       {/* Edit Kit Modal */}
       {editingKit && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-3">
+          <div role="dialog" aria-modal="true" aria-label="Edit kit" className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base">Edit Kit</h3>
-              <button onClick={() => setEditingKit(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
+              <button type="button" disabled={savingKit} aria-label="Close Edit Kit" onClick={() => setEditingKit(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={saveEditKit} className="space-y-3">
+            <form onSubmit={saveEditKit}>
+              {editKitError && <p role="alert" className="mb-2 text-sm text-red-800">{editKitError}</p>}
+              <fieldset disabled={savingKit} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
                 <input placeholder="Kit Name" value={editingKit.name} onChange={(e) => setEditingKit({ ...editingKit, name: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm" />
                 <input placeholder="Tattoo" value={editingKit.tattoo} onChange={(e) => setEditingKit({ ...editingKit, tattoo: e.target.value })} className="px-3 py-2 rounded-xl border border-stone-300 text-sm font-mono" />
@@ -1154,8 +1338,9 @@ export function LitterDetailPage() {
               <textarea rows={2} placeholder="Notes" value={editingKit.notes} onChange={(e) => setEditingKit({ ...editingKit, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setEditingKit(null)} className="px-3 py-1.5 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Kit</button>
+                <button type="submit" className="px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingKit ? 'Saving kit…' : 'Save Kit'}</button>
               </div>
+              </fieldset>
             </form>
           </div>
         </div>
