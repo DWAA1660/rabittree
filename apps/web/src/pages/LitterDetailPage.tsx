@@ -102,6 +102,7 @@ export function LitterDetailPage() {
   const deleteInFlight = useRef(false);
   const deletePreviewSequence = useRef(0);
   const deleteDialog = useRef<HTMLDialogElement>(null);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
   const deleteTitle = React.useId();
   const deleteOpen = Boolean(id && deletePreviewId === id);
   useEffect(() => {
@@ -346,7 +347,9 @@ export function LitterDetailPage() {
   function cancelLitterDeletion() {
     if (deleteInFlight.current) return;
     deletePreviewSequence.current++;
+    deleteDialog.current?.close();
     setDeletePreviewId(null);
+    deleteTrigger.current?.focus();
   }
 
   async function deleteLitter() {
@@ -509,7 +512,7 @@ export function LitterDetailPage() {
           >
             <Pencil className="w-3.5 h-3.5" /> Edit Litter
           </button>
-          <button type="button" aria-label="Review litter deletion" onClick={reviewLitterDeletion} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
+          <button ref={deleteTrigger} type="button" aria-label="Review litter deletion" onClick={reviewLitterDeletion} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
