@@ -173,7 +173,7 @@ export function ReportsPage() {
               ? formatWeight(report.harvest.totalDressedGrams, settings?.weightUnit)
               : `${report.harvest.butcheredCount} fryers`}
           </div>
-          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 truncate">
+          <div className="text-[11px] sm:text-xs text-stone-500 mt-0.5 [overflow-wrap:anywhere]">
             {report.harvest.butcheredCount} processed ({report.harvest.weighedHarvestCount} weighed)
           </div>
         </div>
@@ -272,14 +272,14 @@ export function ReportsPage() {
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {report.herdByBreed.map((h) => (
-              <div key={h.breed} className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between">
-                <div>
+              <div key={h.breed} className="p-3.5 min-w-0 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between gap-3">
+                <div className="min-w-0 [overflow-wrap:anywhere]">
                   <div className="font-bold text-sm text-[#1C241E]">{h.breed}</div>
                   <div className="text-xs text-stone-500">
                     {h.bucks} Bucks • {h.does} Does • {h.forSale} For Sale
                   </div>
                 </div>
-                <span className="text-xl font-extrabold text-[#1B4332]">{h.active}</span>
+                <span className="shrink-0 text-xl font-extrabold tabular-nums text-[#1B4332]">{h.active}</span>
               </div>
             ))}
           </div>
