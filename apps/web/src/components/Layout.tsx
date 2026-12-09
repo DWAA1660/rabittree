@@ -313,9 +313,9 @@ export function Layout() {
 
       <nav className="workspace-mobile-nav no-print" aria-label="Quick navigation">
         {NAV_ITEMS.filter(({ to }) => MOBILE_PATHS.includes(to)).map(({ to, label, icon: Icon }) => (
-          <NavLink key={to} to={to} end={to === '/'}><span><Icon size={20} strokeWidth={1.8} /></span>{label}</NavLink>
+          <NavLink key={to} to={to} end={to === '/'}><span className="workspace-mobile-nav-icon" aria-hidden="true"><Icon size={20} strokeWidth={1.8} /></span><span className="workspace-mobile-nav-caption">{label}</span></NavLink>
         ))}
-        <button type="button" onClick={() => toolsMenu.current?.showModal()}><span><Menu size={20} /></span>More</button>
+        <button type="button" onClick={() => toolsMenu.current?.showModal()}><span className="workspace-mobile-nav-icon" aria-hidden="true"><Menu size={20} /></span><span className="workspace-mobile-nav-caption">More</span></button>
       </nav>
 
       <dialog ref={toolsMenu} className="workspace-menu no-print" aria-labelledby="workspace-menu-title" onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
