@@ -25,7 +25,7 @@ test('previews a linked handoff and keeps reservation and handoff history on can
   const routeTitle = 'Handoff fixture route';
   const routeId = await makeRoute(request, driver.headers, routeTitle);
   const reserved = await request.post(`/api/v1/deliveries/routes/${routeId}/reservations`, {
-    headers: rider.headers, data: { spotsRequested: 1 },
+    headers: rider.headers, data: { spotsRequested: 1, pickupCity: 'Alpha', stopCity: 'Beta' },
   });
   expect(reserved.status()).toBe(201);
   const booking = await reserved.json();
@@ -36,6 +36,10 @@ test('previews a linked handoff and keeps reservation and handoff history on can
   const rabbit = await request.post('/api/v1/rabbits', { headers: rider.headers, data: { name: 'Synthetic animal', breed: 'Rex', sex: 'doe' } });
   expect(rabbit.status()).toBe(201);
   const animal = await rabbit.json();
+  expect((await request.post('/api/v1/deliveries/pickups', {
+    headers: rider.headers, data: { pickupType: 'barn_pickup', contactName: 'Fixture incompatible pickup',
+      scheduledDate: '2027-09-01', reservationId: booking.id, rabbitId: animal.id },
+  })).status()).toBe(400);
   const newPickup = await request.post('/api/v1/deliveries/pickups', {
     headers: rider.headers, data: { pickupType: 'incoming_pickup', contactName: 'Fixture driver',
       scheduledDate: '2027-09-01', reservationId: booking.id, rabbitId: animal.id },
@@ -50,6 +54,7 @@ test('previews a linked handoff and keeps reservation and handoff history on can
   };
   expect((await request.get(`${base}/removal-preview`, { headers: driver.headers })).status()).toBe(404);
   expect((await request.delete(base, { headers: rider.headers })).status()).toBe(409);
+  expect((await request.put(base, { headers: rider.headers, data: { pickupType: 'barn_pickup' } })).status()).toBe(409);
   const before = await removalPreview();
   expect(before).toMatchObject({ canCancel: true, canDelete: false, reservation: { id: booking.id, status: 'approved' } });
   expect((await request.post(`${base}/cancel`, { headers: rider.headers, data: { version: 'stale' } })).status()).toBe(409);
@@ -60,6 +65,23 @@ test('previews a linked handoff and keeps reservation and handoff history on can
   await form.getByLabel('Password', { exact: true }).fill(rider.password);
   await form.getByRole('button', { name: 'Sign In' }).click();
   await expect(page.getByRole('heading', { name: 'Rabbitry overview' })).toBeVisible();
+  await page.goto(`/deliveries?tab=trains&hub=${routeId}`);
+  await page.getByRole('button', { name: 'Schedule my pickup' }).click();
+  const pickupForm = page.getByRole('dialog', { name: 'Schedule handoff' });
+  await expect(pickupForm.getByRole('radio', { name: /Pick up an incoming animal/ })).toBeChecked();
+  await pickupForm.getByRole('radio', { name: /Buyer pickup at my barn/ }).check();
+  const matchPickup = '**/api/v1/deliveries/pickups';
+  await page.route(matchPickup, async (route) => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({ status: 422, json: { error: 'Fixture draft captured' } });
+    } else await route.continue();
+  });
+  const [sent] = await Promise.all([
+    page.waitForRequest((outgoing) => outgoing.method() === 'POST' && outgoing.url().endsWith('/api/v1/deliveries/pickups')),
+    pickupForm.getByRole('button', { name: 'Save handoff' }).click(),
+  ]);
+  expect(sent.postDataJSON()).toMatchObject({ pickupType: 'barn_pickup', reservationId: null });
+  await page.unroute(matchPickup);
   await page.goto('/deliveries?tab=pickups');
   const action = page.getByRole('button', { name: 'Review handoff removal' });
   await action.click();
