@@ -120,17 +120,44 @@ try {
   });
   assert.ok(intercepted > 0, 'Route did not load from the intercepted synthetic public API request');
   console.log('Embedded public route rendered from intercepted synthetic fixture.');
-  await send('Input.dispatchMouseEvent', { ...xy, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
-  await send('Input.dispatchMouseEvent', { ...xy, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
+  const registered = await adb('shell', 'cmd', 'package', 'query-activities', '--brief',
+    '-a', 'android.intent.action.SEND', '-c', 'android.intent.category.DEFAULT', '-t', 'text/calendar');
+  assert.ok(registered.includes(receiver + '/'), 'Android does not resolve the independent receiver for calendar MIME');
+  const activate = await send('Runtime.evaluate', { userGesture: true, returnByValue: true, expression:
+    '(() => { const btn = [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Download calendar event");' +
+    'if (!btn || btn.disabled) return false; btn.click(); return true; })()' });
+  assert.equal(activate.result.value, true, 'Real app export button was not activated');
+  let loggedUi = '';
+  let triedExpansion = false;
+  const display = /(\d+)x(\d+)\s*$/.exec(await adb('shell', 'wm', 'size'));
+  assert.ok(display);
+  const screen = display.slice(1).map(Number);
   const box = await poll('Android chooser did not expose the independent receiver', async () => {
     const xml = '/data/local/tmp/calendar-fixture-chooser.xml';
     await adb('shell', 'rm', '-f', xml);
     await adb('shell', 'uiautomator', 'dump', xml);
     const content = await adb('shell', 'cat', xml);
     for (const node of content.matchAll(/<node\b[^>]*>/g)) {
-      if (!/(?:text|content-desc)="Calendar fixture receiver"/.test(node[0])) continue;
+      if (!/(?:text|content-desc)="Calendar fixture/i.test(node[0])) continue;
       const coords = /\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node[0]);
       if (coords) return coords.slice(1).map(Number);
+    }
+    const labels = [...content.matchAll(/(?:text|content-desc)="([^"]+)"/g)].map(match => match[1]).slice(0, 24);
+    const packageNames = [...new Set([...content.matchAll(/package="([^"]+)"/g)].map(match => match[1]))];
+    const observation = JSON.stringify({ labels, packageNames });
+    if (observation !== loggedUi) {
+      console.log('Fixture chooser accessibility: ' + observation);
+      loggedUi = observation;
+    }
+    if (!triedExpansion && packageNames.some(id => /resolver|intentresolver/.test(id)) && !packageNames.includes(app)) {
+      triedExpansion = true;
+      await adb('shell', 'input', 'swipe', String(screen[0] >> 1), String(Math.floor(screen[1] * .80)),
+        String(screen[0] >> 1), String(Math.floor(screen[1] * .32)), '380');
+    }
+    if (packageNames.includes(app)) {
+      const error = await send('Runtime.evaluate', { returnByValue: true, expression:
+        'document.querySelector("section[aria-label=\\"Calendar download\\"] [role=alert]")?.textContent || null' });
+      if (error.result.value) console.log('Fixture app reported: ' + error.result.value);
     }
   }, 12);
   await adb('shell', 'input', 'tap', String(Math.floor((box[0] + box[2]) / 2)), String(Math.floor((box[1] + box[3]) / 2)));
