@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
-import { HANDOFF_LABELS, handoffPayment, stopEtaOutsideRoute, formatRouteEta, isRouteTimeZone } from '@rabbittree/shared';
+import { HANDOFF_LABELS, handoffPayment, stopEtaOutsideRoute, formatRouteEta, isRouteTimeZone, reservationRouteRevision } from '@rabbittree/shared';
 import type {
   DeliveryRoute,
   PickupHandoff,
@@ -1209,6 +1209,15 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const b = req.body || {};
+    const routeSchedule = mapRoute(route);
+    if (b.expectedRouteRevision !== undefined && b.expectedRouteRevision !== reservationRouteRevision(routeSchedule)) {
+      res.status(409).json({
+        code: 'reservation_route_changed',
+        error: 'This route changed while your request was open. Review the latest stops and availability before sending.',
+        route: routeSchedule,
+      });
+      return;
+    }
     const species: 'rabbit' | 'cavy' = b.species === 'cavy' ? 'cavy' : 'rabbit';
     const acceptedSpecies = (route.accepted_species || 'both') as 'rabbits' | 'cavies' | 'both';
     if (species === 'rabbit' && acceptedSpecies === 'cavies') {
@@ -1264,7 +1273,6 @@ export function createDeliveriesRouter(db: DB): Router {
 
     const id = newId('res');
     const now = new Date().toISOString();
-    const routeSchedule = mapRoute(route);
     const stopDetails = [
       `Departs ${describeDeparture(routeSchedule)}.`,
       pickupCity ? `Pickup: ${describeRouteStop(routeSchedule, pickupCity)}.` : '',
