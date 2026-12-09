@@ -109,15 +109,17 @@ export async function iosSmoke(udid, appPath, run = command, wait = sleep) {
     ? boundedCommand(timeout, 'xcrun', 'simctl', ...args)
     : run('xcrun', 'simctl', ...args);
   const sim = simWithTimeout(65_000);
+  const inspectSim = simWithTimeout(20_000);
   const cleanupSim = simWithTimeout(10_000);
-  const { devices } = JSON.parse(await sim('list', 'devices', 'booted', '--json'));
+  const { devices } = JSON.parse(await inspectSim('list', 'devices', 'booted', '--json'));
   const runtime = Object.entries(devices).find(([, members]) => members.some(
     (device) => device.udid.toLowerCase() === udid.toLowerCase() && device.state === 'Booted' && device.isAvailable,
   ))?.[0];
   assert.ok(runtime?.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-'), 'Boot the selected iOS Simulator first.');
   const version = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').replaceAll('-', '.');
-  assert.ok(!iosAppInstalled(await sim('listapps', udid)), 'Use a clean simulator; RabbitTree is already installed.');
-  assert.equal(await run('plutil', '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(appPath, 'Info.plist')), app,
+  assert.ok(!iosAppInstalled(await inspectSim('listapps', udid)), 'Use a clean simulator; RabbitTree is already installed.');
+  const plist = ['plutil', '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(appPath, 'Info.plist')];
+  assert.equal(await (run === command ? boundedCommand(10_000, ...plist) : run(...plist)), app,
     'This is not the RabbitTree simulator app.');
 
   let installed = false;
