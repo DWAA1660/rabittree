@@ -23,7 +23,11 @@ test('private show entry keeps newer edits when a pending save fails', async ({ 
   const eventId = (await event.json()).id;
   const registration = await request.post(`/api/v1/shows/upcoming/${eventId}/entries`, { headers, data: { rabbitId } });
   expect(registration.status()).toBe(201);
-  const entryId = (await registration.json()).id;
+  const before = await request.get('/api/v1/shows/entries', { headers });
+  expect(before.status()).toBe(200);
+  const entry = (await before.json()).find((row: { showId: string; rabbitId: string }) => row.showId === eventId && row.rabbitId === rabbitId);
+  expect(entry?.id).toBeTruthy();
+  const entryId = entry.id as string;
   let attempt = 0;
   let fail: () => void = () => undefined;
   const blocked = new Promise<void>((resolve) => { fail = resolve; });
