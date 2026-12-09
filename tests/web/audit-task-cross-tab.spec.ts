@@ -1,11 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
-// Test a returned-tab fetch independently of PWA cache behavior.
+// Test task refresh separately from PWA service-worker caching.
 test.use({ serviceWorkers: 'block' });
 
-test('refreshes completed tasks both ways and ignores an older dashboard response', async ({ page, request, context }, info) => {
-  test.setTimeout(60_000);
-  const email = 'audit-task-tab-' + info.project.name + '@example.test';
+async function setup(request: APIRequestContext, suffix: string, titles: string[]) {
+  const email = 'audit-task-tab-' + suffix + '@example.test';
   const password = 'fixture-only-password';
   const registration = await request.post('/api/v1/auth/register', {
     data: { email, password, ownerName: 'Task fixture', rabbitryName: 'Task fixture barn', seedDemo: false },
@@ -13,60 +12,115 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
   expect(registration.status()).toBe(201);
   const { token } = await registration.json();
   const headers = { Authorization: 'Bearer ' + token };
-  for (const title of ['Complete from Tasks', 'Complete from Overview']) {
+  const ids: string[] = [];
+  for (const title of titles) {
     const task = await request.post('/api/v1/tasks', { headers, data: { title, dueDate: '2020-01-01' } });
     expect(task.status()).toBe(201);
+    ids.push((await task.json()).id);
   }
+  return { headers, email, password, ids };
+}
+
+async function signIn(page: Page, { email, password }: { email: string; password: string }) {
   await page.goto('/auth?mode=login');
   const form = page.locator('form');
   await form.getByLabel('Email Address').fill(email);
   await form.getByLabel('Password', { exact: true }).fill(password);
   await form.getByRole('button', { name: 'Sign In', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Rabbitry overview' })).toBeVisible();
-  const dashboardTask = page.getByRole('button', { name: 'Complete Complete from Tasks', exact: true });
-  await expect(dashboardTask).toBeVisible();
-  const tasks = await context.newPage();
-  await tasks.goto('/tasks');
-  const listTask = tasks.getByRole('button', { name: 'Complete Complete from Tasks', exact: true });
-  await expect(listTask).toBeVisible();
+}
 
-  const earlier = await request.get('/api/v1/dashboard', { headers });
+const complete = (page: Page, title: string) => page.getByRole('button', { name: 'Complete ' + title, exact: true });
+
+async function simulateTabReturn(page: Page, title: string) {
+  await page.bringToFront();
+  const stillPending = complete(page, title);
+  await expect.poll(async () => {
+    const count = await stillPending.count();
+    if (count) await page.evaluate(() => {
+      // An emulated mobile browser with multiple pages can remain headless-hidden.
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      window.dispatchEvent(new Event('focus'));
+    });
+    return count;
+  }, { message: 'refresh completed task after returning to the view', timeout: 15_000 }).toBe(0);
+}
+
+test('refreshes completed tasks on returning to either independently open view', async ({ page, request, browser }, info) => {
+  const fromTasks = 'Completed in Tasks view';
+  const fromOverview = 'Completed in Dashboard view';
+  const account = await setup(request, 'return-' + info.project.name, [fromTasks, fromOverview]);
+  await signIn(page, account);
+  await expect(complete(page, fromTasks)).toBeVisible();
+  // Separate browser windows avoid background-throttling the two pages in a single headless window.
+  const tasks = await browser.newPage({
+    viewport: page.viewportSize() ?? undefined,
+    hasTouch: info.project.use.hasTouch,
+    isMobile: info.project.use.isMobile,
+    serviceWorkers: 'block',
+  });
+  try {
+    await signIn(tasks, account);
+    await tasks.goto('/tasks');
+    await expect(complete(tasks, fromTasks)).toBeVisible();
+    await complete(tasks, fromTasks).click();
+    await expect(complete(tasks, fromTasks)).toHaveCount(0);
+    await simulateTabReturn(page, fromTasks);
+
+    await complete(page, fromOverview).click();
+    await expect(complete(page, fromOverview)).toHaveCount(0);
+    await simulateTabReturn(tasks, fromOverview);
+    await tasks.getByRole('button', { name: /^Completed/ }).click();
+    await expect(tasks.getByText(fromTasks, { exact: true })).toBeVisible();
+    await expect(tasks.getByText(fromOverview, { exact: true })).toBeVisible();
+  } finally {
+    await tasks.close();
+  }
+});
+
+test('never restores completed tasks when an older dashboard response finishes late', async ({ page, request }, info) => {
+  const first = 'First dashboard completion';
+  const second = 'Second dashboard completion';
+  const account = await setup(request, 'order-' + info.project.name, [first, second]);
+  await signIn(page, account);
+  await expect(complete(page, first)).toBeVisible();
+  const earlier = await request.get('/api/v1/dashboard', { headers: account.headers });
   expect(earlier.ok()).toBeTruthy();
   const snapshot = await earlier.text();
-  await page.bringToFront();
-  try {
-    await page.evaluate((body) => {
-      // Model an active tab in headless Chromium and deliver the captured
-      // server snapshot late, even if the app aborts the obsolete request.
-      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-      const testWindow = window as Window & { releaseTaskAudit?: () => void; capturedTaskAudit?: boolean; deliveredTaskAudit?: boolean };
-      const originalFetch = window.fetch.bind(window);
-      let intercept = true;
-      const gate = new Promise<void>(resolve => { testWindow.releaseTaskAudit = resolve; });
-      window.fetch = async (input, options) => {
-        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-        if (!intercept || url.pathname !== '/api/v1/dashboard') return originalFetch(input, options);
-        intercept = false;
-        testWindow.capturedTaskAudit = true;
-        await gate;
-        testWindow.deliveredTaskAudit = true;
-        return new Response(body, { headers: { 'Content-Type': 'application/json' } });
-      };
-      window.dispatchEvent(new Event('focus'));
-    }, snapshot);
-    await expect.poll(() => page.evaluate(() => {
-      const captured = (window as Window & { capturedTaskAudit?: boolean }).capturedTaskAudit;
-      // CI's headless mobile tab can still be transitioning after bringToFront.
-      if (!captured) window.dispatchEvent(new Event('focus'));
-      return captured;
-    }), { timeout: 15_000, message: 'capture a dashboard response before completing the task' }).toBeTruthy();
+  expect(snapshot).toContain(first);
+  expect(snapshot).toContain(second);
 
-    await tasks.bringToFront();
-    await listTask.click();
-    await expect(listTask).toHaveCount(0);
-    await page.bringToFront();
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(dashboardTask).toHaveCount(0);
+  await page.evaluate(({ body, firstId }) => {
+    const control = window as Window & { releaseTaskAudit?: () => void; capturedTaskAudit?: boolean; deliveredTaskAudit?: boolean };
+    const originalFetch = window.fetch.bind(window);
+    let armed = false;
+    let captured = false;
+    const gate = new Promise<void>(resolve => { control.releaseTaskAudit = resolve; });
+    window.fetch = async (input, options) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (url.pathname === '/api/v1/tasks/' + firstId && options?.method === 'PUT') {
+        const response = await originalFetch(input, options);
+        armed = response.ok;
+        return response;
+      }
+      if (!armed || captured || url.pathname !== '/api/v1/dashboard') return originalFetch(input, options);
+      captured = true;
+      control.capturedTaskAudit = true;
+      await gate;
+      control.deliveredTaskAudit = true;
+      // Ignore the AbortSignal in this fixture to model a client which still delivers the obsolete response.
+      return new Response(body, { headers: { 'Content-Type': 'application/json' } });
+    };
+  }, { body: snapshot, firstId: account.ids[0] });
+
+  try {
+    await complete(page, first).click();
+    await expect.poll(() => page.evaluate(() =>
+      (window as Window & { capturedTaskAudit?: boolean }).capturedTaskAudit,
+    )).toBeTruthy();
+    await complete(page, second).click();
+    await expect(complete(page, first)).toHaveCount(0);
+    await expect(complete(page, second)).toHaveCount(0);
   } finally {
     await page.evaluate(() =>
       (window as Window & { releaseTaskAudit?: () => void }).releaseTaskAudit?.(),
@@ -75,19 +129,6 @@ test('refreshes completed tasks both ways and ignores an older dashboard respons
   await expect.poll(() => page.evaluate(() =>
     (window as Window & { deliveredTaskAudit?: boolean }).deliveredTaskAudit,
   )).toBeTruthy();
-  await expect(dashboardTask).toHaveCount(0);
-  const taskOnOverview = page.getByRole('button', { name: 'Complete Complete from Overview', exact: true });
-  await taskOnOverview.click();
-  await expect(taskOnOverview).toHaveCount(0);
-  await expect(dashboardTask).toHaveCount(0);
-
-  await tasks.bringToFront();
-  await tasks.evaluate(() => {
-    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
-    window.dispatchEvent(new Event('focus'));
-  });
-  await expect(tasks.getByRole('button', { name: 'Complete Complete from Overview', exact: true })).toHaveCount(0);
-  await tasks.getByRole('button', { name: /^Completed/ }).click();
-  await expect(tasks.getByText('Complete from Tasks', { exact: true })).toBeVisible();
-  await expect(tasks.getByText('Complete from Overview', { exact: true })).toBeVisible();
+  await expect(complete(page, first)).toHaveCount(0);
+  await expect(complete(page, second)).toHaveCount(0);
 });
