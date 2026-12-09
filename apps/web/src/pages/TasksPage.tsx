@@ -1,4 +1,5 @@
 import { localDateKey } from '@rabbittree/shared';
+import { useSearchParams } from 'react-router-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, CheckCircle2, Circle, Copy, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
 import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/shared';
@@ -55,6 +56,15 @@ function LoadNotice({ state, label, retry }: { state: LoadState; label: string; 
 
 export function TasksPage() {
   const { settings } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const dashboardDue = searchParams.get('dashboard') === 'due';
+  function clearDashboardDue() {
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('dashboard');
+      return next;
+    }, { replace: true });
+  }
   const [tasks, setTasks] = useState<Task[]>([]);
   const [chains, setChains] = useState<BreedChainTemplate[]>([]);
   const [taskLoad, setTaskLoad] = useState<LoadState>('loading');
@@ -273,7 +283,7 @@ export function TasksPage() {
   }
 
   const today = localDateKey(undefined, settings?.timeZone ?? undefined);
-  const pending = tasks.filter((t) => t.status === 'pending');
+  const pending = tasks.filter((t) => t.status === 'pending' && (!dashboardDue || t.dueDate <= today));
   const completed = tasks.filter((t) => t.status === 'completed');
 
   const icsUrl = settings?.calendarToken
@@ -402,6 +412,11 @@ export function TasksPage() {
         label={tab === 'chains' ? 'breed chain templates' : 'tasks'}
         retry={tab === 'chains' ? loadChains : loadTasks}
       />
+
+      {tab === 'pending' && dashboardDue && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: pending tasks due today or earlier.</span>
+        <button type="button" onClick={clearDashboardDue} className="workspace-button">Clear dashboard task filter</button>
+      </div>}
 
       {/* Tasks List */}
       {(tab === 'pending' || tab === 'completed') && (
