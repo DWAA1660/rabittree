@@ -84,7 +84,15 @@ export function RabbitDetailPage() {
   const [generations, setGenerations] = useState(4);
   const [tab, setTab] = useState<'overview' | 'pedigree' | 'photos' | 'weights' | 'litters' | 'records'>('overview');
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [pedigreeShareTarget, setPedigreeShareTarget] = useState<{ rabbitId: string; makePublic: boolean } | null>(null);
+  const [pedigreeShareSaving, setPedigreeShareSaving] = useState(false);
+  const [pedigreeShareError, setPedigreeShareError] = useState('');
+  const [pedigreeShareStatus, setPedigreeShareStatus] = useState('');
+  const [pedigreeCopy, setPedigreeCopy] = useState<'idle' | 'copying' | 'copied' | 'manual'>('idle');
+  const pedigreeCopySequence = React.useRef(0);
+  const pedigreeShareRequest = React.useRef<AbortController | null>(null);
+  const pedigreeShareDialog = React.useRef<HTMLDialogElement>(null);
+  const pedigreeShareTrigger = React.useRef<HTMLButtonElement>(null);
 
   // Weight modal / edit state
   const [weightLbs, setWeightLbs] = useState('');
@@ -183,7 +191,6 @@ export function RabbitDetailPage() {
         r.routeMeetMiles !== null && r.routeMeetMiles !== undefined
           ? String(r.routeMeetMiles)
           : '',
-      isPedigreePublic: r.isPedigreePublic,
       notes: r.notes,
     });
     setEditGenotypeError('');
@@ -237,7 +244,6 @@ export function RabbitDetailPage() {
           editForm.routeMeetMiles === '' || editForm.routeMeetMiles === undefined
             ? null
             : Math.max(0, Math.min(2000, Math.round(Number(editForm.routeMeetMiles)))),
-        isPedigreePublic: editForm.isPedigreePublic,
         notes: editForm.notes,
       }),
     })).catch((error: unknown) => {
@@ -348,13 +354,72 @@ export function RabbitDetailPage() {
     load();
   }
 
-  async function handleTogglePedigreePrivacy() {
-    if (!data) return;
-    await apiFetch(`/rabbits/${data.rabbit.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ isPedigreePublic: !data.rabbit.isPedigreePublic }),
-    });
-    load();
+  useEffect(() => {
+    setPedigreeShareTarget(null);
+    setPedigreeShareSaving(false);
+    setPedigreeShareError('');
+    setPedigreeShareStatus('');
+    setPedigreeCopy('idle');
+    return () => {
+      pedigreeCopySequence.current++;
+      pedigreeShareRequest.current?.abort();
+      pedigreeShareRequest.current = null;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    const dialog = pedigreeShareDialog.current;
+    if (pedigreeShareTarget && dialog && !dialog.open) dialog.showModal();
+  }, [pedigreeShareTarget]);
+
+  function reviewPedigreeSharing() {
+    if (!data || pedigreeShareRequest.current) return;
+    setPedigreeShareError('');
+    setPedigreeShareStatus('');
+    setPedigreeShareTarget({ rabbitId: data.rabbit.id, makePublic: !data.rabbit.isPedigreePublic });
+  }
+
+  function closePedigreeSharingReview() {
+    pedigreeShareDialog.current?.close();
+    setPedigreeShareTarget(null);
+    setPedigreeShareError('');
+    pedigreeShareTrigger.current?.focus();
+  }
+
+  async function savePedigreeSharing() {
+    if (!pedigreeShareTarget || pedigreeShareRequest.current) return;
+    const { rabbitId, makePublic } = pedigreeShareTarget;
+    const request = new AbortController();
+    pedigreeShareRequest.current = request;
+    pedigreeCopySequence.current++;
+    setPedigreeCopy('idle');
+    setPedigreeShareSaving(true);
+    setPedigreeShareError('');
+    try {
+      const updated = await apiFetch<Rabbit>(`/rabbits/${rabbitId}`, {
+        method: 'PUT',
+        // Privacy changes require live confirmation and must not replay later from the outbox.
+        signal: request.signal,
+        body: JSON.stringify({ isPedigreePublic: makePublic }),
+      });
+      if (request.signal.aborted) return;
+      if (updated.id !== rabbitId || updated.isPedigreePublic !== makePublic) {
+        throw new Error('The server did not confirm the requested setting.');
+      }
+      setData((current) => current?.rabbit.id === rabbitId
+        ? { ...current, rabbit: { ...current.rabbit, isPedigreePublic: updated.isPedigreePublic } } : current);
+      closePedigreeSharingReview();
+      setPedigreeShareStatus(makePublic ? 'Public pedigree sharing is on.' : 'Public pedigree sharing is off.');
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setPedigreeShareError(error instanceof Error ? `Could not change sharing: ${error.message}` : 'Could not change sharing. Try again.');
+      }
+    } finally {
+      if (pedigreeShareRequest.current === request) {
+        pedigreeShareRequest.current = null;
+        setPedigreeShareSaving(false);
+      }
+    }
   }
 
   async function handleDelete() {
@@ -374,11 +439,16 @@ export function RabbitDetailPage() {
     URL.revokeObjectURL(url);
   }
 
-  function copyShareLink() {
-    if (!pedigree) return;
-    navigator.clipboard.writeText(publicUrl(`/p/${pedigree.shareToken}`));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  async function copyShareLink() {
+    if (!pedigree?.shareToken || !data?.rabbit.isPedigreePublic || pedigreeShareRequest.current) return;
+    const sequence = ++pedigreeCopySequence.current;
+    setPedigreeCopy('copying');
+    try {
+      await navigator.clipboard.writeText(publicUrl(`/p/${pedigree.shareToken}`));
+      if (pedigreeCopySequence.current === sequence) setPedigreeCopy('copied');
+    } catch {
+      if (pedigreeCopySequence.current === sequence) setPedigreeCopy('manual');
+    }
   }
 
   if (!data) {
@@ -991,25 +1061,22 @@ export function RabbitDetailPage() {
               </span>
             </div>
 
+            <div className="space-y-1 text-sm">
+              <p className="font-semibold">
+                {rabbit.isPedigreePublic ? 'Signed-out access: on' : 'Signed-out access: off'}
+              </p>
+              <p className="text-stone-600">
+                {rabbit.isPedigreePublic
+                  ? 'Anyone with the public pedigree link can open it without signing in.'
+                  : 'The owner can still view this pedigree; signed-out visitors cannot open it.'}
+              </p>
+              {pedigreeShareStatus && <p role="status" className="text-[#1B4332]">{pedigreeShareStatus}</p>}
+            </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                onClick={handleTogglePedigreePrivacy}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
-                  rabbit.isPedigreePublic
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                    : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                }`}
-                title="Toggle whether buyers and public links can view this pedigree"
-              >
-                {rabbit.isPedigreePublic ? (
-                  <>
-                    <Globe className="w-3.5 h-3.5" /> Pedigree: Public
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-3.5 h-3.5" /> Pedigree: Private
-                  </>
-                )}
+              <button type="button" ref={pedigreeShareTrigger} onClick={reviewPedigreeSharing}
+                className="workspace-button min-h-10">
+                {rabbit.isPedigreePublic ? <Lock aria-hidden="true" className="w-3.5 h-3.5" /> : <Globe aria-hidden="true" className="w-3.5 h-3.5" />}
+                {rabbit.isPedigreePublic ? 'Turn off public sharing' : 'Make pedigree public'}
               </button>
               <Link
                 to={`/ocr-import?rabbitId=${rabbit.id}`}
@@ -1017,12 +1084,10 @@ export function RabbitDetailPage() {
               >
                 <ScanLine className="w-3.5 h-3.5" /> Scan Pedigree Photo (OCR)
               </Link>
-              {rabbit.isPedigreePublic && (
-                <button
-                  onClick={copyShareLink}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" /> {copied ? 'Link Copied!' : 'Share 8-Gen Link'}
+              {rabbit.isPedigreePublic && pedigree.shareToken && (
+                <button type="button" onClick={() => void copyShareLink()} disabled={pedigreeCopy === 'copying' || pedigreeShareSaving}
+                  className="workspace-button min-h-10">
+                  <Copy aria-hidden="true" className="w-3.5 h-3.5" /> {pedigreeCopy === 'copying' ? 'Copying…' : 'Copy public pedigree link'}
                 </button>
               )}
               <button
@@ -1038,6 +1103,14 @@ export function RabbitDetailPage() {
                 <Download className="w-3.5 h-3.5" /> Transfer JSON
               </button>
             </div>
+            {rabbit.isPedigreePublic && pedigree.shareToken && pedigreeCopy === 'copied' && <p role="status" className="text-sm">Public link copied.</p>}
+            {rabbit.isPedigreePublic && pedigree.shareToken && pedigreeCopy === 'manual' && (
+              <div className="min-w-0 w-full space-y-1">
+                <p role="alert" className="text-sm text-stone-700">Could not copy automatically. Select and copy the link below.</p>
+                <input readOnly aria-label="Public pedigree link" value={publicUrl(`/p/${pedigree.shareToken}`)}
+                  onFocus={(event) => event.currentTarget.select()} className="w-full min-w-0 rounded border px-2 py-2 text-xs" />
+              </div>
+            )}
           </div>
 
           <PedigreeCertificate
@@ -1561,15 +1634,7 @@ export function RabbitDetailPage() {
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={Boolean(editForm.isPedigreePublic)}
-                  onChange={(e) => setEditForm({ ...editForm, isPedigreePublic: e.target.checked })}
-                  className="accent-[#1B4332]"
-                />
-                Allow public pedigree sharing (uncheck to keep this rabbit&apos;s pedigree Private)
-              </label>
+              <p className="text-xs text-stone-600">Manage public sharing separately in the Pedigree tab.</p>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -1678,6 +1743,35 @@ export function RabbitDetailPage() {
           </div>
         </div>
       )}
+
+      <dialog ref={pedigreeShareDialog} aria-labelledby="pedigree-share-title" aria-describedby="pedigree-share-impact"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!pedigreeShareRequest.current) closePedigreeSharingReview();
+        }}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        {pedigreeShareTarget && (
+          <>
+            <h2 id="pedigree-share-title" className="font-bold text-lg">
+              {pedigreeShareTarget.makePublic ? 'Make this pedigree public?' : 'Turn off public pedigree sharing?'}
+            </h2>
+            <p id="pedigree-share-impact" className="mt-2 text-sm text-stone-700">
+              {pedigreeShareTarget.makePublic
+                ? 'Anyone with the link can see this pedigree without signing in.'
+                : 'Previously shared links will stop opening for signed-out visitors. You can still view the pedigree while signed in.'}
+            </p>
+            {pedigreeShareError && <p role="alert" className="mt-2 text-sm text-red-800">{pedigreeShareError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={pedigreeShareSaving} className="workspace-button min-h-11"
+                onClick={closePedigreeSharingReview}>Cancel</button>
+              <button type="button" disabled={pedigreeShareSaving} className="workspace-button min-h-11"
+                onClick={() => void savePedigreeSharing()}>
+                {pedigreeShareSaving ? 'Saving…' : pedigreeShareTarget.makePublic ? 'Confirm public sharing' : 'Confirm turning off sharing'}
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
 
       {/* Sell & Transfer Pedigree Modal */}
       {showTransferModal && (
