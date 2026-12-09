@@ -547,9 +547,9 @@ export function BarnPage() {
                   <button type="button" aria-expanded={expanded} aria-controls={contentsId}
                     onClick={() => toggleSection(sectionName)}
                     className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left hover:bg-stone-100">
-                    {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                    <span className="break-words">{sectionName}</span>
-                    <span className="font-normal text-stone-600">({list.length})</span>
+                    {expanded ? <ChevronDown size={16} className="shrink-0" aria-hidden="true" /> : <ChevronRight size={16} className="shrink-0" aria-hidden="true" />}
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{sectionName}</span>
+                    <span className="shrink-0 font-normal text-stone-600">({list.length})</span>
                   </button>
                 </h2>
                 <div id={contentsId} hidden={!expanded}>
