@@ -33,7 +33,7 @@ test('Add Kit submits once and a rejected edit keeps the draft without changing 
   expect(kits).toHaveLength(1);
   await page.route(`**/api/v1/kits/${kits[0].id}`, (route) =>
     route.fulfill({ status: 400, json: { error: 'Fixture rejected kit update' } }), { times: 1 });
-  await row.locator('button[title="Edit kit"]').click();
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit kit' });
   await edit.getByPlaceholder('Kit Name').fill('Rejected draft');
   await edit.getByPlaceholder('Notes', { exact: true }).fill('Still editable.');
