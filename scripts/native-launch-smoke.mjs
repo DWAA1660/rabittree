@@ -145,7 +145,61 @@ export async function iosSmoke(udid, appPath, run = command, wait = sleep) {
   return { platform: 'ios-simulator', os: version, checks: ['installed', 'launched'] };
 }
 
+// CI owns this simulator from creation to deletion. A system app must return
+// a process ID before we attempt RabbitTree, so system launch failures are
+// distinguishable from failures specific to the packaged fixture.
+export async function iosDedicatedSmoke(appPath, run = command, check = (udid, path) => iosSmoke(udid, path)) {
+  const sim = (timeout, ...args) => run === command
+    ? boundedCommand(timeout, 'xcrun', 'simctl', ...args)
+    : run('xcrun', 'simctl', ...args);
+  async function step(label, timeout, ...args) {
+    try { return await sim(timeout, ...args); }
+    catch (error) {
+      throw new Error('iOS Simulator ' + label + ' failed: ' + describeSimulatorFailure(error), { cause: error });
+    }
+  }
+  const { runtimes } = JSON.parse(await step('runtime inventory', 20_000, 'list', 'runtimes', '--json'));
+  // Keep the runtime aligned with the Xcode 16.4 SDK selected by native-builds.yml.
+  const runtime = runtimes.find(item => item.isAvailable && item.identifier === 'com.apple.CoreSimulator.SimRuntime.iOS-18-5');
+  assert.ok(runtime, 'The iOS 18.5 Simulator runtime is unavailable for the pinned Xcode 16.4 runner.');
+  const deviceType = 'com.apple.CoreSimulator.SimDeviceType.iPhone-16';
+  const udid = await step('fixture creation', 30_000, 'create', 'RabbitTree CI ' + process.pid, deviceType, runtime.identifier);
+  assert.match(udid, /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i, 'CoreSimulator did not return a new fixture UUID.');
+
+  let result;
+  let primary;
+  try {
+    await step('boot readiness', 165_000, 'bootstatus', udid, '-b');
+    const settings = await step('system app readiness (Settings)', 45_000, 'launch', udid, 'com.apple.Preferences');
+    assert.match(settings, /^com\.apple\.Preferences:\s+[1-9]\d*$/, 'Settings did not report a Simulator process ID.');
+    result = await check(udid, appPath);
+  } catch (error) {
+    primary = error;
+  }
+
+  try {
+    // A failed boot can leave the device already shut down. Deletion is the
+    // definitive cleanup gate; make the attempt even if shutdown failed.
+    try { await step('fixture shutdown', 20_000, 'shutdown', udid); } catch {}
+    await step('fixture deletion', 35_000, 'delete', udid);
+  } catch (error) {
+    if (primary) throw new AggregateError([primary, error], primary.message + '; ' + error.message);
+    throw error;
+  }
+  if (primary) throw primary;
+  return result;
+}
+
 async function main() {
+  if (process.argv[2] === 'ios-ci') {
+    const filename = process.argv[3];
+    assert.ok(filename && process.argv.length === 4, 'Usage: node scripts/native-launch-smoke.mjs ios-ci App.app');
+    const path = resolve(filename);
+    assert.ok(path.endsWith('.app') && (await stat(path)).isDirectory(), 'Unzip and pass the simulator App.app.');
+    const result = await iosDedicatedSmoke(path);
+    console.log(JSON.stringify({ ...result, artifact: basename(path), physicalDeviceVerified: false }, null, 2));
+    return;
+  }
   const [platform, device, filename, ...rest] = process.argv.slice(2);
   if (!['android', 'ios'].includes(platform) || !device || !filename || rest.length) {
     throw new Error('Usage: node scripts/native-launch-smoke.mjs android emulator-5554 build.apk | ios SIMULATOR_UDID App.app');
