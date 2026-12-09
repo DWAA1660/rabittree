@@ -1,6 +1,7 @@
 import { WorkspaceStartPreference } from '../components/WorkspaceStartPreference';
 import { publicCalendarUrl, publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
+import { useBlocker } from 'react-router-dom';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
 import {
   DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME, isPedigreeLayoutStyle, isPedigreeThemeId,
@@ -31,6 +32,17 @@ const backupLabels: Record<string, string> = {
   contacts: 'Contacts', transactions: 'Transactions',
 };
 
+const editableSettings = [
+  'name', 'speciesMode', 'prefix', 'ownerName', 'arbaNumber', 'email', 'phone',
+  'location', 'locationLat', 'locationLon', 'slug', 'maxRouteMeetMiles', 'website',
+  'bio', 'weightUnit', 'currency', 'timeZone', 'certificateLayoutStyle',
+  'certificateThemeId', 'publicProfileEnabled',
+] as const satisfies readonly (keyof RabbitrySettings)[];
+
+function sameEditableValue(a: unknown, b: unknown) {
+  return Object.is(a ?? '', b ?? '');
+}
+
 export function SettingsPage() {
   const { settings, setSettings } = useAuth();
   const [form, setForm] = useState<RabbitrySettings | null>(settings);
@@ -48,12 +60,48 @@ export function SettingsPage() {
   const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview } | null>(null);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'empty'>('merge');
 
+  const dirty = Boolean(form && settings && form.id === settings.id &&
+    editableSettings.some((key) => !sameEditableValue(form[key], settings[key])));
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  const settingsBaseline = useRef(settings);
+  const unsavedDialog = useRef<HTMLDialogElement>(null);
+
   useEffect(() => {
-    if (settings) {
-      setForm(settings);
-      setLocationVerified(Boolean(settings.location && settings.locationLat !== null && settings.locationLat !== undefined));
-    }
-  }, [settings?.id, settings?.updatedAt]);
+    const previous = settingsBaseline.current;
+    settingsBaseline.current = settings;
+    if (!settings) return;
+    setForm((current) => {
+      if (!previous || !current || previous.id !== settings.id || current.id !== settings.id) return settings;
+      const edits = editableSettings.filter((key) => !sameEditableValue(previous[key], current[key]));
+      return Object.assign({ ...settings }, Object.fromEntries(edits.map((key) => [key, current[key]])));
+    });
+  }, [settings]);
+
+  useEffect(() => {
+    setLocationVerified(Boolean(form?.location && form.locationLat != null && form.locationLon != null));
+  }, [form?.location, form?.locationLat, form?.locationLon]);
+
+  useEffect(() => {
+    const dialog = unsavedDialog.current;
+    if (blocker.state === 'blocked' && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [blocker.state]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const confirmUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', confirmUnload);
+    return () => window.removeEventListener('beforeunload', confirmUnload);
+  }, [dirty]);
+
+  function discardSettingsEdits() {
+    setForm(settings);
+    setSaved(false);
+    setError('');
+  }
 
   async function handleProfileImageUpload(kind: 'avatar' | 'cover', e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -64,7 +112,6 @@ export function SettingsPage() {
       fd.append('photo', file);
       const updated = await apiFetch<RabbitrySettings>(`/settings/${kind}`, { method: 'POST', body: fd });
       setSettings(updated);
-      setForm(updated);
     } catch (err: any) {
       setError(err.message || 'Upload failed');
     }
@@ -264,8 +311,8 @@ export function SettingsPage() {
             </div>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
-            <input
+            <label htmlFor="settings-rabbitry-name" className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
+            <input id="settings-rabbitry-name"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
@@ -474,6 +521,12 @@ export function SettingsPage() {
           Enable Public Rabbitry Showcase & Available-For-Sale page
         </label>
 
+        {dirty && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+            <p role="status">You have unsaved profile settings.</p>
+            <button type="button" className="workspace-button min-h-10" onClick={discardSettingsEdits}>Discard edits</button>
+          </div>
+        )}
         <div className="pt-2 flex items-center justify-between">
           <a
             href={showcaseUrl}
@@ -492,6 +545,23 @@ export function SettingsPage() {
           </button>
         </div>
       </form>
+
+      <dialog ref={unsavedDialog}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (blocker.state === 'blocked') blocker.reset();
+        }}
+        aria-labelledby="settings-unsaved-title" aria-describedby="settings-unsaved-message"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        <h2 id="settings-unsaved-title" className="font-bold text-lg">Leave Settings without saving?</h2>
+        <p id="settings-unsaved-message" className="mt-2 text-sm text-stone-700">Changes to the profile form will be lost unless you stay and save.</p>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <button type="button" autoFocus className="workspace-button min-h-11"
+            onClick={() => { if (blocker.state === 'blocked') blocker.reset(); }}>Stay in Settings</button>
+          <button type="button" className="workspace-button min-h-11"
+            onClick={() => { if (blocker.state === 'blocked') { discardSettingsEdits(); blocker.proceed(); } }}>Discard edits and leave</button>
+        </div>
+      </dialog>
 
       {/* Calendar Feed & Exports */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-6 space-y-4">
