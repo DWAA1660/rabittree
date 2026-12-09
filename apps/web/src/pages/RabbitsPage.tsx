@@ -23,6 +23,33 @@ import { useAuth } from '../context/AuthContext';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 import { canSelectForBatch, HerdBatchActions } from '../components/HerdBatchActions';
 
+const TRANSFER_STATUS_LABELS = {
+  pending: 'Pending',
+  accepted: 'Accepted',
+  cancelled: 'Revoked',
+  declined: 'Declined',
+} satisfies Record<PedigreeTransfer['status'], string>;
+
+type TransferFilter = 'all' | PedigreeTransfer['status'];
+
+function readTransferFilter(value: string | null): TransferFilter {
+  return value === 'pending' || value === 'accepted' || value === 'cancelled' || value === 'declined' ? value : 'all';
+}
+
+function TransferStatusFilter({ label, value, onChange }: {
+  label: string; value: TransferFilter; onChange: (value: string) => void;
+}) {
+  return <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}
+    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm sm:w-auto">
+    <option value="all">All statuses</option>
+    {Object.entries(TRANSFER_STATUS_LABELS).map(([key, status]) => <option key={key} value={key}>{status}</option>)}
+  </select>;
+}
+
+function TransferDate({ value }: { value: string }) {
+  return <div className="text-stone-500">Created <time dateTime={value}>{value.slice(0, 10)}</time></div>;
+}
+
 const HERD_SORT = ['name', 'tattoo', 'age', 'cage'] as const;
 type HerdSort = (typeof HERD_SORT)[number];
 const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -136,7 +163,16 @@ export function RabbitsPage() {
     incoming: [],
     sent: [],
   });
-  const [showTransfers, setShowTransfers] = useState(false);
+  const showTransfers = searchParams.get('transfers') === '1';
+  const incomingFilter = readTransferFilter(searchParams.get('incomingStatus'));
+  const sentFilter = readTransferFilter(searchParams.get('sentStatus'));
+  const incomingTransfers = transfers.incoming.filter((t) => incomingFilter === 'all' || t.status === incomingFilter);
+  const sentTransfers = transfers.sent.filter((t) => sentFilter === 'all' || t.status === sentFilter);
+  const [transfersLoaded, setTransfersLoaded] = useState(false);
+  const [transferLoadFailed, setTransferLoadFailed] = useState(false);
+  const [transferActionError, setTransferActionError] = useState('');
+  const transferAction = useRef<string | null>(null);
+  const [updatingTransfer, setUpdatingTransfer] = useState<string | null>(null);
   const [copiedTransferId, setCopiedTransferId] = useState<string | null>(null);
   const [genotypeError, setGenotypeError] = useState('');
 
@@ -176,15 +212,16 @@ export function RabbitsPage() {
       const [list, full, xfr] = await Promise.all([
         apiFetch<Rabbit[]>(`/rabbits?${qs.toString()}`),
         apiFetch<Rabbit[]>('/rabbits?includeExternal=true'),
-        apiFetch<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>('/transfers').catch(() => ({
-          incoming: [],
-          sent: [],
-        })),
+        apiFetch<{ incoming: PedigreeTransfer[]; sent: PedigreeTransfer[] }>('/transfers').catch(() => null),
       ]);
       if (generation !== requestSequence.current) return;
       setRabbits(list);
       setAllBreeders(full);
-      setTransfers(xfr);
+      if (xfr) {
+        setTransfers(xfr);
+        setTransfersLoaded(true);
+      }
+      setTransferLoadFailed(!xfr);
     } finally {
       if (generation === requestSequence.current) setLoading(false);
     }
@@ -284,16 +321,21 @@ export function RabbitsPage() {
 
   const pendingIncoming = transfers.incoming.filter((t) => t.status === 'pending');
 
-  async function handleCancelTransfer(transferId: string) {
-    if (!confirm('Revoke this pending pedigree transfer?')) return;
-    await apiFetch(`/transfers/${transferId}/cancel`, { method: 'POST' });
-    load();
-  }
-
-  async function handleDeclineTransfer(transferId: string) {
-    if (!confirm('Decline this incoming pedigree transfer?')) return;
-    await apiFetch(`/transfers/${transferId}/decline`, { method: 'POST' });
-    load();
+  async function changeTransfer(transferId: string, action: 'cancel' | 'decline') {
+    if (transferAction.current) return;
+    if (!confirm(action === 'cancel' ? 'Revoke this pending pedigree transfer?' : 'Decline this incoming pedigree transfer?')) return;
+    transferAction.current = transferId;
+    setUpdatingTransfer(transferId);
+    setTransferActionError('');
+    try {
+      await apiFetch(`/transfers/${transferId}/${action}`, { method: 'POST' });
+      await load();
+    } catch (error) {
+      setTransferActionError(error instanceof Error ? error.message : 'Could not update this transfer.');
+    } finally {
+      transferAction.current = null;
+      setUpdatingTransfer(null);
+    }
   }
 
   function copyTransferLink(t: PedigreeTransfer) {
@@ -520,7 +562,7 @@ export function RabbitsPage() {
             {batchMode ? 'Done selecting' : 'Select animals'}
           </button>
           <button
-            onClick={() => setShowTransfers((s) => !s)}
+            onClick={() => updateParam('transfers', showTransfers ? '' : '1')}
             className={`inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border text-sm font-semibold shadow-xs cursor-pointer ${
               showTransfers || pendingIncoming.length > 0
                 ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950'
@@ -590,7 +632,7 @@ export function RabbitsPage() {
               Review &amp; Accept →
             </Link>
             <button
-              onClick={() => setShowTransfers(true)}
+              onClick={() => updateParam('transfers', '1')}
               className="px-3 py-2 rounded-xl bg-white border border-amber-300 text-amber-950 text-xs font-semibold cursor-pointer"
             >
               View All
@@ -611,23 +653,32 @@ export function RabbitsPage() {
                 Accept incoming rabbits &amp; full lineages from sellers, or copy/manage transfer links for rabbits you&apos;ve sold.
               </p>
             </div>
-            <button onClick={() => setShowTransfers(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+            <button type="button" aria-label="Close pedigree transfers" onClick={() => updateParam('transfers', '')} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="grid md:grid-cols-2 gap-4">
+          {transferLoadFailed && (
+            <p role="alert" className="text-xs text-red-700">Could not refresh pedigree transfers.{' '}
+              <button type="button" className="font-semibold underline" onClick={() => void load().catch(() => {})}>Retry transfers</button>
+            </p>
+          )}
+          {transferActionError && <p role="alert" className="text-xs text-red-700">{transferActionError}</p>}
+          {!transfersLoaded && !transferLoadFailed && <p role="status" className="text-xs text-stone-600">Loading pedigree transfers…</p>}
+          {transfersLoaded && <div className="grid md:grid-cols-2 gap-4">
             {/* Incoming */}
-            <div className="space-y-2">
+            <section aria-label="Incoming transfers" className="min-w-0 space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                Incoming ({transfers.incoming.length})
+                Incoming ({incomingTransfers.length}{incomingFilter !== 'all' ? ` of ${transfers.incoming.length}` : ''})
               </h3>
-              {transfers.incoming.length === 0 ? (
+              <TransferStatusFilter label="Filter incoming transfers by status" value={incomingFilter}
+                onChange={(value) => updateParam('incomingStatus', value)} />
+              {incomingTransfers.length === 0 ? (
                 <div className="rounded-xl bg-stone-50 p-4 text-xs text-stone-500">
-                  No incoming pedigree transfers yet.
+                  {incomingFilter === 'all' ? 'No incoming pedigree transfers yet.' : 'No incoming transfers match this status.'}
                 </div>
               ) : (
-                transfers.incoming.map((t) => (
+                incomingTransfers.map((t) => (
                   <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -638,6 +689,7 @@ export function RabbitsPage() {
                           From {t.sellerRabbitryName} • {t.ancestorsCount} ancestors
                           {t.photosCount > 0 ? ` • ${t.photosCount} photos` : ''}
                         </div>
+                        <TransferDate value={t.createdAt} />
                       </div>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
@@ -648,7 +700,7 @@ export function RabbitsPage() {
                               : 'bg-stone-100 text-stone-600'
                         }`}
                       >
-                        {t.status}
+                        {TRANSFER_STATUS_LABELS[t.status]}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -660,7 +712,7 @@ export function RabbitsPage() {
                       </Link>
                       {t.status === 'pending' && (
                         <button
-                          onClick={() => handleDeclineTransfer(t.id)}
+                          type="button" disabled={updatingTransfer !== null} onClick={() => void changeTransfer(t.id, 'decline')}
                           className="px-2.5 py-1 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-50 cursor-pointer"
                         >
                           Decline
@@ -670,19 +722,21 @@ export function RabbitsPage() {
                   </div>
                 ))
               )}
-            </div>
+            </section>
 
             {/* Sent */}
-            <div className="space-y-2">
+            <section aria-label="Sent transfers" className="min-w-0 space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                Sent ({transfers.sent.length})
+                Sent ({sentTransfers.length}{sentFilter !== 'all' ? ` of ${transfers.sent.length}` : ''})
               </h3>
-              {transfers.sent.length === 0 ? (
+              <TransferStatusFilter label="Filter sent transfers by status" value={sentFilter}
+                onChange={(value) => updateParam('sentStatus', value)} />
+              {sentTransfers.length === 0 ? (
                 <div className="rounded-xl bg-stone-50 p-4 text-xs text-stone-500">
-                  No outgoing transfers yet. Open any rabbit and click <strong>Sell &amp; Transfer Pedigree</strong>!
+                  {sentFilter === 'all' ? 'No outgoing transfers yet. Open any rabbit to start a transfer.' : 'No sent transfers match this status.'}
                 </div>
               ) : (
-                transfers.sent.map((t) => (
+                sentTransfers.map((t) => (
                   <div key={t.id} className="rounded-xl border border-stone-200 p-3 space-y-2 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -694,6 +748,7 @@ export function RabbitsPage() {
                           {t.ancestorsCount} ancestors
                           {t.photosCount > 0 ? ` • ${t.photosCount} photos` : ''}
                         </div>
+                        <TransferDate value={t.createdAt} />
                       </div>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
@@ -704,17 +759,17 @@ export function RabbitsPage() {
                               : 'bg-stone-100 text-stone-600'
                         }`}
                       >
-                        {t.status}
+                        {TRANSFER_STATUS_LABELS[t.status]}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
+                      {t.status === 'pending' && <button type="button"
                         onClick={() => copyTransferLink(t)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF6F0] text-[#1B4332] font-bold cursor-pointer"
                       >
                         {copiedTransferId === t.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                         {copiedTransferId === t.id ? 'Copied!' : 'Copy Claim Link'}
-                      </button>
+                      </button>}
                       <Link
                         to={`/transfer/${t.transferToken}`}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
@@ -723,7 +778,7 @@ export function RabbitsPage() {
                       </Link>
                       {t.status === 'pending' && (
                         <button
-                          onClick={() => handleCancelTransfer(t.id)}
+                          type="button" disabled={updatingTransfer !== null} onClick={() => void changeTransfer(t.id, 'cancel')}
                           className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 cursor-pointer"
                         >
                           Revoke
@@ -733,8 +788,8 @@ export function RabbitsPage() {
                   </div>
                 ))
               )}
-            </div>
-          </div>
+            </section>
+          </div>}
         </div>
       )}
 
