@@ -94,3 +94,25 @@ test('active handoffs block closing the route and keep their association', async
   const routes = await request.get('/api/v1/deliveries/routes', { headers: driver.headers });
   expect(await routes.json()).toEqual(expect.arrayContaining([expect.objectContaining({ id, status: 'open', bookedSpots: 1 })]));
 });
+
+test('closing a completed route leaves its history but cannot reactivate a cancelled booking', async ({ request }, info) => {
+  const driver = await register(request, `completed-driver-${info.project.name}`);
+  const buyer = await register(request, `completed-buyer-${info.project.name}`);
+  const id = await makeRoute(request, driver.headers, 'Completed fixture route');
+  const base = `/api/v1/deliveries/routes/${id}`;
+  const reservation = await request.post(`${base}/reservations`, { headers: buyer.headers, data: { spotsRequested: 1 } });
+  expect(reservation.status()).toBe(201);
+  const { id: ride } = await reservation.json();
+  const reservationUrl = `/api/v1/deliveries/reservations/${ride}`;
+  expect((await request.put(reservationUrl, { headers: driver.headers, data: { status: 'approved' } })).status()).toBe(200);
+  expect((await request.put(base, { headers: driver.headers, data: { status: 'completed' } })).status()).toBe(200);
+  const preview = await request.get(`${base}/removal-preview`, { headers: driver.headers });
+  const { revision } = await preview.json();
+  expect((await request.post(`${base}/retire`, { headers: driver.headers, data: { revision } })).status()).toBe(200);
+
+  expect((await request.put(reservationUrl, { headers: driver.headers, data: { status: 'approved' } })).status()).toBe(409);
+  const routes = await request.get('/api/v1/deliveries/routes?scope=mine', { headers: driver.headers });
+  expect(await routes.json()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id, status: 'completed', isPublic: false, bookedSpots: 0 }),
+  ]));
+});
