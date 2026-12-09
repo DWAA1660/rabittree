@@ -43,6 +43,8 @@ test('keeps Herd search, filters, scroll and sort and labels similarly named par
   await sort.selectOption('age');
   await expect(cards.first()).toHaveAttribute('href', `/rabbits/${ten}`);
   await sort.selectOption('tattoo');
+  // Wait for the new server order before scrolling a card from the replaced list.
+  await expect(cards.first()).toHaveAttribute('href', `/rabbits/${two}`);
   const bottomCard = page.locator(`a[href="/rabbits/${bottom}"]`);
   await bottomCard.scrollIntoViewIfNeeded();
   const priorScroll = await page.evaluate(() => window.scrollY);
