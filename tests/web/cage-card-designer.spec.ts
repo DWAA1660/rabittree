@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 async function cageFixture(page: Page, request: APIRequestContext, key: string, count: number) {
-  const email = `cage-designer-${key}@example.test`;
+  const runId = randomUUID();
+  const email = `cage-designer-${key}-${runId}@example.test`;
   const password = 'fixture-only-password';
   const register = await request.post('/api/v1/auth/register', { data: {
-    email, password, ownerName: 'Card Fixture', rabbitryName: 'Card Fixture', seedDemo: false,
+    email, password, ownerName: 'Card Fixture', rabbitryName: `Card Fixture ${runId}`, seedDemo: false,
   } });
   expect(register.status()).toBe(201);
   const headers = { Authorization: 'Bearer ' + (await register.json()).token };
@@ -54,6 +56,13 @@ test('named preset restores style and fields without changing a new animal selec
 
 test('Letter and A4 preview two sheets and print with matching media without horizontal clipping', async ({ page, request }, info) => {
   await cageFixture(page, request, `paper-${info.project.name}`, 5);
+  await page.addInitScript(() => {
+    const output = Object.assign(window, { printedCageCards: [] as { paper: string | undefined; count: number }[] });
+    window.print = () => output.printedCageCards.push({
+      paper: document.querySelector<HTMLElement>('.cage-card-paper')?.dataset.paper,
+      count: document.querySelectorAll('[data-print-sheet] img[src^="data:image/png"]').length,
+    });
+  });
   await page.goto('/cage-cards');
   const sheets = page.locator('[data-print-sheet]');
   await expect(sheets).toHaveCount(2);
@@ -72,6 +81,10 @@ test('Letter and A4 preview two sheets and print with matching media without hor
     await expect(sheets.nth(1).locator('.cage-card-banner')).toHaveCount(1);
     await expect(sheets.nth(0)).toBeHidden();
     await expect(sheets.nth(1)).toBeVisible();
+    await page.getByRole('button', { name: 'Print 5 Cage Cards', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as {
+      printedCageCards: { paper: string; count: number }[];
+    }).printedCageCards.at(-1))).toEqual({ paper: value, count: 5 });
     await page.emulateMedia({ media: 'print' });
     await expect(sheets.nth(0)).toBeVisible();
     const allFit = await sheets.evaluateAll(nodes => nodes.every(sheet =>
