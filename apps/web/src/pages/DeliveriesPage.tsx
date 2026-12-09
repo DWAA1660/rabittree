@@ -2951,7 +2951,11 @@ export function DeliveriesPage() {
                   return (
                     <label key={type} className="transport-choice">
                       <input type="radio" name="handoff-type" value={type} checked={pickupForm.pickupType === type}
-                        onChange={() => setPickupForm({ ...pickupForm, pickupType: type })} />
+                        onChange={() => setPickupForm((draft) => ({
+                          ...draft,
+                          pickupType: type,
+                          reservationId: type === 'incoming_pickup' ? draft.reservationId : '',
+                        }))} />
                       <span className={`overview-icon ${color}`}><Icon size={16} /></span>
                       <span><strong>{HANDOFF_LABELS[type]}</strong><small>{description}</small></span>
                     </label>
