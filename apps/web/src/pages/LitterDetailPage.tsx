@@ -90,6 +90,8 @@ export function LitterDetailPage() {
   const [dateCorrectionReason, setDateCorrectionReason] = useState('');
   const [savingLitter, setSavingLitter] = useState(false);
   const [kitFilter, setKitFilter] = useState('all');
+  const [kitSearch, setKitSearch] = useState('');
+  const [kitStatus, setKitStatus] = useState('');
   const [promotion, setPromotion] = useState<{ kit: Kit; rabbitId?: string } | null>(null);
   const [promotionError, setPromotionError] = useState('');
   const [promoting, setPromoting] = useState(false);
@@ -136,6 +138,9 @@ export function LitterDetailPage() {
 
   useEffect(() => {
     setFosterNotice(null);
+    setKitFilter('all');
+    setKitSearch('');
+    setKitStatus('');
     load();
   }, [id]);
 
@@ -412,7 +417,12 @@ export function LitterDetailPage() {
   }
 
   const { litter, kits, logs = [], stats } = data;
-  const visibleKits = kits.filter((kit) => kitFilter === 'all' || (kitFilter === 'promoted') === Boolean(kit.promotedRabbitId));
+  const kitQuery = kitSearch.trim().toLocaleLowerCase();
+  const visibleKits = kits.filter((kit) =>
+    (kitFilter === 'all' || (kitFilter === 'promoted') === Boolean(kit.promotedRabbitId)) &&
+    (!kitStatus || kit.status === kitStatus) &&
+    (!kitQuery || [kit.name, kit.tattoo].some((value) => value?.toLocaleLowerCase().includes(kitQuery))));
+  const hiddenKits = kits.length - visibleKits.length;
   const isCavy = litter.species === 'cavy';
 
   // Build multi-kit growth curve dataset indexed by ageDays
@@ -676,6 +686,33 @@ export function LitterDetailPage() {
             </button>
           </div>
         </div>
+
+        {kits.length > 0 && (
+          <div className="no-print space-y-2">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-xs font-semibold">Search kits
+                <input type="search" value={kitSearch} onChange={(e) => setKitSearch(e.target.value)}
+                  placeholder="Kit name or tattoo" className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1.5" />
+              </label>
+              <label className="text-xs font-semibold">Kit status
+                <select value={kitStatus} onChange={(e) => setKitStatus(e.target.value)}
+                  className="mt-1 block w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5">
+                  <option value="">All statuses</option>
+                  <option value="growing">Growing</option><option value="kept">Kept</option>
+                  <option value="for_sale">For sale</option><option value="sold">Sold</option>
+                  <option value="butchered">Butchered</option><option value="fostered">Fostered</option>
+                  <option value="died">Died</option>
+                </select>
+              </label>
+            </div>
+            <p role="status" className="text-xs text-stone-600">
+              Showing {visibleKits.length} of {kits.length} kits{hiddenKits ? `; ${hiddenKits} hidden by filters` : ''}.
+              {hiddenKits > 0 && ' Batch weighing still includes every eligible kit in the litter.'}
+            </p>
+            {(kitQuery || kitStatus || kitFilter !== 'all') && <button type="button" className="workspace-button"
+              onClick={() => { setKitSearch(''); setKitStatus(''); setKitFilter('all'); }}>Clear kit filters</button>}
+          </div>
+        )}
 
         {kits.length === 0 ? (
           <p className="text-sm text-stone-500 py-4 text-center">
