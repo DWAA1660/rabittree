@@ -67,6 +67,7 @@ function mapInventory(row: any, recent: InventoryAdjustmentRow[] = []): Inventor
     unitCostCents: row.unit_cost_cents !== null && row.unit_cost_cents !== undefined ? Number(row.unit_cost_cents) : null,
     supplier: row.supplier || '',
     lastRestockedAt: row.last_restocked_at || null,
+    archivedAt: row.archived_at || null,
     recentAdjustments,
     notes: row.notes || '',
     createdAt: row.created_at,
@@ -256,8 +257,8 @@ export function createBarnRouter(db: DB): Router {
 
   router.get('/barn/inventory', (req: AuthRequest, res) => {
     const rows = db
-      .prepare('SELECT * FROM inventory_items WHERE user_id = ? ORDER BY (quantity <= reorder_level) DESC, category ASC, name ASC')
-      .all(req.userId);
+      .prepare('SELECT * FROM inventory_items WHERE user_id = ? AND (? = 1 OR archived_at IS NULL) ORDER BY (quantity <= reorder_level) DESC, category ASC, name ASC')
+      .all(req.userId, req.query.includeArchived === 'true' ? 1 : 0);
     const recent = db.prepare(`
       SELECT * FROM (
         SELECT *, ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY created_at DESC, rowid DESC) AS recency
@@ -309,6 +310,10 @@ export function createBarnRouter(db: DB): Router {
     const existing = db.prepare('SELECT * FROM inventory_items WHERE id = ? AND user_id = ?').get(req.params.id, uid) as any;
     if (!existing) {
       res.status(404).json({ error: 'Inventory item not found' });
+      return;
+    }
+    if (existing.archived_at) {
+      res.status(409).json({ error: 'Restore this archived item before adjusting its inventory.' });
       return;
     }
     const b = req.body || {};
@@ -407,14 +412,40 @@ export function createBarnRouter(db: DB): Router {
     respond();
   });
 
+  router.post('/barn/inventory/:id/archive', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const id = String(req.params.id);
+    const archived = req.body?.archived;
+    if (typeof archived !== 'boolean') {
+      res.status(400).json({ error: 'Choose whether to archive or restore the item.' });
+      return;
+    }
+    const row = db.prepare(`
+      UPDATE inventory_items SET archived_at = CASE WHEN ? = 1 THEN COALESCE(archived_at, ?) ELSE NULL END
+      WHERE id = ? AND user_id = ? RETURNING *
+    `).get(archived ? 1 : 0, new Date().toISOString(), id, uid);
+    if (!row) { res.status(404).json({ error: 'Inventory item not found' }); return; }
+    res.json(mapInventory(row, recentInventoryAdjustments(uid, id)));
+  });
+
   router.delete('/barn/inventory/:id', (req: AuthRequest, res) => {
-    const info = db.prepare('DELETE FROM inventory_items WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
+    const uid = req.userId!;
+    const id = String(req.params.id);
+    // Guard in the deletion statement itself: even an older client cannot cascade away history.
+    const info = db.prepare(`
+      DELETE FROM inventory_items WHERE id = ? AND user_id = ?
+        AND NOT EXISTS (SELECT 1 FROM inventory_adjustments a WHERE a.item_id = inventory_items.id)
+    `).run(id, uid);
     if (info.changes === 0) {
-      res.status(404).json({ error: 'Inventory item not found' });
+      if (!db.prepare('SELECT 1 FROM inventory_items WHERE id = ? AND user_id = ?').get(id, uid)) {
+        res.status(404).json({ error: 'Inventory item not found' });
+      } else {
+        res.status(409).json({ error: 'This item has quantity history. Archive it to preserve those records.' });
+      }
       return;
     }
     res.json({ ok: true });
-  });
+  }
 
   // --- PRODUCTION & HARVEST ANALYTICS REPORTS ---
   router.get('/reports/production', (req: AuthRequest, res) => {
