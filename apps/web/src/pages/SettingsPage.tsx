@@ -374,7 +374,7 @@ export function SettingsPage() {
                       checked={selected}
                       aria-labelledby={`barn-mode-${opt.id}`}
                       aria-describedby={`barn-mode-description barn-mode-${opt.id}-description`}
-                      onChange={() => setForm((current) => ({ ...current, speciesMode: opt.id }))}
+                      onChange={() => setForm((current) => current ? { ...current, speciesMode: opt.id } : current)}
                       className="mt-0.5 size-4 shrink-0 accent-[#1B4332]"
                     />
                     <span className="min-w-0 [overflow-wrap:anywhere]">
