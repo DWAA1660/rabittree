@@ -153,6 +153,7 @@ function dedicatedSimulator(overrides = {}) {
   return mock({
     'xcrun list runtimes --json': JSON.stringify(inventory),
     ['xcrun create RabbitTree CI ' + process.pid + ' com.apple.CoreSimulator.SimDeviceType.iPhone-16 ' + dedicatedRuntime]: freshUdid,
+    ['xcrun boot ' + freshUdid]: '',
     ['xcrun bootstatus ' + freshUdid + ' -b']: 'Finished',
     ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: 'com.apple.Preferences: 123',
     ['xcrun shutdown ' + freshUdid]: '',
@@ -162,14 +163,22 @@ function dedicatedSimulator(overrides = {}) {
 }
 
 test('CI launches a system app before RabbitTree and deletes only its fresh simulator', async () => {
+  const progress = [];
   const { run, calls } = dedicatedSimulator();
   const result = await iosDedicatedSmoke('/test/App.app', run, async (udid, path) => {
     assert.equal(udid, freshUdid);
     assert.equal(path, '/test/App.app');
     assert.equal(calls.at(-1), 'xcrun launch ' + freshUdid + ' com.apple.Preferences');
     return { platform: 'ios-simulator', checks: ['installed', 'launched'] };
-  });
+  }, (message) => progress.push(message));
   assert.deepEqual(result.checks, ['installed', 'launched']);
+  assert.deepEqual(progress, [
+    'Starting dedicated simulator (60s request limit)',
+    'Waiting for simulator boot readiness (165s limit)',
+    'Simulator boot completed; launching Settings (120s limit)',
+    'Simulator boot and system app launch confirmed',
+    'Dedicated simulator deleted',
+  ]);
   assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
 });
 
@@ -178,8 +187,16 @@ test('a system app timeout skips the RabbitTree check and still disposes the fre
     ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: Object.assign(new Error('timeout'), { killed: true }),
     ['xcrun shutdown ' + freshUdid]: new Error('already shut down'),
   });
-  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched before readiness')),
-    /system app readiness \(Settings\) failed: command timed out/);
+  const progress = [];
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched before readiness'),
+    (message) => progress.push(message)), /system app readiness \(Settings\) failed: command timed out/);
+  assert.deepEqual(progress, [
+    'Starting dedicated simulator (60s request limit)',
+    'Waiting for simulator boot readiness (165s limit)',
+    'Simulator boot completed; launching Settings (120s limit)',
+    'Dedicated simulator deleted',
+  ]);
+  assert.equal(calls.filter(key => key === 'xcrun launch ' + freshUdid + ' com.apple.Preferences').length, 1);
   assert.equal(calls.at(-1), 'xcrun delete ' + freshUdid);
 });
 
@@ -194,4 +211,15 @@ test('a failure to delete the CI simulator cannot hide the original RabbitTree e
   const { run } = dedicatedSimulator({ ['xcrun delete ' + freshUdid]: new Error('simulator stuck') });
   await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => { throw new Error('RabbitTree launch failed'); }),
     /RabbitTree launch failed; iOS Simulator fixture deletion failed: simulator stuck/);
+});
+
+test('a failed boot request skips readiness and RabbitTree but still deletes the dedicated simulator', async () => {
+  const { run, calls } = dedicatedSimulator({
+    ['xcrun boot ' + freshUdid]: Object.assign(new Error('timeout'), { killed: true }),
+  });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched before boot')),
+    /boot request failed: command timed out/);
+  assert.ok(!calls.includes('xcrun bootstatus ' + freshUdid + ' -b'));
+  assert.ok(!calls.includes('xcrun launch ' + freshUdid + ' com.apple.Preferences'));
+  assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
 });

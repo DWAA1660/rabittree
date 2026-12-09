@@ -2,7 +2,57 @@
   display: none;
 }
 
+@page cage-card-letter {
+  size: letter portrait;
+  margin: 10mm;
+}
+
+@page cage-card-a4 {
+  size: a4 portrait;
+  margin: 10mm;
+}
+
+.cage-card-paper[data-paper='letter'] {
+  --cage-paper-ratio: 8.5 / 11;
+  --cage-paper-width: 8.5in;
+}
+
+.cage-card-paper[data-paper='a4'] {
+  --cage-paper-ratio: 210 / 297;
+  --cage-paper-width: 210mm;
+}
+
+.cage-card-banner,
+.cage-card-content {
+  overflow-wrap: anywhere;
+}
+
+@media screen {
+  .cage-card-paper .cage-card-sheet {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--cage-paper-width);
+    aspect-ratio: var(--cage-paper-ratio);
+    margin-inline: auto;
+    padding: clamp(0.375rem, 2vw, 0.75rem);
+    border: 1px solid #d6d3d1;
+    background: white;
+  }
+
+  .cage-card-content > :first-child {
+    flex-basis: 6rem;
+  }
+}
+
 @media print {
+  .cage-card-paper[data-paper='letter'] {
+    page: cage-card-letter;
+  }
+
+  .cage-card-paper[data-paper='a4'] {
+    page: cage-card-a4;
+  }
+
   .cage-card-sheet {
     display: block;
     break-inside: avoid;
@@ -17,5 +67,11 @@
   .cage-card-sheet .cage-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.15in;
+  }
+
+  .cage-card-banner,
+  .cage-card-content {
+    padding-inline: 0.1in;
+    gap: 0.075in;
   }
 }

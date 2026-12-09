@@ -84,6 +84,24 @@ export function requireAuth(req: AuthRequest, res: Response, next: NextFunction)
   }
 }
 
+function availableRabbitrySlug(db: DB, name: string): string {
+  const base = slugify(name);
+  const occupied = db.prepare('SELECT 1 FROM rabbitry_settings WHERE slug = ?');
+  if (!occupied.get(base)) return base;
+  const withSuffix = (suffix: string) => `${base.slice(0, 39 - suffix.length).replace(/-+$/, '')}-${suffix}`;
+
+  // Prefer short readable alternatives. Bound both the search and the slug length.
+  for (let index = 2; index <= 16; index += 1) {
+    const candidate = withSuffix(String(index));
+    if (!occupied.get(candidate)) return candidate;
+  }
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidate = withSuffix(crypto.randomBytes(6).toString('hex'));
+    if (!occupied.get(candidate)) return candidate;
+  }
+  throw new Error('Could not allocate an available rabbitry slug');
+}
+
 export function initializeUserWorkspace(
   db: DB,
   params: {
@@ -99,11 +117,7 @@ export function initializeUserWorkspace(
   const speciesMode = params.speciesMode || 'rabbits';
   const defaultWeightUnit = speciesMode === 'cavies' ? 'oz' : 'lbs_oz';
   const rabbitreeNumber = generateRabbitreeNumber(db);
-  let slug = slugify(params.rabbitryName);
-  const existingSlug = db.prepare('SELECT id FROM rabbitry_settings WHERE slug = ?').get(slug);
-  if (existingSlug) {
-    slug = `${slug}-${crypto.randomBytes(2).toString('hex')}`;
-  }
+  const slug = availableRabbitrySlug(db, params.rabbitryName);
 
   db.prepare(
     `INSERT INTO rabbitry_settings
