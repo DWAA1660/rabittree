@@ -422,11 +422,11 @@ export function TasksPage() {
                     )}
                   </button>
                   <div className="flex-1 min-w-0">
-                    <div className={`text-sm font-medium ${t.status === 'completed' ? 'line-through text-stone-400' : 'text-[#1C241E]'}`}>
+                    <div className={`text-sm font-medium [overflow-wrap:anywhere] ${t.status === 'completed' ? 'line-through text-stone-400' : 'text-[#1C241E]'}`}>
                       {t.title}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 mt-0.5">
-                      <span className="capitalize">{t.category}</span>
+                      <span className="min-w-0 capitalize [overflow-wrap:anywhere]">{t.category}</span>
                       {t.recurrence !== 'none' && (
                         <span className="inline-flex items-center gap-0.5 text-emerald-700 font-medium">
                           <Repeat className="w-3 h-3" /> {t.recurrence}
