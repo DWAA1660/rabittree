@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Dna, GitFork, HelpCircle, Palette, ScanLine, Search, Sparkles, Upload, X } from 'lucide-react';
 import {
@@ -31,6 +31,91 @@ interface TestMateResult {
   predictedColors: PredictedOutcome[];
 }
 
+type JsonPedigreeNode = Record<string, unknown>;
+type ImportPreview = {
+  payload: { pedigree: JsonPedigreeNode; species: Species; targetRabbitId?: string };
+  animal: string;
+  ancestorCount: number;
+  matches: Rabbit[];
+  isUpdate: boolean;
+};
+
+function asObject(value: unknown): JsonPedigreeNode | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonPedigreeNode : null;
+}
+
+function decodePedigreeImport(text: string, fallbackSpecies: Species) {
+  if (text.length > 1_000_000) throw new Error('This JSON is too large. Paste a single pedigree tree under one million characters.');
+  let json: unknown;
+  try { json = JSON.parse(text); }
+  catch { throw new Error('Invalid JSON. Check the quotation marks, commas, and braces, then preview again.'); }
+  const wrapper = asObject(json);
+  if (!wrapper) throw new Error('Paste one pedigree JSON object, not a list or a text value.');
+  const wrapped = Object.hasOwn(wrapper, 'pedigree');
+  const root = wrapped ? asObject(wrapper.pedigree) : wrapper;
+  if (!root) throw new Error('The pedigree field must contain a rabbit object.');
+  const target = wrapped ? wrapper.targetRabbitId : undefined;
+  if (target != null && (typeof target !== 'string' || !target.trim())) {
+    throw new Error('Target rabbit ID must be a nonempty text value.');
+  }
+  const declaredSpecies = (wrapped ? wrapper.species : undefined) ?? root.species;
+  if (declaredSpecies != null && declaredSpecies !== 'rabbit' && declaredSpecies !== 'cavy') {
+    throw new Error('Use rabbit or cavy for the pedigree species.');
+  }
+  const species: Species = declaredSpecies === 'rabbit' || declaredSpecies === 'cavy' ? declaredSpecies : fallbackSpecies;
+  const nodes: JsonPedigreeNode[] = [];
+  function visit(node: JsonPedigreeNode, position: string, depth: number) {
+    if (depth > 12 || nodes.length >= 1023) throw new Error('This tree is too large. Remove distant generations and preview again.');
+    if (!(depth === 0 && target && node.name == null) && (typeof node.name !== 'string' || !node.name.trim())) {
+      throw new Error(`${position}: enter a nonempty animal name.`);
+    }
+    for (const key of ['prefix', 'tattoo', 'breederName', 'registrationNumber', 'gcNumber', 'breed', 'variety', 'genotype', 'cage', 'notes'] as const) {
+      if (node[key] != null && typeof node[key] !== 'string') throw new Error(`${position}: ${key} must be text.`);
+    }
+    if (node.sex != null && node.sex !== '' && (typeof node.sex !== 'string' || !['buck', 'doe', 'unknown'].includes(node.sex))) {
+      throw new Error(`${position}: sex must be buck, doe, or unknown.`);
+    }
+    if (node.status != null && node.status !== '' &&
+        (typeof node.status !== 'string' || !['active', 'junior', 'for_sale', 'sold', 'butchered', 'deceased', 'culled', 'fostered', 'archived'].includes(node.status))) {
+      throw new Error(`${position}: status is not recognized.`);
+    }
+    if (node.weightGrams != null && node.weightGrams !== '' &&
+        ((typeof node.weightGrams !== 'number' && typeof node.weightGrams !== 'string') ||
+          !Number.isFinite(Number(node.weightGrams)) || Number(node.weightGrams) < 0)) {
+      throw new Error(`${position}: weightGrams must be a nonnegative number.`);
+    }
+    if (node.dob != null && node.dob !== '') {
+      const dob = typeof node.dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(node.dob) ? new Date(`${node.dob}T00:00:00Z`) : null;
+      if (!dob || !Number.isFinite(dob.getTime()) || dob.toISOString().slice(0, 10) !== node.dob) {
+        throw new Error(`${position}: dob must be a valid YYYY-MM-DD date.`);
+      }
+    }
+    nodes.push(node);
+    for (const role of ['sire', 'dam'] as const) {
+      if (node[role] == null) continue;
+      const parent = asObject(node[role]);
+      if (!parent) throw new Error(`${position} → ${role}: enter an animal object or null.`);
+      visit(parent, `${position} → ${role}`, depth + 1);
+    }
+  }
+  visit(root, 'Root animal', 0);
+  const targetRabbitId = typeof target === 'string' ? target.trim() : undefined;
+  return { payload: { pedigree: root, species, ...(targetRabbitId ? { targetRabbitId } : {}) }, nodes };
+}
+
+function matchingHerdRecords(nodes: JsonPedigreeNode[], rabbits: Rabbit[], species: Species): Rabbit[] {
+  const normal = (value: unknown) => typeof value === 'string' ? value.normalize('NFKC').trim().toLowerCase() : '';
+  const keys = new Set<string>();
+  for (const node of nodes) {
+    for (const field of ['name', 'tattoo', 'registrationNumber'] as const) {
+      const key = normal(node[field]);
+      if (key) keys.add(`${field}:${key}`);
+    }
+  }
+  return rabbits.filter((rabbit) => (rabbit.species || 'rabbit') === species &&
+    (['name', 'tattoo', 'registrationNumber'] as const).some((field) => keys.has(`${field}:${normal(rabbit[field])}`)));
+}
+
 export function PedigreesPage() {
   const { settings } = useAuth();
   const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
@@ -44,6 +129,10 @@ export function PedigreesPage() {
   const [result, setResult] = useState<TestMateResult | null>(null);
   const [importJson, setImportJson] = useState('');
   const [importStatus, setImportStatus] = useState('');
+  const [importError, setImportError] = useState('');
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const importInFlight = useRef(false);
 
   // ARBA Color Gallery state
   const [colorSearch, setColorSearch] = useState('');
@@ -86,30 +175,58 @@ export function PedigreesPage() {
       .catch(() => setResult(null));
   }, [sireId, damId]);
 
-  async function handleImport(e: React.FormEvent) {
+  async function previewImport(e: React.FormEvent) {
     e.preventDefault();
+    if (importInFlight.current) return;
+    importInFlight.current = true;
+    setImportBusy(true);
+    setImportPreview(null);
+    setImportError('');
     setImportStatus('');
     try {
-      const parsed = JSON.parse(importJson);
-      const payload = parsed.pedigree ? parsed : { pedigree: parsed };
+      const { payload, nodes } = decodePedigreeImport(importJson, speciesTab);
+      const records = await apiFetch<Rabbit[]>('/rabbits?includeExternal=true', { cache: 'no-store', offlineCache: false });
+      const existing = payload.targetRabbitId ? records.find((record) => record.id === payload.targetRabbitId) : undefined;
+      if (payload.targetRabbitId && !existing) throw new Error('The target rabbit is not in this workspace. Correct its ID or remove targetRabbitId for a new record.');
+      if (existing) payload.species = existing.species || 'rabbit';
+      setImportPreview({
+        payload, animal: existing?.name ?? String(payload.pedigree.name).trim(),
+        ancestorCount: nodes.length - 1,
+        matches: matchingHerdRecords(nodes, records, payload.species), isUpdate: Boolean(existing),
+      });
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : 'Import preview could not load. Check your connection and try again.');
+    } finally {
+      importInFlight.current = false;
+      setImportBusy(false);
+    }
+  }
+
+  async function confirmImport() {
+    if (!importPreview || importInFlight.current) return;
+    importInFlight.current = true;
+    setImportBusy(true);
+    setImportError('');
+    setImportStatus('');
+    try {
       const created = await saveWithTattooConfirmation((allowDuplicateTattoo) => apiFetch<Rabbit | { offlineQueued: true }>('/pedigrees/import', {
         method: 'POST',
-        body: JSON.stringify({
-          ...payload,
-          species: payload.species ?? payload.pedigree?.species ?? speciesTab,
-          allowDuplicateTattoo,
-        }),
+        body: JSON.stringify({ ...importPreview.payload, allowDuplicateTattoo }),
       }));
       if (!created) return;
       if ('offlineQueued' in created) {
         setImportStatus('Import queued. It has not been checked or saved by the server yet.');
         return;
       }
+      setImportPreview(null);
       setImportStatus(`Imported ${created.name} and ancestor tree!`);
       setImportJson('');
       setTimeout(() => navigate(`/rabbits/${created.id}`), 700);
-    } catch (err: any) {
-      setImportStatus(`Import error: ${err.message}`);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : 'Could not import this pedigree. Try again.');
+    } finally {
+      importInFlight.current = false;
+      setImportBusy(false);
     }
   }
 
@@ -586,26 +703,53 @@ export function PedigreesPage() {
           <Upload className="w-4 h-4 text-[#1B4332]" /> Import Digital Pedigree Transfer (JSON)
         </div>
         <p className="text-xs text-stone-500 mb-3">
-          Paste a RabbitTree Transfer JSON exported from another breeder to import the rabbit and its entire ancestor tree automatically.
+          Paste a RabbitTree Transfer JSON exported from another breeder to preview the animal and ancestor tree before importing.
         </p>
-        <form onSubmit={handleImport} className="space-y-3">
+        <form onSubmit={previewImport} className="space-y-3">
+          <label htmlFor="pedigree-transfer-json" className="block text-sm font-semibold">Pedigree JSON</label>
           <textarea
+            id="pedigree-transfer-json"
             rows={4}
             value={importJson}
-            onChange={(e) => setImportJson(e.target.value)}
+            disabled={importBusy}
+            onChange={(e) => {
+              setImportJson(e.target.value);
+              setImportPreview(null);
+              setImportStatus('');
+              setImportError('');
+            }}
             placeholder='{"pedigree": { "name": "...", "sire": {...}, "dam": {...} }}'
             className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-mono"
           />
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-emerald-700">{importStatus}</span>
-            <button
-              type="submit"
-              disabled={!importJson.trim()}
-              className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              Import Pedigree Tree
+          {importError && <p role="alert" className="text-sm text-red-800">{importError}</p>}
+          {importStatus && <p role="status" className="text-sm font-medium text-emerald-700">{importStatus}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={importBusy || !importJson.trim()}
+              className="px-4 py-2 rounded-xl border border-stone-300 text-xs font-semibold disabled:opacity-50">
+              Preview pedigree import
             </button>
+            {importBusy && <p role="status" className="text-sm">Working…</p>}
           </div>
+          {importPreview && (
+            <section aria-label="Pedigree import preview" className="space-y-2 rounded-xl border border-stone-300 p-3 text-sm">
+              <p className="font-semibold">Import preview. Nothing has been saved.</p>
+              <p>{importPreview.isUpdate ? 'Update existing animal:' : 'Create a new animal:'} <strong>{importPreview.animal}</strong> ({importPreview.payload.species}).</p>
+              <p>{importPreview.ancestorCount} ancestor records to import.</p>
+              <p>Possible matching records: {importPreview.matches.length}. A name, tattoo, or registration number match does not merge records automatically.</p>
+              {!!importPreview.matches.length && (
+                <ul className="list-disc pl-5 break-words">
+                  {importPreview.matches.slice(0, 20).map((record) => (
+                    <li key={record.id}>{record.prefix ? `${record.prefix} ` : ''}{record.name}{record.tattoo ? ` · ${record.tattoo}` : ''}</li>
+                  ))}
+                  {importPreview.matches.length > 20 && <li>And {importPreview.matches.length - 20} more matches.</li>}
+                </ul>
+              )}
+              <button type="button" disabled={importBusy} onClick={() => void confirmImport()}
+                className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-semibold disabled:opacity-50">
+                Confirm pedigree import
+              </button>
+            </section>
+          )}
         </form>
       </div>
     </div>

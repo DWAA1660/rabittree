@@ -1,5 +1,5 @@
 import { publicUrl } from '../lib/publicUrl';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -19,7 +19,7 @@ import {
   type PedigreeNode,
   type PedigreeTransfer,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeTree } from '../components/PedigreeTree';
 import { TransferLinkActions } from '../components/TransferLinkActions';
@@ -32,6 +32,17 @@ interface SnapshotPhoto {
   caption: string;
 }
 
+interface PurchaseLedgerPreview {
+  amountCents: number;
+  currency: string;
+  date: string;
+}
+
+function exactLedgerAmount({ amountCents, currency }: PurchaseLedgerPreview) {
+  const digits = String(amountCents).padStart(3, '0');
+  return `${currency} ${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
 interface TransferPreviewPayload {
   transfer: PedigreeTransfer;
   tree: PedigreeNode | null;
@@ -39,6 +50,7 @@ interface TransferPreviewPayload {
   photos?: SnapshotPhoto[];
   isSeller: boolean;
   canAccept: boolean;
+  purchaseLedgerPreview?: PurchaseLedgerPreview | null;
 }
 
 export function TransferClaimPage() {
@@ -58,11 +70,30 @@ export function TransferClaimPage() {
   const [importedAncestorsCount, setImportedAncestorsCount] = useState(0);
   const [importedPhotosCount, setImportedPhotosCount] = useState(0);
   const [lightboxPhoto, setLightboxPhoto] = useState<SnapshotPhoto | null>(null);
+  const photoDialog = useRef<HTMLDialogElement>(null);
+  const photoClose = useRef<HTMLButtonElement>(null);
+  const photoTrigger = useRef<HTMLButtonElement>(null);
+
+  function openPhoto(photo: SnapshotPhoto, trigger: HTMLButtonElement) {
+    const dialog = photoDialog.current;
+    if (!dialog || dialog.open) return;
+    photoTrigger.current = trigger;
+    setLightboxPhoto(photo);
+    dialog.showModal();
+    photoClose.current?.focus();
+  }
+
+  function restorePhotoFocus() {
+    setLightboxPhoto(null);
+    if (photoTrigger.current?.isConnected) photoTrigger.current.focus({ preventScroll: true });
+    photoTrigger.current = null;
+  }
+
 
   async function load() {
     if (!token) return;
     try {
-      const res = await apiFetch<TransferPreviewPayload>(`/public/transfers/${token}`);
+      const res = await apiFetch<TransferPreviewPayload>(`/public/transfers/${token}`, { cache: 'no-store', offlineCache: false });
       setData(res);
     } catch (err: any) {
       setError(err.message || 'Transfer link not found');
@@ -75,7 +106,13 @@ export function TransferClaimPage() {
 
   async function handleAccept(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) return;
+    if (!token || !data?.canAccept || accepting) return;
+    const pricedTransfer = (data.transfer.salePriceCents ?? 0) > 0;
+    const recordExpense = pricedTransfer && recordPurchaseExpense;
+    if (recordExpense && !data.purchaseLedgerPreview) {
+      setAcceptError('Refresh the ledger preview or opt out before importing.');
+      return;
+    }
     setAccepting(true);
     setAcceptError('');
     try {
@@ -90,15 +127,17 @@ export function TransferClaimPage() {
         body: JSON.stringify({
           status: buyerStatus,
           cage: buyerCage.trim(),
-          recordPurchaseExpense,
+          recordPurchaseExpense: recordExpense,
+          expectedPurchaseLedger: recordExpense ? data.purchaseLedgerPreview : undefined,
         }),
       });
       setImportedRabbitId(res.importedRabbitId);
       setImportedAncestorsCount(res.importedAncestorsCount);
       setImportedPhotosCount(res.importedPhotosCount || 0);
       load();
-    } catch (err: any) {
-      setAcceptError(err.message || 'Failed to accept pedigree transfer');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'purchase_ledger_preview_changed') await load();
+      setAcceptError(err instanceof Error ? err.message : 'Failed to accept pedigree transfer');
     } finally {
       setAccepting(false);
     }
@@ -139,7 +178,8 @@ export function TransferClaimPage() {
     );
   }
 
-  const { transfer, tree, analysis, photos = [], isSeller, canAccept } = data;
+  const { transfer, tree, analysis, photos = [], isSeller, canAccept, purchaseLedgerPreview } = data;
+  const pricedTransfer = (transfer.salePriceCents ?? 0) > 0;
   const fullRabbitName = `${transfer.rabbitPrefix ? `${transfer.rabbitPrefix} ` : ''}${transfer.rabbitName}`;
   const nextEncoded = encodeURIComponent(`/transfer/${transfer.transferToken}`);
 
@@ -198,7 +238,7 @@ export function TransferClaimPage() {
               </span>
               {transfer.salePriceCents ? (
                 <div className="text-sm font-bold text-[#D8F3DC]">
-                  Sale Price: {formatCurrency(transfer.salePriceCents, settings?.currency)}
+                  Sale Price: {formatCurrency(transfer.salePriceCents, purchaseLedgerPreview?.currency ?? settings?.currency)}
                 </div>
               ) : null}
             </div>
@@ -335,7 +375,7 @@ export function TransferClaimPage() {
                 <form onSubmit={handleAccept} className="rounded-2xl bg-[#EDF6F0] border border-[#B7E4C7] p-4 space-y-3">
                   <div className="font-bold text-sm text-[#1C241E]">Accept Into Your Rabbitry</div>
                   {acceptError && (
-                    <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                    <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                       {acceptError}
                     </div>
                   )}
@@ -362,22 +402,33 @@ export function TransferClaimPage() {
                     </div>
                   </div>
 
-                  {transfer.salePriceCents && transfer.salePriceCents > 0 ? (
-                    <label className="flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={recordPurchaseExpense}
-                        onChange={(e) => setRecordPurchaseExpense(e.target.checked)}
-                        className="accent-[#1B4332]"
-                      />
-                      Log {formatCurrency(transfer.salePriceCents, settings?.currency)} purchase expense in Finances
-                    </label>
-                  ) : null}
+                  <section aria-labelledby="transfer-ledger-preview" className="space-y-2 rounded-xl border border-[#B7E4C7] bg-white p-3 text-xs text-stone-700">
+                    <h2 id="transfer-ledger-preview" className="font-semibold text-[#1C241E]">Purchase expense preview</h2>
+                    {pricedTransfer && (
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" className="accent-[#1B4332]" checked={recordPurchaseExpense} disabled={accepting}
+                          onChange={(e) => setRecordPurchaseExpense(e.target.checked)} />
+                        Log purchase expense in Finances
+                      </label>
+                    )}
+                    {pricedTransfer && recordPurchaseExpense ? purchaseLedgerPreview ? (
+                      <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        <div><dt className="font-semibold">Amount</dt><dd>{exactLedgerAmount(purchaseLedgerPreview)}</dd></div>
+                        <div><dt className="font-semibold">Account date</dt><dd>{purchaseLedgerPreview.date}</dd></div>
+                      </dl>
+                    ) : (
+                      <div className="space-y-1">
+                        <p>Could not load the ledger preview. Refresh it or opt out before importing.</p>
+                        <button type="button" className="underline" onClick={() => void load()}>Refresh ledger preview</button>
+                      </div>
+                    ) : <p>No ledger entry will be created{pricedTransfer ? '.' : ' because this transfer has no positive purchase price.'}</p>}
+                    <p>This only records an expense. No payment or currency conversion is made.</p>
+                  </section>
 
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      disabled={accepting}
+                      disabled={accepting || (pricedTransfer && recordPurchaseExpense && !purchaseLedgerPreview)}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-4 h-4" />
@@ -414,15 +465,18 @@ export function TransferClaimPage() {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
               {photos.map((p, idx) => (
-                <div
+                <button
+                  type="button"
                   key={`${p.photoUrl}-${idx}`}
-                  onClick={() => setLightboxPhoto(p)}
-                  className="rounded-2xl border border-stone-200 overflow-hidden bg-stone-50 cursor-pointer group"
+                  aria-label={`Preview photo ${idx + 1}${p.takenDate ? `, ${p.takenDate}` : ''}`}
+                  aria-haspopup="dialog"
+                  onClick={(event) => openPhoto(p, event.currentTarget)}
+                  className="group min-w-0 cursor-pointer overflow-hidden rounded-2xl border border-stone-200 bg-stone-50 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4332]"
                 >
-                  <div className="relative h-40 overflow-hidden bg-stone-100">
+                  <span className="relative block h-40 overflow-hidden bg-stone-100">
                     <img
                       src={apiUrl(p.photoUrl)}
-                      alt={p.caption || p.takenDate}
+                      alt=""
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
                     />
                     {p.ageLabel && (
@@ -430,17 +484,17 @@ export function TransferClaimPage() {
                         {p.ageLabel}
                       </span>
                     )}
-                  </div>
-                  <div className="p-2.5 text-xs space-y-0.5">
-                    <div className="font-bold text-[#1C241E] flex items-center justify-between gap-1">
+                  </span>
+                  <span className="block space-y-0.5 p-2.5 text-xs [overflow-wrap:anywhere]">
+                    <span className="flex flex-wrap items-center justify-between gap-1 font-bold text-[#1C241E]">
                       <span>{p.takenDate}</span>
                       <span className="text-[10px] font-semibold uppercase text-[#1B4332]">
                         {p.tag.replace('_', ' ')}
                       </span>
-                    </div>
-                    {p.caption && <p className="text-stone-600 line-clamp-2 text-[11px]">{p.caption}</p>}
-                  </div>
-                </div>
+                    </span>
+                    {p.caption && <span className="line-clamp-2 text-[11px] text-stone-600">{p.caption}</span>}
+                  </span>
+                </button>
               ))}
             </div>
           </div>
@@ -481,31 +535,49 @@ export function TransferClaimPage() {
         )}
       </main>
 
-      {lightboxPhoto && (
-        <div
-          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
-          onClick={() => setLightboxPhoto(null)}
-        >
-          <div className="relative max-w-3xl w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+      <dialog
+        ref={photoDialog}
+        onClose={restorePhotoFocus}
+        onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+        aria-labelledby="transfer-photo-preview-title"
+        className="fixed inset-0 m-auto w-auto max-w-3xl overflow-hidden rounded-2xl bg-stone-950 text-white backdrop:bg-black/85"
+        style={{
+          maxHeight: 'calc(100dvh - max(8px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)))',
+          width: 'calc(100% - max(8px, env(safe-area-inset-left)) - max(8px, env(safe-area-inset-right)))',
+          transform: 'translate(calc((env(safe-area-inset-left) - env(safe-area-inset-right)) / 2), calc((env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2))',
+        }}
+      >
+        <div className="flex min-h-0 flex-col [max-height:inherit]">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/20 px-3 py-1">
+            <h2 id="transfer-photo-preview-title" className="text-sm font-bold">Photo preview</h2>
             <button
-              onClick={() => setLightboxPhoto(null)}
-              className="absolute -top-10 right-0 text-white/80 hover:text-white p-1 cursor-pointer"
+              type="button"
+              ref={photoClose}
+              onClick={() => photoDialog.current?.close()}
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
-              <X className="w-6 h-6" />
+              <X aria-hidden="true" className="size-4" /> Close preview
             </button>
-            <img
-              src={apiUrl(lightboxPhoto.photoUrl)}
-              alt={lightboxPhoto.caption || lightboxPhoto.takenDate}
-              className="max-h-[75vh] mx-auto rounded-2xl object-contain"
-            />
-            <div className="bg-white/10 text-white rounded-xl px-4 py-2 text-xs text-center">
-              <strong>{lightboxPhoto.takenDate}</strong>
-              {lightboxPhoto.ageLabel ? ` • ${lightboxPhoto.ageLabel}` : ''}
-              {lightboxPhoto.caption ? ` — ${lightboxPhoto.caption}` : ''}
-            </div>
+          </div>
+          <div role="region" aria-label="Photo and caption" tabIndex={0}
+            className="min-h-0 overflow-auto overscroll-contain p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white">
+            {lightboxPhoto && (
+              <figure className="space-y-2">
+                <img
+                  src={apiUrl(lightboxPhoto.photoUrl)}
+                  alt={`Transfer photo${lightboxPhoto.tag ? `: ${lightboxPhoto.tag.replaceAll('_', ' ')}` : ''}`}
+                  className="mx-auto max-h-[60dvh] max-w-full rounded-xl object-contain"
+                />
+                <figcaption className="rounded-xl bg-white/10 px-3 py-2 text-center text-sm [overflow-wrap:anywhere]">
+                  <strong>{lightboxPhoto.takenDate}</strong>
+                  {lightboxPhoto.ageLabel ? ` • ${lightboxPhoto.ageLabel}` : ''}
+                  {lightboxPhoto.caption ? ` — ${lightboxPhoto.caption}` : ''}
+                </figcaption>
+              </figure>
+            )}
           </div>
         </div>
-      )}
+      </dialog>
     </div>
   );
 }
