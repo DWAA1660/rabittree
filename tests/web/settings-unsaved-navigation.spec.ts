@@ -26,6 +26,8 @@ test('retains dirty Settings on cancelled navigation and clears the guard on dis
   await overview.click();
   await warning.getByRole('button', { name: 'Discard edits and leave' }).click();
   await expect(overviewHeading).toBeVisible();
+  await expect(overviewHeading).toBeFocused();
+  await expect(page).toHaveTitle('Rabbitry overview | RabbitTree');
 
   await settings.click();
   await expect(name).toHaveValue('Settings fixture');
