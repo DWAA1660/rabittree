@@ -1,9 +1,11 @@
 import { cageSanitation, DEFAULT_SANITATION_INTERVAL_DAYS, localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Box,
+  ChevronDown,
+  ChevronRight,
   Grid,
   Minus,
   Package,
@@ -24,6 +26,12 @@ import { apiFetch, isOfflineQueued, type OfflineQueuedResult } from '../lib/api'
 import { useAuth } from '../context/AuthContext';
 
 type LoadState = 'loading' | 'ready' | 'error';
+type CageDeletionImpact = {
+  code: string;
+  section: string;
+  occupants: Array<{ id: string; name: string; tattoo: string; status: string }>;
+  revision: string;
+};
 
 const CAGE_TYPE_LABELS: Record<CageType, string> = {
   breeder_doe: 'Breeder Doe',
@@ -34,8 +42,39 @@ const CAGE_TYPE_LABELS: Record<CageType, string> = {
   conditioning: 'Show Conditioning',
 };
 
+function readCollapsedSections(key: string | null): Set<string> {
+  if (!key) return new Set();
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((section): section is string => typeof section === 'string') : []);
+  } catch { return new Set(); }
+}
+
+function cageSearchKey(text: string) {
+  return text.trim().normalize('NFKC').toLocaleLowerCase();
+}
+
 export function BarnPage() {
-  const { settings } = useAuth();
+  const { settings, user } = useAuth();
+  const sectionBaseId = useId();
+  const collapsedKey = user ? `rabbittree:barn-collapsed:v1:${user.id}` : null;
+  const [sectionPreferences, setSectionPreferences] = useState(() => ({
+    key: collapsedKey, names: readCollapsedSections(collapsedKey),
+  }));
+  const collapsedSections = sectionPreferences.key === collapsedKey
+    ? sectionPreferences.names : readCollapsedSections(collapsedKey);
+  const [cageSearch, setCageSearch] = useState('');
+
+  function toggleSection(section: string) {
+    const next = new Set(collapsedSections);
+    if (next.has(section)) next.delete(section);
+    else next.add(section);
+    setSectionPreferences({ key: collapsedKey, names: next });
+    if (collapsedKey) {
+      try { localStorage.setItem(collapsedKey, JSON.stringify([...next])); }
+      catch { /* The preference still works for this session. */ }
+    }
+  }
   const [tab, setTab] = useState<'cages' | 'inventory'>('cages');
   const [cages, setCages] = useState<BarnCage[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -53,6 +92,20 @@ export function BarnPage() {
   const [cleaningError, setCleaningError] = useState('');
   const [cleaningStatus, setCleaningStatus] = useState('');
   const [cageError, setCageError] = useState('');
+  const [cageDelete, setCageDelete] = useState<{ id: string; code: string; impact?: CageDeletionImpact; loading: boolean; error: string } | null>(null);
+  const [deletingCage, setDeletingCage] = useState(false);
+  const [cageRemovalNotice, setCageRemovalNotice] = useState('');
+  const cageDeleteBusy = useRef(false);
+  const cageDeleteSequence = useRef(0);
+  const cageDeleteDialog = useRef<HTMLDialogElement>(null);
+  const cageDeleteTrigger = useRef<HTMLButtonElement | null>(null);
+  const cageDeleteTitle = useId();
+  const cageDeleteOpen = cageDelete !== null;
+  useEffect(() => {
+    const dialog = cageDeleteDialog.current;
+    if (cageDeleteOpen && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [cageDeleteOpen]);
   const today = localDateKey(undefined, settings?.timeZone ?? undefined);
 
   // Cage modal
@@ -188,10 +241,50 @@ export function BarnPage() {
     }
   }
 
-  async function deleteCage(cageId: string) {
-    if (!confirm('Delete this cage?')) return;
-    await apiFetch(`/barn/cages/${cageId}`, { method: 'DELETE' });
-    void loadCages();
+  async function reviewCageDeletion(id: string, code: string) {
+    if (cageDeleteBusy.current) return;
+    const sequence = ++cageDeleteSequence.current;
+    setCageRemovalNotice('');
+    setCageDelete({ id, code, loading: true, error: '' });
+    try {
+      const impact = await apiFetch<CageDeletionImpact>(`/barn/cages/${id}/deletion-impact`, { cache: 'no-store', offlineCache: false });
+      if (sequence === cageDeleteSequence.current) setCageDelete({ id, code, impact, loading: false, error: '' });
+    } catch (error) {
+      if (sequence === cageDeleteSequence.current) setCageDelete({
+        id, code, loading: false, error: error instanceof Error ? error.message : 'Could not check this cage.',
+      });
+    }
+  }
+
+  function closeCageDeletion() {
+    if (cageDeleteBusy.current) return;
+    cageDeleteSequence.current++;
+    cageDeleteDialog.current?.close();
+    cageDeleteTrigger.current?.focus();
+    setCageDelete(null);
+  }
+
+  async function confirmCageDeletion() {
+    if (!cageDelete?.impact || cageDeleteBusy.current) return;
+    const { id, code, impact } = cageDelete;
+    cageDeleteBusy.current = true;
+    setDeletingCage(true);
+    try {
+      // This destructive action depends on a live preview; never queue it offline.
+      const signal = new AbortController().signal;
+      await apiFetch(`/barn/cages/${id}?preview=${encodeURIComponent(impact.revision)}`, { method: 'DELETE', signal });
+      setCageDelete(null);
+      setSelectedCages((previous) => previous.filter((selected) => selected !== id));
+      setCageRemovalNotice(`Removed cage ${code} from the map. Animal records were not changed.`);
+      await loadCages();
+    } catch (error) {
+      setCageDelete({
+        id, code, loading: false, error: error instanceof Error ? error.message : 'Could not delete this cage. Review it again before retrying.',
+      });
+    } finally {
+      cageDeleteBusy.current = false;
+      setDeletingCage(false);
+    }
   }
 
   function openEditInv(item: InventoryItem) {
@@ -305,14 +398,19 @@ export function BarnPage() {
   }
 
   // Group cages by section
+  const cageQuery = cageSearchKey(cageSearch);
+  const sectionLabel = (cage: BarnCage) => cage.section || 'Main Barn';
   const visibleCages = cages.filter((c) => {
     const { status } = cageSanitation(c.lastSanitizedAt, c.sanitationIntervalDays, today);
-    return cleaningFilter === 'all' || status === cleaningFilter;
+    if (cleaningFilter !== 'all' && status !== cleaningFilter) return false;
+    return !cageQuery || [sectionLabel(c), c.code, ...(c.occupants || []).flatMap((o) => [o.name, o.tattoo])]
+      .some((value) => value && cageSearchKey(value).includes(cageQuery));
   });
+  const selectableCages = visibleCages.filter((cage) => !collapsedSections.has(sectionLabel(cage)));
   const reviewCages = cages.filter((c) => selectedCages.includes(c.id));
   const sections = new Map<string, BarnCage[]>();
   for (const c of visibleCages) {
-    const key = c.section || 'Main Barn';
+    const key = sectionLabel(c);
     const list = sections.get(key) ?? [];
     list.push(c);
     sections.set(key, list);
@@ -387,6 +485,7 @@ export function BarnPage() {
       {/* TAB 1: CAGES */}
       {tab === 'cages' && (
         <div className="space-y-6">
+          {cageRemovalNotice && <p role="status" className="text-sm text-stone-700">{cageRemovalNotice}</p>}
           {cagesLoad === 'error' && <p role="alert" className="text-sm text-red-700">Could not load cages.{' '}
             <button type="button" className="font-semibold underline" onClick={() => void loadCages()}>Retry cages</button>
           </p>}
@@ -394,6 +493,11 @@ export function BarnPage() {
           {cages.length > 0 && (
             <div className="space-y-3 rounded-xl border border-stone-300 bg-white p-3">
               <div className="flex flex-wrap items-end gap-3">
+                <label className="flex min-w-0 flex-col gap-1 text-sm font-medium">Search cages
+                  <input type="search" placeholder="Section, cage code, or occupant" value={cageSearch}
+                    onChange={(event) => setCageSearch(event.target.value)} className="min-w-0 rounded border border-stone-300 p-2" />
+                </label>
+                {cageSearch && <button type="button" className="btn-secondary" onClick={() => setCageSearch('')}>Clear cage search</button>}
                 <label className="flex flex-col gap-1 text-sm font-medium">Cleaning status
                   <select className="rounded border border-stone-300 p-2" value={cleaningFilter}
                     onChange={(e) => { setCleaningFilter(e.target.value); setReviewingCleaning(false); setSelectedCages([]); }}>
@@ -404,9 +508,9 @@ export function BarnPage() {
                     <option value="upcoming">Upcoming</option>
                   </select>
                 </label>
-                <button type="button" className="btn-secondary" disabled={savingCleaning || visibleCages.length === 0}
-                  onClick={() => setSelectedCages((current) => current.length ? [] : visibleCages.slice(0, 200).map((cage) => cage.id))}>
-                  {selectedCages.length ? 'Clear cleaning selection' : visibleCages.length > 200 ? 'Select first 200 visible cages' : 'Select visible cages'}
+                <button type="button" className="btn-secondary" disabled={savingCleaning || (!selectedCages.length && selectableCages.length === 0)}
+                  onClick={() => setSelectedCages((current) => current.length ? [] : selectableCages.slice(0, 200).map((cage) => cage.id))}>
+                  {selectedCages.length ? 'Clear cleaning selection' : selectableCages.length > 200 ? 'Select first 200 visible cages' : 'Select visible cages'}
                 </button>
                 <button type="button" className="btn-primary" disabled={savingCleaning || reviewCages.length === 0} onClick={() => setReviewingCleaning(true)}>
                   Review cleaning ({reviewCages.length})
@@ -433,10 +537,23 @@ export function BarnPage() {
               No cages mapped yet. Click <strong>+ Add Cage</strong> to map your barn rows and automatically track rabbit occupancy!
             </div>
           ) : (
-            visibleCages.length === 0 ? <p>No cages match this cleaning status.</p> : Array.from(sections.entries()).map(([sectionName, list]) => (
+            visibleCages.length === 0 ? <p role="status">{cageQuery ? 'No cages match this search and cleaning status.' : 'No cages match this cleaning status.'}</p>
+              : Array.from(sections.entries()).map(([sectionName, list], index) => {
+                const expanded = !collapsedSections.has(sectionName);
+                const contentsId = `${sectionBaseId}-${index}`;
+                return (
               <section key={sectionName} className="space-y-3">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-stone-500">{sectionName}</h2>
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <h2 className="text-sm font-bold tracking-wide text-stone-700">
+                  <button type="button" aria-expanded={expanded} aria-controls={contentsId}
+                    onClick={() => toggleSection(sectionName)}
+                    className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left hover:bg-stone-100">
+                    {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                    <span className="break-words">{sectionName}</span>
+                    <span className="font-normal text-stone-600">({list.length})</span>
+                  </button>
+                </h2>
+                <div id={contentsId} hidden={!expanded}>
+                {expanded && <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {list.map((c) => {
                     const occupants = c.occupants || [];
                     const isEmpty = occupants.length === 0;
@@ -446,7 +563,7 @@ export function BarnPage() {
                     return (
                       <div
                         key={c.id}
-                        className={`bg-white rounded-2xl border p-4 space-y-3 ${
+                        className={`min-w-0 bg-white rounded-2xl border p-4 space-y-3 ${
                           c.status === 'quarantine'
                             ? 'border-amber-300 bg-amber-50/30'
                             : isEmpty
@@ -455,14 +572,14 @@ export function BarnPage() {
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-extrabold text-base text-[#1C241E]">{c.code}</span>
+                          <div className="min-w-0">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="min-w-0 [overflow-wrap:anywhere] font-mono font-extrabold text-base text-[#1C241E]">{c.code}</span>
                               <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                                 {CAGE_TYPE_LABELS[c.cageType]}
                               </span>
                             </div>
-                            <div className="text-[11px] text-stone-500 mt-0.5">
+                            <div className="text-[11px] text-stone-500 mt-0.5 [overflow-wrap:anywhere]">
                               {c.dimensions || 'Standard'} •{' '}
                               {c.lastSanitizedAt ? (
                                 <span className={needsClean ? 'text-amber-700 font-semibold' : ''}>
@@ -478,11 +595,14 @@ export function BarnPage() {
                               {' · '}Every {c.sanitationIntervalDays ?? DEFAULT_SANITATION_INTERVAL_DAYS} days
                             </p>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
                             <button onClick={() => openEditCage(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit cage">
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            <button onClick={() => deleteCage(c.id)} className="p-1 text-stone-300 hover:text-red-500 cursor-pointer" title="Delete cage">
+                            <button type="button" onClick={(event) => {
+                              cageDeleteTrigger.current = event.currentTarget;
+                              void reviewCageDeletion(c.id, c.code);
+                            }} aria-label={`Review deletion for cage ${c.code}`} className="p-1 text-stone-300 hover:text-red-500 cursor-pointer" title="Delete cage">
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
@@ -499,18 +619,18 @@ export function BarnPage() {
                               <Link
                                 key={o.id}
                                 to={`/rabbits/${o.id}`}
-                                className="flex items-center justify-between p-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-xs"
+                                className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 p-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-xs"
                               >
-                                <span className="font-bold text-[#1B4332]">
+                                <span className="min-w-0 [overflow-wrap:anywhere] font-bold text-[#1B4332]">
                                   {o.sex === 'buck' ? '♂️' : o.sex === 'doe' ? '♀️' : '🐇'} {o.name}
                                 </span>
-                                <span className="font-mono text-[11px] text-[#2D6A4F]">{o.tattoo || o.breed}</span>
+                                <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-[11px] text-[#2D6A4F]">{o.tattoo || o.breed}</span>
                               </Link>
                             ))}
                           </div>
                         )}
 
-                        {c.notes && <p className="text-[11px] text-stone-500">{c.notes}</p>}
+                        {c.notes && <p className="text-[11px] text-stone-500 [overflow-wrap:anywhere]">{c.notes}</p>}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <label className="flex items-center gap-2 text-xs">
@@ -532,11 +652,43 @@ export function BarnPage() {
                       </div>
                     );
                   })}
+                </div>}
                 </div>
               </section>
-            ))
+                );
+              })
           )}
         </div>
+      )}
+
+      {cageDelete && (
+        <dialog ref={cageDeleteDialog} aria-labelledby={cageDeleteTitle}
+          onCancel={(event) => { event.preventDefault(); closeCageDeletion(); }}
+          className="m-auto w-[min(90vw,32rem)] max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl backdrop:bg-black/40">
+          <div className="space-y-3">
+            <h2 id={cageDeleteTitle} className="text-lg font-bold">Remove cage {cageDelete.impact?.code || cageDelete.code} from the map?</h2>
+            {cageDelete.loading && <p role="status">Checking current cage assignments…</p>}
+            {cageDelete.error && <p role="alert" className="text-sm text-red-700">{cageDelete.error}</p>}
+            {cageDelete.impact && <>
+              <p className="text-sm">Only the cage map entry will be deleted. Animals are not deleted or moved, and their recorded cage codes stay unchanged.</p>
+              {cageDelete.impact.occupants.length > 0 ? <>
+                <p className="text-sm font-semibold">Animals assigned to this cage code</p>
+                <ul className="list-disc pl-5 text-sm">
+                  {cageDelete.impact.occupants.map((animal) => <li key={animal.id}>
+                    {animal.name}{animal.tattoo ? ` · #${animal.tattoo}` : ''} · {animal.status.replaceAll('_', ' ')}
+                  </li>)}
+                </ul>
+              </> : <p className="text-sm">No animals have this cage code.</p>}
+            </>}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="workspace-button" autoFocus disabled={deletingCage} onClick={closeCageDeletion}>Keep cage</button>
+              {!cageDelete.impact && !cageDelete.loading && <button type="button" className="workspace-button"
+                onClick={() => void reviewCageDeletion(cageDelete.id, cageDelete.code)}>Review current assignments</button>}
+              {cageDelete.impact && <button type="button" className="workspace-button text-red-700" disabled={deletingCage}
+                onClick={() => void confirmCageDeletion()}>{deletingCage ? 'Removing…' : 'Permanently remove cage'}</button>}
+            </div>
+          </div>
+        </dialog>
       )}
 
       {/* TAB 2: INVENTORY */}
@@ -588,8 +740,8 @@ export function BarnPage() {
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-1.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                             {item.category}
                           </span>
@@ -599,9 +751,9 @@ export function BarnPage() {
                             </span>
                           )}
                         </div>
-                        <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1">{item.name}</h3>
+                        <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1 [overflow-wrap:anywhere]">{item.name}</h3>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
                         <button onClick={() => openEditInv(item)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit item">
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -654,7 +806,7 @@ export function BarnPage() {
                       <summary className="cursor-pointer text-xs font-semibold">Recent adjustment history</summary>
                       <ol className="mt-2 space-y-2 text-xs">
                         {history.map((entry) => (
-                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2">
+                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2 [overflow-wrap:anywhere]">
                             <span className="font-semibold">{entry.delta > 0 ? '+' : ''}{entry.delta.toLocaleString(undefined, { maximumFractionDigits: 6 })} {entry.unit} · {entry.reason}</span>
                             <br />
                             <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: settings?.timeZone || undefined })}</time>
