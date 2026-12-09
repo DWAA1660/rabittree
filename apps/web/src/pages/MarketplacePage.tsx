@@ -1,6 +1,6 @@
 import { discardSellerListingDraft, readSellerListingDraft, writeSellerListingDraft, type SellerListingDraft } from '../lib/sellerListingDraft';
 import { saveMarketplaceSearch } from '../lib/savedMarketplaceSearches';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -163,6 +163,21 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   // Quick List / Edit Sale Listing Modal
   const [showListModal, setShowListModal] = useState(false);
+  const editorDialogId = useId();
+  const editorDialog = useRef<HTMLDialogElement>(null);
+  const editorTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (!showListModal || !editorDialog.current) return;
+    const dialog = editorDialog.current;
+    const trigger = editorTrigger.current;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-listing-editor-close]')?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [showListModal]);
+
   const [listRabbitId, setListRabbitId] = useState('');
   const [listPriceDollars, setListPriceDollars] = useState('');
   const [listRouteMeetMiles, setListRouteMeetMiles] = useState('50');
@@ -449,7 +464,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     if (!photoBusy.current && !listingBusy.current) setShowListModal(false);
   }
 
-  function openNewListingModal() {
+  function openNewListingModal(trigger: HTMLButtonElement) {
+    editorTrigger.current = trigger;
     setHerdRequestedFor(userId);
     if (startListingEditor()) return;
     const first = myRabbits[0];
@@ -463,7 +479,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     setShowListModal(true);
   }
 
-  function openEditListing(r: MarketplaceListing) {
+  function openEditListing(r: MarketplaceListing, trigger: HTMLButtonElement) {
+    editorTrigger.current = trigger;
     setHerdRequestedFor(userId);
     if (startListingEditor(r.id)) return;
     setListError('');
@@ -567,7 +584,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 <Truck size={16} /> Find transport
               </Link>
               <button
-                onClick={openNewListingModal}
+                onClick={event => openNewListingModal(event.currentTarget)}
                 className="workspace-button workspace-button-primary"
               >
                 <Plus size={16} /> List an animal
@@ -914,7 +931,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 )}
                 {user && (
                   <button
-                    onClick={openNewListingModal}
+                    onClick={event => openNewListingModal(event.currentTarget)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
                   >
                     <Plus className="w-4 h-4" /> List One of Your Rabbits
@@ -1108,7 +1125,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                             {isMine && (
                               <button
                                 type="button"
-                                onClick={() => openEditListing(r)}
+                                onClick={event => openEditListing(r, event.currentTarget)}
                                 className="text-[10px] font-bold text-[#1B4332] hover:underline shrink-0 cursor-pointer"
                               >
                                 Adjust / Pin
@@ -1138,7 +1155,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       {isMine ? (
                         <>
                           <button
-                            onClick={() => openEditListing(r)}
+                            onClick={event => openEditListing(r, event.currentTarget)}
                             className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
                             title="Edit price or notes"
                           >
@@ -1204,11 +1221,32 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
       {/* List / Edit Sale Listing Modal */}
       {showListModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
+        <dialog
+          ref={editorDialog}
+          aria-labelledby={editorDialogId}
+          onCancel={event => { event.preventDefault(); closeListingEditor(); }}
+          onKeyDown={event => {
+            if (event.key !== 'Tab') return;
+            const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+              'button, input, select, textarea, a[href], summary'
+            )).filter(element => !element.matches(':disabled') && element.tabIndex >= 0 && element.getClientRects().length > 0);
+            const first = controls[0];
+            const last = controls[controls.length - 1];
+            if (!first || !last) return;
+            if (event.shiftKey && document.activeElement === first) {
+              event.preventDefault();
+              last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault();
+              first.focus();
+            }
+          }}
+          className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-xl backdrop:bg-black/50 sm:p-6"
+        >
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-base text-[#1C241E]">List Rabbit on For-Sale Marketplace</h2>
-              <button type="button" aria-label="Close listing editor" disabled={uploadingSalePhotos || savingListing} onClick={closeListingEditor} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <h2 id={editorDialogId} className="font-bold text-base text-[#1C241E]">List Rabbit on For-Sale Marketplace</h2>
+              <button type="button" aria-label="Close listing editor" data-listing-editor-close disabled={uploadingSalePhotos || savingListing} onClick={closeListingEditor} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1451,7 +1489,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               </div>
             </form>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* Available Delivery Routes Modal */}
