@@ -75,6 +75,62 @@ interface RabbitDetailPayload {
   financials: { incomeCents: number; expenseCents: number; netCents: number };
 }
 
+function OffspringDirectory({ offspring }: { offspring: Rabbit[] }) {
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'recent' | 'oldest'>('recent');
+  const headingId = React.useId();
+  const search = query.trim().toLocaleLowerCase();
+  const visible = offspring.filter((animal) => [animal.name, animal.prefix, animal.tattoo, `${animal.prefix || ''} ${animal.name}`]
+    .some((value) => value?.toLocaleLowerCase().includes(search)))
+    .sort((a, b) => {
+      if (!a.dob && b.dob) return 1;
+      if (a.dob && !b.dob) return -1;
+      return ((a.dob || '').localeCompare(b.dob || '') * (sort === 'recent' ? -1 : 1))
+        || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+    });
+  return (
+    <section aria-labelledby={headingId} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
+      <h2 id={headingId} className="font-bold text-base">Registered Offspring ({offspring.length})</h2>
+      {offspring.length === 0 ? (
+        <p className="text-sm text-stone-500">No promoted offspring in herd yet.</p>
+      ) : (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="text-xs font-semibold">Search offspring
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+                placeholder="Name or tattoo" className="mt-1 block w-full rounded-lg border border-stone-300 p-2" />
+            </label>
+            <label className="text-xs font-semibold">Sort offspring
+              <select value={sort} onChange={(e) => setSort(e.target.value as 'recent' | 'oldest')}
+                className="mt-1 block w-full rounded-lg border border-stone-300 p-2">
+                <option value="recent">Newest birth first</option><option value="oldest">Oldest birth first</option>
+              </select>
+            </label>
+          </div>
+          <p role="status" className="text-xs text-stone-600">{visible.length} of {offspring.length} shown</p>
+          {visible.length === 0 ? <div className="text-sm">
+            <p>No offspring match this search.</p>
+            <button type="button" className="workspace-button mt-2" onClick={() => setQuery('')}>Clear offspring search</button>
+          </div> : (
+            <ul className="space-y-2">
+              {visible.map((o) => <li key={o.id}>
+                <Link to={`/rabbits/${o.id}`}
+                  className="flex items-center justify-between p-3 rounded-xl border border-stone-200 hover:border-[#1B4332]">
+                  <div>
+                    <div className="font-semibold text-sm">{o.prefix ? `${o.prefix} ` : ''}{o.name}</div>
+                    <div className="text-xs text-stone-500">{o.variety || o.breed} • {o.dob || '—'}</div>
+                  </div>
+                  <span className="text-xs font-mono bg-stone-100 px-2 py-0.5 rounded">{o.tattoo || '—'}</span>
+                </Link>
+              </li>)}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function RabbitDetailPage() {
   const { id } = useParams();
   return <RabbitProfile key={id} id={id} />;
@@ -152,6 +208,15 @@ function RabbitProfile({ id }: { id?: string }) {
     weightProfileMounted.current = true;
     return () => { weightProfileMounted.current = false; };
   }, []);
+
+  const [weightDeleteTarget, setWeightDeleteTarget] = useState<WeightLog | null>(null);
+  const [weightDeleteError, setWeightDeleteError] = useState('');
+  const [weightDeleting, setWeightDeleting] = useState(false);
+  const [weightDeleteStatus, setWeightDeleteStatus] = useState('');
+  const weightDeleteDialog = React.useRef<HTMLDialogElement>(null);
+  const weightDeleteTrigger = React.useRef<HTMLButtonElement | null>(null);
+  const weightDeleteRequest = React.useRef<AbortController | null>(null);
+  const weightHistoryHeading = React.useRef<HTMLHeadingElement>(null);
 
   // Pellet intake state
   const [pelletTargetOz, setPelletTargetOz] = useState('');
@@ -435,7 +500,7 @@ function RabbitProfile({ id }: { id?: string }) {
 
   async function handleLogWeight(e: React.FormEvent) {
     e.preventDefault();
-    if (!id || weightSubmitPending.current || sameQueuedWeight) return;
+    if (!id || weightSubmitPending.current || weightDeleteRequest.current || sameQueuedWeight) return;
     if (!Number.isFinite(weightGrams) || weightGrams <= 0 || !weightDate) {
       setWeightSaveError('Enter a weight above zero and a date.');
       setWeightSaveStatus('');
@@ -478,7 +543,7 @@ function RabbitProfile({ id }: { id?: string }) {
   }
 
   function startEditWeight(w: WeightLog) {
-    if (weightSubmitPending.current) return;
+    if (weightSubmitPending.current || weightDeleteRequest.current) return;
     const { lbs, oz } = gramsToLbsOz(w.weightGrams);
     setWeightSaveError('');
     setWeightSaveStatus('');
@@ -489,10 +554,73 @@ function RabbitProfile({ id }: { id?: string }) {
     setWeightNote(w.notes);
   }
 
-  async function deleteWeight(weightId: string) {
-    if (!id || weightSubmitPending.current) return;
-    await apiFetch(`/rabbits/${id}/weights/${weightId}`, { method: 'DELETE' });
-    load();
+  useEffect(() => {
+    setWeightDeleteTarget(null);
+    setWeightDeleteError('');
+    setWeightDeleteStatus('');
+    setWeightDeleting(false);
+    return () => {
+      weightDeleteRequest.current?.abort();
+      weightDeleteRequest.current = null;
+    };
+  }, [id]);
+
+  useEffect(() => {
+    const dialog = weightDeleteDialog.current;
+    if (weightDeleteTarget && dialog && !dialog.open) dialog.showModal();
+  }, [weightDeleteTarget]);
+
+  function askDeleteWeight(weight: WeightLog, trigger: HTMLButtonElement) {
+    if (weightSubmitPending.current || weightDeleteRequest.current) return;
+    weightDeleteTrigger.current = trigger;
+    setWeightDeleteError('');
+    setWeightDeleteStatus('');
+    setWeightDeleteTarget(weight);
+  }
+
+  function closeWeightDeletion(restoreFocus: boolean) {
+    weightDeleteDialog.current?.close();
+    setWeightDeleteTarget(null);
+    setWeightDeleteError('');
+    if (restoreFocus) weightDeleteTrigger.current?.focus();
+    else weightHistoryHeading.current?.focus();
+  }
+
+  async function deleteWeight() {
+    if (!id || !weightDeleteTarget || weightSubmitPending.current || weightDeleteRequest.current) return;
+    const target = weightDeleteTarget;
+    const request = new AbortController();
+    weightDeleteRequest.current = request;
+    setWeightDeleting(true);
+    setWeightDeleteError('');
+    try {
+      await apiFetch(`/rabbits/${id}/weights/${target.id}`, {
+        method: 'DELETE',
+        // Require a live acknowledgement; don't queue this destructive action.
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      setData((current) => current?.rabbit.id === id
+        ? { ...current, weights: current.weights.filter((weight) => weight.id !== target.id) } : current);
+      if (editingWeightId === target.id) {
+        setEditingWeightId(null);
+        setWeightLbs('');
+        setWeightOz('');
+        setWeightNote('');
+        setWeightDate(localDateKey(undefined, settings?.timeZone ?? undefined));
+      }
+      closeWeightDeletion(false);
+      setWeightDeleteStatus('Weight measurement deleted.');
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setWeightDeleteError(error instanceof Error ? `Could not delete the measurement: ${error.message}` : 'Could not delete the measurement. Try again or cancel.');
+      }
+    } finally {
+      if (weightDeleteRequest.current === request) {
+        weightDeleteRequest.current = null;
+        setWeightDeleting(false);
+      }
+    }
   }
 
   async function saveDailyPelletTarget(overrideOz?: number | null) {
@@ -1513,7 +1641,8 @@ function RabbitProfile({ id }: { id?: string }) {
         <div className="grid lg:grid-cols-3 gap-5">
           <div className="lg:col-span-2 space-y-4">
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-              <h2 className="font-bold text-base mb-4">Weight Growth History</h2>
+              <h2 ref={weightHistoryHeading} tabIndex={-1} className="font-bold text-base mb-4">Weight Growth History</h2>
+              {weightDeleteStatus && <p role="status" className="mb-3 text-sm text-stone-700">{weightDeleteStatus}</p>}
               {weightChartData.length === 0 ? (
                 <p className="text-sm text-stone-500 py-8 text-center">No weights logged yet.</p>
               ) : (
@@ -1563,7 +1692,7 @@ function RabbitProfile({ id }: { id?: string }) {
                               title="Edit weight" aria-label={`Edit weight recorded ${w.recordedAt}`}>
                               <Pencil aria-hidden="true" className="w-3.5 h-3.5" />
                             </button>
-                            <button type="button" disabled={savingWeight} onClick={() => deleteWeight(w.id)}
+                            <button type="button" disabled={savingWeight} onClick={(event) => askDeleteWeight(w, event.currentTarget)}
                               className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-stone-600 hover:bg-red-50 hover:text-red-600 focus-visible:outline-2 disabled:opacity-50"
                               title="Delete weight" aria-label={`Delete weight recorded ${w.recordedAt}`}>
                               <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
@@ -1691,28 +1820,7 @@ function RabbitProfile({ id }: { id?: string }) {
             )}
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-            <h2 className="font-bold text-base mb-3">Registered Offspring ({offspring.length})</h2>
-            {offspring.length === 0 ? (
-              <p className="text-sm text-stone-500">No promoted offspring in herd yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {offspring.map((o) => (
-                  <Link
-                    key={o.id}
-                    to={`/rabbits/${o.id}`}
-                    className="flex items-center justify-between p-3 rounded-xl border border-stone-200 hover:border-[#1B4332]"
-                  >
-                    <div>
-                      <div className="font-semibold text-sm">{o.prefix ? `${o.prefix} ` : ''}{o.name}</div>
-                      <div className="text-xs text-stone-500">{o.variety || o.breed} • {o.dob || '—'}</div>
-                    </div>
-                    <span className="text-xs font-mono bg-stone-100 px-2 py-0.5 rounded">{o.tattoo || '—'}</span>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
+          <OffspringDirectory key={rabbit.id} offspring={offspring} />
         </div>
       )}
 
@@ -2131,6 +2239,31 @@ function RabbitProfile({ id }: { id?: string }) {
           </div>
         </div>
       )}
+
+      <dialog ref={weightDeleteDialog} aria-labelledby="delete-weight-heading" aria-describedby="delete-weight-details"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!weightDeleteRequest.current) closeWeightDeletion(true);
+        }}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        {weightDeleteTarget && (
+          <>
+            <h2 id="delete-weight-heading" className="font-bold text-lg">Delete weight measurement?</h2>
+            <p id="delete-weight-details" className="mt-2 text-sm text-stone-700">
+              Delete <strong>{formatWeight(weightDeleteTarget.weightGrams, settings?.weightUnit)}</strong> recorded on{' '}
+              <time dateTime={weightDeleteTarget.recordedAt}>{weightDeleteTarget.recordedAt}</time>? This cannot be undone.
+            </p>
+            {weightDeleteTarget.notes && <p className="mt-2 break-words text-sm">{weightDeleteTarget.notes}</p>}
+            {weightDeleteError && <p role="alert" className="mt-2 text-sm text-red-800">{weightDeleteError}</p>}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={weightDeleting} onClick={() => closeWeightDeletion(true)}
+                className="workspace-button min-h-11">Cancel</button>
+              <button type="button" disabled={weightDeleting} onClick={() => void deleteWeight()}
+                className="workspace-button min-h-11">{weightDeleting ? 'Deleting…' : 'Delete measurement'}</button>
+            </div>
+          </>
+        )}
+      </dialog>
 
       <dialog ref={pedigreeShareDialog} aria-labelledby="pedigree-share-title" aria-describedby="pedigree-share-impact"
         onCancel={(event) => {
