@@ -424,32 +424,47 @@ export function SettingsPage() {
         </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-              Species / Barn Mode (Adapts Breeds, Terminology &amp; Gestation Chains)
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'rabbits', label: '🐇 Rabbitry', sub: '31-day • Bucks/Does/Kits' },
-                { id: 'cavies', label: '🐹 Caviary', sub: '68-day • Boars/Sows/Pups' },
-                { id: 'both', label: '🐇🐹 Both', sub: 'Rabbits + Cavies together' },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setForm({ ...form, speciesMode: opt.id as SpeciesMode })}
-                  className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
-                    (form.speciesMode || 'rabbits') === opt.id
-                      ? 'bg-[#EDF6F0] border-[#1B4332] ring-1 ring-[#1B4332]'
-                      : 'bg-white border-stone-200 hover:border-stone-300'
-                  }`}
-                >
-                  <div className="text-xs font-bold text-[#1C241E]">{opt.label}</div>
-                  <div className="text-[10px] text-stone-500 mt-0.5">{opt.sub}</div>
-                </button>
-              ))}
+          <fieldset className="min-w-0 sm:col-span-2">
+            <legend className="max-w-full text-xs font-semibold text-stone-700">
+              Species / Barn Mode
+            </legend>
+            <p id="barn-mode-description" className="mb-2 mt-1 text-xs text-stone-600">
+              Adapts breeds, terminology and gestation chains.
+            </p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {([
+                { id: 'rabbits', label: 'Rabbitry', icon: '🐇', sub: '31-day • Bucks/Does/Kits' },
+                { id: 'cavies', label: 'Caviary', icon: '🐹', sub: '68-day • Boars/Sows/Pups' },
+                { id: 'both', label: 'Both', icon: '🐇🐹', sub: 'Rabbits + Cavies together' },
+              ] satisfies { id: SpeciesMode; label: string; icon: string; sub: string }[]).map((opt) => {
+                const selected = (form.speciesMode || 'rabbits') === opt.id;
+                return (
+                  <label key={opt.id} className={`flex min-h-11 min-w-0 cursor-pointer items-start gap-2 rounded-xl border p-2.5 text-left transition focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#1B4332] ${
+                    selected ? 'border-[#1B4332] bg-[#EDF6F0]' : 'border-stone-200 bg-white hover:border-stone-400'
+                  }`}>
+                    <input
+                      type="radio"
+                      name="species-mode"
+                      value={opt.id}
+                      checked={selected}
+                      aria-labelledby={`barn-mode-${opt.id}`}
+                      aria-describedby={`barn-mode-description barn-mode-${opt.id}-description`}
+                      onChange={() => setForm((current) => current ? { ...current, speciesMode: opt.id } : current)}
+                      className="mt-0.5 size-4 shrink-0 accent-[#1B4332]"
+                    />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      <span id={`barn-mode-${opt.id}`} className="block text-sm font-bold text-[#1C241E]">
+                        <span aria-hidden="true">{opt.icon} </span>{opt.label}
+                      </span>
+                      <span id={`barn-mode-${opt.id}-description`} className="mt-0.5 block text-xs text-stone-600">
+                        {opt.sub}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
-          </div>
+          </fieldset>
           <div>
             <label htmlFor="workspace-barn-name" className="block text-xs font-semibold text-stone-700 mb-1">Rabbitry / Caviary Name</label>
             <input id="workspace-barn-name"
