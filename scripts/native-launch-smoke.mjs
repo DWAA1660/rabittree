@@ -10,9 +10,13 @@ import { promisify } from 'node:util';
 const app = 'com.rabbittree.app';
 const exec = promisify(execFile);
 
-async function command(tool, ...args) {
+function command(tool, ...args) {
+  return boundedCommand(120_000, tool, ...args);
+}
+
+async function boundedCommand(timeout, tool, ...args) {
   const { stdout } = await exec(tool, args, {
-    timeout: 120_000,
+    timeout,
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
   });
@@ -63,28 +67,80 @@ export async function androidSmoke(serial, apk, run = command, wait = sleep) {
   }
 }
 
+function iosAppInstalled(apps) {
+  return /\bcom\.rabbittree\.app["']?\s*[:=]/.test(apps);
+}
+
+function describeSimulatorFailure(error) {
+  if (error?.killed) return 'command timed out';
+  if (typeof error?.code === 'number') {
+    // Report the simulator's error domain without dumping file paths, runner
+    // state, or all subprocess output.
+    const identity = String(error.stderr ?? '').match(/\bdomain=([A-Za-z0-9_.-]+), code=(-?\d+)/);
+    return identity ? identity[1] + ' (' + identity[2] + ')' : 'exit code ' + error.code;
+  }
+  if (typeof error?.code === 'string') return error.code;
+  return error instanceof Error ? error.message.split(/\r?\n/, 1)[0] : 'unknown error';
+}
+
+async function removeIosFixture(sim, udid, installed, wait) {
+  let lastFailure;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      // Check for a partial install after a failed install, or for an uninstall
+      // that completed inside CoreSimulator after its client lost the reply.
+      if ((!installed || attempt > 0) && !iosAppInstalled(await sim('listapps', udid))) return;
+      try { await sim('terminate', udid, app); }
+      catch { /* The process may have exited on its own. Uninstall must still succeed. */ }
+      await sim('uninstall', udid, app);
+      return;
+    } catch (error) {
+      lastFailure = error;
+    }
+    if (attempt === 0) await wait(250);
+  }
+  throw lastFailure;
+}
+
 // simctl launch verifies the simulator process, not the contents of the WebView.
-export async function iosSmoke(udid, appPath, run = command) {
+export async function iosSmoke(udid, appPath, run = command, wait = sleep) {
   assert.match(udid, /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i, 'Pass the UDID of a dedicated booted iOS Simulator.');
-  const sim = (...args) => run('xcrun', 'simctl', ...args);
+  const simWithTimeout = (timeout) => (...args) => run === command
+    ? boundedCommand(timeout, 'xcrun', 'simctl', ...args)
+    : run('xcrun', 'simctl', ...args);
+  const sim = simWithTimeout(65_000);
+  const cleanupSim = simWithTimeout(10_000);
   const { devices } = JSON.parse(await sim('list', 'devices', 'booted', '--json'));
   const runtime = Object.entries(devices).find(([, members]) => members.some(
     (device) => device.udid.toLowerCase() === udid.toLowerCase() && device.state === 'Booted' && device.isAvailable,
   ))?.[0];
   assert.ok(runtime?.startsWith('com.apple.CoreSimulator.SimRuntime.iOS-'), 'Boot the selected iOS Simulator first.');
   const version = runtime.replace('com.apple.CoreSimulator.SimRuntime.iOS-', '').replaceAll('-', '.');
-  const apps = await sim('listapps', udid);
-  assert.ok(!/\bcom\.rabbittree\.app["']?\s*[:=]/.test(apps), 'Use a clean simulator; RabbitTree is already installed.');
+  assert.ok(!iosAppInstalled(await sim('listapps', udid)), 'Use a clean simulator; RabbitTree is already installed.');
   assert.equal(await run('plutil', '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(appPath, 'Info.plist')), app,
     'This is not the RabbitTree simulator app.');
-  await sim('install', udid, appPath);
+
+  let installed = false;
+  let launchFailure;
   try {
+    await sim('install', udid, appPath);
+    installed = true;
     const launch = await sim('launch', udid, app);
     assert.match(launch, /^com\.rabbittree\.app:\s+\d+$/, 'iOS Simulator returned no RabbitTree process ID.');
-    return { platform: 'ios-simulator', os: version, checks: ['installed', 'launched'] };
-  } finally {
-    await sim('uninstall', udid, app);
+  } catch (error) {
+    const step = installed ? 'launch' : 'install';
+    launchFailure = new Error('iOS Simulator ' + step + ' failed: ' + describeSimulatorFailure(error), { cause: error });
   }
+
+  try {
+    await removeIosFixture(cleanupSim, udid, installed, wait);
+  } catch (error) {
+    const cleanupMessage = 'iOS Simulator fixture cleanup failed: ' + describeSimulatorFailure(error);
+    if (launchFailure) throw new AggregateError([launchFailure, error], launchFailure.message + '; ' + cleanupMessage);
+    throw new Error('iOS Simulator launch returned a process ID, but ' + cleanupMessage, { cause: error });
+  }
+  if (launchFailure) throw launchFailure;
+  return { platform: 'ios-simulator', os: version, checks: ['installed', 'launched'] };
 }
 
 async function main() {
