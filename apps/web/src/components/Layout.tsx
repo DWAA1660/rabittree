@@ -81,7 +81,7 @@ function getActiveGroupId(pathname: string): string | null {
 
 function Brand() {
   return (
-    <Link to="/" className="workspace-brand">
+    <Link to="/" className="workspace-brand" aria-label="RabbitTree">
       <img src="/logo-mark.png" alt="" width="38" height="38" className="rounded-lg" />
       <span>RabbitTree</span>
     </Link>

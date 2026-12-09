@@ -1,4 +1,5 @@
 import { publicShowPath } from '../lib/publicShow';
+import { UpcomingShowRemovalAction } from '../components/UpcomingShowRemovalAction';
 import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -74,6 +75,9 @@ const DISTANCE_OPTIONS = [
   { value: '500', label: 'Within 500 mi' },
 ];
 
+type EntryDraft = { entryClass: string; notes: string };
+type EntryWriteState = { kind: 'saving' | 'saved' | 'error' };
+
 export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user, settings } = useAuth();
   const [tab, setTab] = useState<'upcoming' | 'entries' | 'results'>('upcoming');
@@ -87,6 +91,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const exportLock = useRef(false);
   const [exporting, setExporting] = useState(false);
   const [entryExportResult, setEntryExportResult] = useState<{ error: boolean; text: string } | null>(null);
+  const [entryDrafts, setEntryDrafts] = useState<Record<string, EntryDraft>>({});
+  const [entryWrites, setEntryWrites] = useState<Record<string, EntryWriteState>>({});
+  const pendingEntryWrites = useRef(new Map<string, AbortController>());
 
   // Past results & GC tracker state
   const [data, setData] = useState<ShowsResponse>({ records: [], gcTracker: [] });
@@ -210,7 +217,11 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   useEffect(() => {
     loadResults();
     void loadMyEntries();
-    return () => { entryListRequest.current++; };
+    return () => {
+      entryListRequest.current++;
+      pendingEntryWrites.current.forEach((controller) => controller.abort());
+      pendingEntryWrites.current.clear();
+    };
   }, []);
 
   useEffect(() => {
@@ -441,12 +452,45 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
     await Promise.all([loadMyEntries(), loadUpcoming()]);
   }
 
-  async function updateShowEntryField(entryId: string, patch: { entryClass?: string; notes?: string }) {
-    setMyEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, ...patch } : e)));
-    await apiFetch(`/shows/entries/${entryId}`, {
-      method: 'PUT',
-      body: JSON.stringify(patch),
+  function changeEntryDraft(entry: ShowEntryItem, patch: Partial<EntryDraft>) {
+    setEntryDrafts((previous) => ({
+      ...previous,
+      [entry.id]: { ...(previous[entry.id] ?? { entryClass: entry.entryClass, notes: entry.notes }), ...patch },
+    }));
+    setEntryWrites((previous) => {
+      if (previous[entry.id]?.kind !== 'saved') return previous;
+      const { [entry.id]: _saved, ...remaining } = previous;
+      return remaining;
     });
+  }
+
+  async function saveShowEntry(entry: ShowEntryItem) {
+    const draft = entryDrafts[entry.id];
+    if (!draft || entryListState !== 'ready' || pendingEntryWrites.current.has(entry.id)) return;
+    const request = new AbortController();
+    pendingEntryWrites.current.set(entry.id, request);
+    setEntryWrites((previous) => ({ ...previous, [entry.id]: { kind: 'saving' } }));
+    const patch = { entryClass: draft.entryClass.trim(), notes: draft.notes.trim() };
+    try {
+      const result = await apiFetch<{ ok: boolean }>(`/shows/entries/${entry.id}`, {
+        method: 'PUT', body: JSON.stringify(patch), signal: request.signal,
+      });
+      if (result?.ok !== true) throw new Error('The save was not confirmed.');
+      if (request.signal.aborted) return;
+      setMyEntries((previous) => previous.map((item) => item.id === entry.id ? { ...item, ...patch } : item));
+      setEntryDrafts((previous) => {
+        if (previous[entry.id] !== draft) return previous;
+        const { [entry.id]: _saved, ...remaining } = previous;
+        return remaining;
+      });
+      setEntryWrites((previous) => ({ ...previous, [entry.id]: { kind: 'saved' } }));
+      // Supersede any list read that started before this write was acknowledged.
+      void loadMyEntries();
+    } catch {
+      if (!request.signal.aborted) setEntryWrites((previous) => ({ ...previous, [entry.id]: { kind: 'error' } }));
+    } finally {
+      if (pendingEntryWrites.current.get(entry.id) === request) pendingEntryWrites.current.delete(entry.id);
+    }
   }
 
   async function exportShowEntries(show: UpcomingShow) {
@@ -537,12 +581,6 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
 </body>
 </html>`);
     win.document.close();
-  }
-
-  async function handleDeleteUpcoming(id: string) {
-    if (!confirm('Delete this upcoming show listing?')) return;
-    await apiFetch(`/shows/upcoming/${id}`, { method: 'DELETE' });
-    loadUpcoming();
   }
 
   async function handleRsvp(showId: string, nextStatus: 'going' | 'interested' | 'none') {
@@ -904,14 +942,11 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteUpcoming(sh.id)}
-                              className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                              title="Delete upcoming show"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <UpcomingShowRemovalAction showId={sh.id} title={sh.title} onRemoved={(cancelled) => {
+                              setUpcomingShows((previous) => cancelled
+                                ? previous.map((item) => item.id === sh.id ? { ...item, cancelled: true } : item)
+                                : previous.filter((item) => item.id !== sh.id));
+                            }} />
                           </div>
                         )}
                       </div>
@@ -1218,7 +1253,11 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                             </div>
                           ) : null) : (
                             <div className="space-y-2">
-                              {showEntries.map((entry) => (
+                              {showEntries.map((entry) => {
+                                const draft = entryDrafts[entry.id];
+                                const rowState = entryWrites[entry.id]?.kind;
+                                const changed = Boolean(draft && (draft.entryClass !== entry.entryClass || draft.notes !== entry.notes));
+                                return (
                                 <div
                                   key={entry.id}
                                   className="p-3 rounded-xl border border-[#DCE8E0] bg-[#FAFDFB] flex flex-col sm:flex-row sm:items-center gap-2.5"
@@ -1239,9 +1278,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <select
-                                      value={entry.entryClass}
-                                      disabled={entryListState !== 'ready'}
-                                    onChange={(e) => updateShowEntryField(entry.id, { entryClass: e.target.value })}
+                                      aria-label={`Class for ${entry.rabbitName}`}
+                                      value={draft?.entryClass ?? entry.entryClass}
+                                      onChange={(e) => changeEntryDraft(entry, { entryClass: e.target.value })}
                                       className="px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
                                     >
                                       <option value="">Class...</option>
@@ -1258,15 +1297,24 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                     </select>
                                     <input
                                       placeholder="Note (e.g. Open + Youth)"
-                                      value={entry.notes}
-                                      disabled={entryListState !== 'ready'}
-                                    onChange={(e) => updateShowEntryField(entry.id, { notes: e.target.value })}
+                                      aria-label={`Notes for ${entry.rabbitName}`}
+                                      value={draft?.notes ?? entry.notes}
+                                      maxLength={300}
+                                      onChange={(e) => changeEntryDraft(entry, { notes: e.target.value })}
                                       className="w-36 px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
                                     />
+                                    <button type="button" className="workspace-button"
+                                      disabled={!changed || rowState === 'saving' || entryListState !== 'ready'}
+                                      onClick={() => void saveShowEntry(entry)}>
+                                      {rowState === 'error' ? 'Retry entry save' : 'Save entry'}
+                                    </button>
+                                    {rowState === 'saving' && <span role="status" className="text-xs">Saving entry…</span>}
+                                    {rowState === 'saved' && !changed && <span role="status" className="text-xs">Entry saved.</span>}
+                                    {rowState === 'error' && <span role="alert" className="text-xs text-red-800">Could not save this entry. Your edits are still here.</span>}
                                     <button
                                       type="button"
-                                      disabled={entryListState !== 'ready'}
-                                    onClick={() => toggleRabbitForShow(activeShow.id, entry.rabbitId)}
+                                      disabled={entryListState !== 'ready' || rowState === 'saving'}
+                                      onClick={() => toggleRabbitForShow(activeShow.id, entry.rabbitId)}
                                       className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                                       title="Remove from show list"
                                     >
@@ -1274,7 +1322,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                     </button>
                                   </div>
                                 </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                         </div>
