@@ -35,6 +35,15 @@ interface LitterDetailPayload {
   financials: { incomeCents: number; expenseCents: number; netCents: number };
 }
 
+interface LitterDeletionImpact {
+  code: string;
+  removed: { kits: number; kitWeights: number; observationLogs: number };
+  retained: { tasks: number; promotedAnimals: number; ledgerEntries: number; fosterHistory: number };
+  records: { kits: string[]; observations: string[]; tasks: string[]; animals: string[] };
+  blocker: string | null;
+  version: string;
+}
+
 const LITTER_EVENT_PRESETS: Array<{ type: LitterLogEventType; label: string }> = [
   { type: 'nest_box_in', label: 'Nest Box Placed' },
   { type: 'fur_pulled', label: 'Fur Pulled' },
@@ -85,6 +94,24 @@ export function LitterDetailPage() {
     if (fosterOpen && dialog && !dialog.open) dialog.showModal();
     return () => dialog?.close();
   }, [fosterOpen]);
+  const [deletePreviewId, setDeletePreviewId] = useState<string | null>(null);
+  const [deleteImpact, setDeleteImpact] = useState<LitterDeletionImpact | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [loadingDeleteImpact, setLoadingDeleteImpact] = useState(false);
+  const [deletingLitter, setDeletingLitter] = useState(false);
+  const deleteInFlight = useRef(false);
+  const deletePreviewSequence = useRef(0);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const deleteTitle = React.useId();
+  const deleteOpen = Boolean(id && deletePreviewId === id);
+  useEffect(() => {
+    const dialog = deleteDialog.current;
+    if (deleteOpen && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [deleteOpen]);
+  useEffect(() => () => { deletePreviewSequence.current++; }, [id]);
+
   const [dateError, setDateError] = useState('');
   const [allowDateCorrection, setAllowDateCorrection] = useState(false);
   const [dateCorrectionReason, setDateCorrectionReason] = useState('');
@@ -303,13 +330,52 @@ export function LitterDetailPage() {
     }
   }
 
-  async function deleteLitter() {
-    if (!id || !confirm('Delete this litter and its kits?')) return;
+  async function reviewLitterDeletion() {
+    if (!id) return;
+    const sequence = ++deletePreviewSequence.current;
+    setDeletePreviewId(id);
+    setDeleteImpact(null);
+    setDeleteError('');
+    setLoadingDeleteImpact(true);
     try {
-      await apiFetch(`/litters/${id}`, { method: 'DELETE' });
-      navigate('/litters');
+      const impact = await apiFetch<LitterDeletionImpact>(`/litters/${id}/deletion-impact`, { offlineCache: false, cache: 'no-store' });
+      if (sequence === deletePreviewSequence.current) setDeleteImpact(impact);
     } catch (error) {
-      setDateError(error instanceof Error ? error.message : 'Could not delete this litter.');
+      if (sequence === deletePreviewSequence.current) {
+        setDeleteError(error instanceof Error ? error.message : 'Could not load the deletion preview.');
+      }
+    } finally {
+      if (sequence === deletePreviewSequence.current) setLoadingDeleteImpact(false);
+    }
+  }
+
+  function cancelLitterDeletion() {
+    if (deleteInFlight.current) return;
+    deletePreviewSequence.current++;
+    deleteDialog.current?.close();
+    setDeletePreviewId(null);
+    deleteTrigger.current?.focus();
+  }
+
+  async function deleteLitter() {
+    if (!id || !deleteOpen || !deleteImpact || deleteImpact.blocker || deleteInFlight.current) return;
+    const sequence = deletePreviewSequence.current;
+    deleteInFlight.current = true;
+    setDeletingLitter(true);
+    setDeleteError('');
+    try {
+      // A destructive preview-based operation must not be queued for later replay.
+      const signal = new AbortController().signal;
+      await apiFetch(`/litters/${id}?preview=${encodeURIComponent(deleteImpact.version)}`, { method: 'DELETE', signal });
+      if (sequence === deletePreviewSequence.current) navigate('/litters');
+    } catch (error) {
+      if (sequence === deletePreviewSequence.current) {
+        setDeleteImpact(null);
+        setDeleteError(error instanceof Error ? error.message : 'Could not delete this litter.');
+      }
+    } finally {
+      deleteInFlight.current = false;
+      setDeletingLitter(false);
     }
   }
 
@@ -456,13 +522,71 @@ export function LitterDetailPage() {
           >
             <Pencil className="w-3.5 h-3.5" /> Edit Litter
           </button>
-          <button onClick={deleteLitter} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
+          <button ref={deleteTrigger} type="button" aria-label="Review litter deletion" onClick={reviewLitterDeletion} className="p-2 rounded-xl text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer">
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
 
       {dateError && !showEditLitter && <p role="alert" className="text-sm text-red-800">{dateError}</p>}
+      {deleteOpen && (
+        <dialog ref={deleteDialog} aria-labelledby={deleteTitle}
+          className="no-print w-11/12 max-w-md max-h-[85dvh] m-auto overflow-y-auto rounded-2xl bg-white p-5 backdrop:bg-black/50"
+          onCancel={(event) => { event.preventDefault(); cancelLitterDeletion(); }}>
+          <h2 id={deleteTitle} className="font-bold text-lg break-words">Delete litter {deleteImpact?.code ?? litter.code}?</h2>
+          {loadingDeleteImpact && <p role="status" className="my-3 text-sm">Checking affected records…</p>}
+          {deleteError && <p role="alert" className="my-3 text-sm text-red-800">{deleteError}</p>}
+          {deleteImpact && (
+            <div className="space-y-3 py-2 text-sm">
+              {deleteImpact.blocker && <p role="alert" className="text-red-800">{deleteImpact.blocker}</p>}
+              <p className="font-semibold">Permanently removed</p>
+              <ul className="list-disc space-y-1 pl-5">
+                <li>Kit records: {deleteImpact.removed.kits}</li>
+                <li>Kit weight entries: {deleteImpact.removed.kitWeights}</li>
+                <li>Litter observation entries: {deleteImpact.removed.observationLogs}</li>
+              </ul>
+              <p className="font-semibold">Kept</p>
+              <ul className="list-disc space-y-1 pl-5">
+                <li>Linked tasks (including Breed Chain tasks): {deleteImpact.retained.tasks}. They stay on your task list but are no longer linked to this litter.</li>
+                <li>Promoted or linked herd animals: {deleteImpact.retained.promotedAnimals}. Their animal records and any weights already copied to them stay in the herd.</li>
+                <li>Ledger entries: {deleteImpact.retained.ledgerEntries}. Their litter links are cleared.</li>
+                <li>Foster history entries: {deleteImpact.retained.fosterHistory}. The history is kept, but this litter's link is cleared.</li>
+              </ul>
+              {Object.values(deleteImpact.records).some((entries) => entries.length > 0) && (
+                <details>
+                  <summary className="cursor-pointer font-semibold">Review affected record names</summary>
+                  {([
+                    ['Kits removed', deleteImpact.records.kits],
+                    ['Observations removed', deleteImpact.records.observations],
+                    ['Tasks retained', deleteImpact.records.tasks],
+                    ['Herd animals retained', deleteImpact.records.animals],
+                  ] as const).filter(([, entries]) => entries.length > 0).map(([label, entries]) => (
+                    <div key={label} className="mt-2">
+                      <p className="font-medium">{label}</p>
+                      <ul className="list-disc space-y-1 break-words pl-5">
+                        {entries.map((entry, index) => <li key={index}>{entry}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                </details>
+              )}
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <button autoFocus type="button" disabled={deletingLitter} onClick={cancelLitterDeletion}
+              className="rounded-xl border border-stone-300 px-4 py-2 text-sm">Cancel</button>
+            {!loadingDeleteImpact && !deleteImpact && (
+              <button type="button" onClick={reviewLitterDeletion} className="rounded-xl border border-stone-300 px-4 py-2 text-sm">
+                Reload preview
+              </button>
+            )}
+            <button type="button" disabled={!deleteImpact || Boolean(deleteImpact.blocker) || deletingLitter} onClick={deleteLitter}
+              className="rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+              {deletingLitter ? 'Deleting…' : 'Permanently delete litter'}
+            </button>
+          </div>
+        </dialog>
+      )}
       {/* Litter Summary Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
