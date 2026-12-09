@@ -11,7 +11,7 @@ async function openTasks(page: Page, request: APIRequestContext, suffix: string)
   await page.goto('/auth?mode=login');
   await page.getByLabel('Email Address').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.locator('form').getByRole('button', { name: 'Sign In', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Rabbitry overview' })).toBeVisible();
   await page.goto('/tasks');
   await expect(page.getByRole('heading', { name: 'Tasks & Calendar' })).toBeVisible();
