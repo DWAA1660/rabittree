@@ -519,7 +519,7 @@ export function createLittersRouter(db: DB): Router {
     const litter = db.prepare('SELECT code, updated_at FROM litters WHERE id = ? AND user_id = ?').get(id, uid) as
       { code: string; updated_at: string } | undefined;
     if (!litter) return null;
-    const kits = db.prepare('SELECT id, name, tattoo, promoted_rabbit_id FROM kits WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as
+    const kits = db.prepare('SELECT * FROM kits WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as
       Array<{ id: string; name: string; tattoo: string; promoted_rabbit_id: string | null }>;
     const weights = db.prepare(`
       SELECT w.id, w.weight_grams, w.age_days, w.recorded_at, w.notes FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id
