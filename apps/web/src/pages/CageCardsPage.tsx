@@ -3,6 +3,7 @@ import {
   ALL_CAGE_SECTIONS, CARDS_PER_SHEET, UNASSIGNED_CAGE_SECTION, buildCageSections,
   cageCardSelectionForQuery, cageCardSheets, filterCageCards, sectionOf,
 } from '../lib/cageCardSelection';
+import { CAGE_CARD_PAPER, readCageCardPresets, writeCageCardPresets, type CageCardPaper, type CageCardPreset, type CageCardStyle } from '../lib/cageCardDesigner';
 import { usePrintPage } from '../lib/printPage';
 import { publicUrl } from '../lib/publicUrl';
 import { CameraSession } from '../lib/cameraSession';
@@ -35,7 +36,7 @@ async function prepareCageQr(id: string): Promise<CageQr> {
 
 export function CageCardsPage() {
   const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree cage cards');
-  const { settings } = useAuth();
+  const { settings, user } = useAuth();
   const navigate = useNavigate();
   const { search } = useLocation();
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
@@ -61,6 +62,77 @@ export function CageCardsPage() {
   const [previewPage, setPreviewPage] = useState(0);
   const [showGenotype, setShowGenotype] = useState(true);
   const [showParents, setShowParents] = useState(true);
+  const [cardStyle, setCardStyle] = useState<CageCardStyle>('color');
+  const [paper, setPaper] = useState<CageCardPaper>('letter');
+  const [presets, setPresets] = useState<CageCardPreset[]>([]);
+  const [presetName, setPresetName] = useState('');
+  const [selectedPreset, setSelectedPreset] = useState('');
+  const [presetStatus, setPresetStatus] = useState('');
+  const [presetError, setPresetError] = useState('');
+
+  useEffect(() => {
+    setPresets(user?.id ? readCageCardPresets(user.id) : []);
+    setPresetName('');
+    setSelectedPreset('');
+    setPresetStatus('');
+    setPresetError('');
+    setShowParents(true);
+    setShowGenotype(true);
+    setCardStyle('color');
+  }, [user?.id]);
+
+  function savePreset() {
+    if (!user?.id) return;
+    const name = presetName.trim();
+    setPresetStatus('');
+    setPresetError('');
+    if (!name) {
+      setPresetError('Enter a preset name.');
+      return;
+    }
+    const existing = presets.find(item => item.name.toLowerCase() === name.toLowerCase());
+    if (!existing && presets.length >= 20) {
+      setPresetError('This device already has 20 presets. Remove one before saving a new preset.');
+      return;
+    }
+    const preset = { name, style: cardStyle, showParents, showGenotype };
+    try {
+      const next = [...presets.filter(item => item !== existing), preset];
+      writeCageCardPresets(user.id, next);
+      setPresets(next);
+      setSelectedPreset(name);
+      setPresetStatus(existing ? 'Cage-card preset updated.' : 'Cage-card preset saved.');
+    } catch {
+      setPresetError('Could not save the preset on this device. Keep this page open and try again.');
+    }
+  }
+
+  function applyPreset() {
+    const preset = presets.find(item => item.name === selectedPreset);
+    if (!preset) return;
+    setCardStyle(preset.style);
+    setShowParents(preset.showParents);
+    setShowGenotype(preset.showGenotype);
+    setPresetName(preset.name);
+    setPresetError('');
+    setPresetStatus('Cage-card preset applied. Animal selection did not change.');
+  }
+
+  function removePreset() {
+    if (!user?.id || !selectedPreset) return;
+    setPresetStatus('');
+    setPresetError('');
+    try {
+      const next = presets.filter(item => item.name !== selectedPreset);
+      writeCageCardPresets(user.id, next);
+      setPresets(next);
+      if (presetName === selectedPreset) setPresetName('');
+      setSelectedPreset('');
+      setPresetStatus('Cage-card preset removed.');
+    } catch {
+      setPresetError('Could not remove the preset on this device.');
+    }
+  }
   const [lookupCode, setLookupCode] = useState('');
   const [lookupError, setLookupError] = useState('');
 
@@ -513,6 +585,14 @@ export function CageCardsPage() {
           {hiddenSelectionCount > 0 && ` · ${hiddenSelectionCount} selected outside these filters`}
         </p>
         <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-stone-700">
+          <label>
+            Label style
+            <select className="ml-2 rounded-xl border border-stone-300 bg-white p-2"
+              value={cardStyle} onChange={(event) => setCardStyle(event.currentTarget.value as CageCardStyle)}>
+              <option value="color">Color banner</option>
+              <option value="ink-saver">Ink saver</option>
+            </select>
+          </label>
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
@@ -532,6 +612,33 @@ export function CageCardsPage() {
             Include Genotype
           </label>
         </div>
+
+        {user && <fieldset className="space-y-2 rounded-xl border border-stone-200 p-3">
+          <legend className="px-1 text-sm font-semibold">Layout presets</legend>
+          <p className="text-xs text-stone-600">Presets on this device save your label style and visible fields, not animals.</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs font-semibold">
+              Preset name
+              <input className="block max-w-full rounded-xl border border-stone-300 p-2 text-sm"
+                value={presetName} maxLength={50} onChange={(event) => setPresetName(event.currentTarget.value)} />
+            </label>
+            <button type="button" className="workspace-button" onClick={savePreset}>
+              {presetName.trim() && presets.some(item => item.name.toLowerCase() === presetName.trim().toLowerCase()) ? 'Update preset' : 'Save preset'}
+            </button>
+            <label className="text-xs font-semibold">
+              Saved presets
+              <select className="block max-w-full rounded-xl border border-stone-300 bg-white p-2 text-sm"
+                value={selectedPreset} onChange={(event) => setSelectedPreset(event.currentTarget.value)}>
+                <option value="">Choose a preset</option>
+                {presets.map(preset => <option key={preset.name}>{preset.name}</option>)}
+              </select>
+            </label>
+            <button type="button" className="workspace-button" disabled={!selectedPreset} onClick={applyPreset}>Apply preset</button>
+            <button type="button" className="workspace-button" disabled={!selectedPreset} onClick={removePreset}>Remove preset</button>
+          </div>
+          {presetError && <p role="alert" className="text-sm text-red-800">{presetError}</p>}
+          <p role="status" className="text-xs">{presetStatus}</p>
+        </fieldset>}
 
         <div className="flex flex-wrap gap-1.5">
           {visibleCards.map((r) => (
@@ -555,11 +662,21 @@ export function CageCardsPage() {
 
       <section aria-labelledby="cage-card-preview" className="no-print space-y-2">
         <h2 id="cage-card-preview" className="font-bold text-[#1C241E]">Print preview</h2>
+        <label className="text-sm font-semibold">
+          Paper size
+          <select className="ml-2 rounded-xl border border-stone-300 bg-white p-2"
+            value={paper} onChange={(event) => { setPaper(event.currentTarget.value as CageCardPaper); setPreviewPage(0); }}>
+            <option value="letter">Letter</option>
+            <option value="a4">A4</option>
+          </select>
+        </label>
+        <p className="text-xs text-stone-600">
+          {CAGE_CARD_PAPER[paper].name} · {CAGE_CARD_PAPER[paper].dimensions} · up to {CARDS_PER_SHEET} cards per sheet.
+          Match this paper size in your printer’s dialog.
+        </p>
         {sheets.length === 0 ? <p className="text-sm text-stone-600">Select animals to preview their cards.</p> : (
           <>
-            <p className="text-xs text-stone-600">
-              Up to {CARDS_PER_SHEET} cards per sheet in print, in two columns. Confirm paper size and margins in the system print preview.
-            </p>
+ 
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="workspace-button" disabled={activeSheet === 0}
                 onClick={() => setPreviewPage(activeSheet - 1)}>Previous sheet</button>
@@ -571,25 +688,25 @@ export function CageCardsPage() {
         )}
       </section>
 
-      <div>
+      <div className="cage-card-paper" data-paper={paper} data-card-style={cardStyle}>
         {sheets.map((sheet, index) => (
           <div key={index} className={`cage-card-sheet ${index !== activeSheet ? 'cage-card-preview-hidden' : ''}`} data-print-sheet={index + 1}>
-            <div className="cage-card-grid grid sm:grid-cols-2 gap-4">
+            <div className="cage-card-grid grid grid-cols-2 gap-2 sm:gap-4">
               {sheet.map((r) => (
                 <div
                   key={r.id}
                   className="print-break-inside-avoid bg-white rounded-2xl border-2 border-[#1B4332] overflow-hidden shadow-xs"
                 >
                   <div
-                    className={`px-4 py-2.5 flex items-center justify-between text-white ${
-                      r.sex === 'buck' ? 'bg-blue-900' : r.sex === 'doe' ? 'bg-rose-900' : 'bg-[#1B4332]'
+                    className={`cage-card-banner px-2 sm:px-4 py-2.5 flex flex-wrap items-center justify-between ${
+                      cardStyle === 'ink-saver' ? 'bg-white text-stone-900 border-b border-stone-300' : r.sex === 'buck' ? 'text-white bg-blue-900' : r.sex === 'doe' ? 'text-white bg-rose-900' : 'text-white bg-[#1B4332]'
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="text-[10px] uppercase tracking-widest opacity-80">
                         {settings?.name || 'RabbitTree'}
                       </div>
-                      <div className="font-bold text-base truncate">
+                      <div className="font-bold text-base break-words">
                         {r.prefix ? `${r.prefix} ` : ''}{r.name}
                       </div>
                     </div>
@@ -599,7 +716,7 @@ export function CageCardsPage() {
                     </div>
                   </div>
 
-                  <div className="p-4 flex gap-3 items-start justify-between">
+                  <div className="cage-card-content break-words p-2 sm:p-4 flex flex-wrap gap-2 sm:gap-3 items-start justify-between">
                     <div className="space-y-1.5 text-xs flex-1 min-w-0">
                       <div className="flex flex-wrap gap-2">
                         <span className="font-bold uppercase px-2 py-0.5 rounded bg-stone-100 text-stone-800">
@@ -619,7 +736,7 @@ export function CageCardsPage() {
                         {formatWeight(r.weightGrams, settings?.weightUnit)}
                       </div>
                       {showParents && (
-                        <div className="text-stone-600 truncate">
+                        <div className="text-stone-600 break-words">
                           <strong>Sire:</strong> {r.sireName || '—'} • <strong>Dam:</strong> {r.damName || '—'}
                         </div>
                       )}
