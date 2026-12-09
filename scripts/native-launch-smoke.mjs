@@ -42,23 +42,43 @@ export async function androidSmoke(serial, apk, run = command, wait = sleep) {
     assert.match(launch, /^Status: ok$/m, 'Android did not report a successful launch.');
 
     const uiFile = '/data/local/tmp/rabbittree-launch-smoke.xml';
+    const observations = {
+      dumpFailed: 0, readFailed: 0, noHierarchy: 0, systemUi: 0, otherSurface: 0,
+      appWithoutWebView: 0, webViewWithoutHeading: 0,
+    };
     try {
       for (let attempt = 0; attempt < 8; attempt += 1) {
         // Remove each snapshot before dumping so a failed dump cannot reuse stale UI.
         await adb('shell', 'rm', '-f', uiFile);
+        let tree;
+        let dumped = false;
         try {
           await adb('shell', 'uiautomator', 'dump', uiFile);
-          const tree = await adb('shell', 'cat', uiFile);
+          dumped = true;
+          tree = await adb('shell', 'cat', uiFile);
+        } catch {
+          // Never log shell errors or raw UI data: they may contain paths or text.
+          observations[dumped ? 'readFailed' : 'dumpFailed'] += 1;
+        }
+        if (tree !== undefined) {
+          const appVisible = tree.includes('package="' + app + '"');
           const heading = /\b(?:text|content-desc)="Everything your rabbitry needs\."/;
-          if (tree.includes('package="' + app + '"') && heading.test(tree)) {
+          if (appVisible && heading.test(tree)) {
             return { platform: 'android-emulator', os, checks: ['installed', 'launched', 'signed-out landing page rendered'] };
           }
-        } catch {
-          // Android may be between its splash screen and WebView accessibility.
+          if (appVisible) {
+            observations[tree.includes('class="android.webkit.WebView"') ? 'webViewWithoutHeading' : 'appWithoutWebView'] += 1;
+          } else if (tree.includes('package="com.android.systemui"')) {
+            observations.systemUi += 1;
+          } else {
+            observations[/<node[\s/>]/.test(tree) ? 'otherSurface' : 'noHierarchy'] += 1;
+          }
         }
         if (attempt < 7) await wait(1500);
       }
-      throw new Error('RabbitTree launcher opened but the signed-out landing page was not accessible. Ensure the emulator is unlocked.');
+      // Only report fixed category names and counts, not a screen dump or app logs.
+      const summary = Object.entries(observations).map(([name, count]) => name + '=' + count).join(', ');
+      throw new Error('RabbitTree launcher opened but the signed-out landing page was not accessible. UI observations: ' + summary);
     } finally {
       await adb('shell', 'rm', '-f', uiFile);
     }
