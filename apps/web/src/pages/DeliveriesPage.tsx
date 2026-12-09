@@ -1234,13 +1234,13 @@ export function DeliveriesPage() {
               return (
                 <div
                   key={p.id}
-                  className="transport-handoff print-break-inside-avoid"
+                  className="transport-handoff min-w-0 print-break-inside-avoid [overflow-wrap:anywhere]"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-2 min-w-0">
+                    <div className="min-w-0 max-w-full flex-1 basis-52 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={`overview-icon ${typeMeta.color}`}><HandoffIcon size={18} /></span>
-                        <div>
+                        <span className={`overview-icon shrink-0 ${typeMeta.color}`}><HandoffIcon size={18} /></span>
+                        <div className="min-w-0 max-w-full">
                           <div className="transport-type-label">{HANDOFF_LABELS[p.pickupType] || 'Handoff'}</div>
                         <span className="font-bold text-base text-[#1C241E]">
                           {p.rabbitName ? (
@@ -1257,7 +1257,7 @@ export function DeliveriesPage() {
                         </span>
                       </div>
 
-                      <div className="text-xs text-stone-600 flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <div className="text-xs text-stone-600 flex flex-wrap items-center gap-x-4 gap-y-1 [&>*]:min-w-0 [&>*]:max-w-full">
                         <span className="inline-flex items-center gap-1 font-semibold text-stone-800">
                           <Calendar className="w-3.5 h-3.5 text-[#1B4332]" /> {new Date(`${p.scheduledDate}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                         </span>
@@ -1275,7 +1275,7 @@ export function DeliveriesPage() {
                       </div>
 
                       {(p.location || p.routeTitle) && (
-                        <div className="text-xs text-stone-600 flex flex-wrap items-center gap-3">
+                        <div className="text-xs text-stone-600 flex flex-wrap items-center gap-3 [&>*]:min-w-0 [&>*]:max-w-full">
                           {p.location && (
                             <span className="inline-flex items-center gap-1">
                               <MapPin className="w-3.5 h-3.5 text-[#1B4332] shrink-0" /> <span className="break-words min-w-0"><strong>{typeMeta.location}</strong> · {p.location}</span>
@@ -1283,7 +1283,7 @@ export function DeliveriesPage() {
                           )}
                           {p.routeTitle && (
                             <Link to="/deliveries?tab=routes" className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline">
-                              <Route className="w-3.5 h-3.5" /> {p.routeTitle}
+                              <Route className="w-3.5 h-3.5 shrink-0" /> <span className="min-w-0">{p.routeTitle}</span>
                             </Link>
                           )}
                         </div>
