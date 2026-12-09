@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 test('individual kit search and status filters do not narrow batch weighing', async ({ page, request }, info) => {
-  const email = `kit-filter-${info.project.name}-${info.retry}@example.test`;
+  const runId = randomUUID();
+  const email = `kit-filter-${info.project.name}-${runId}@example.test`;
   const signup = await request.post('/api/v1/auth/register', { data: {
-    email, password: 'fixture-only-password', ownerName: 'Kit fixture', rabbitryName: 'Kit filter', seedDemo: false,
+    email, password: 'fixture-only-password', ownerName: 'Kit fixture', rabbitryName: `Kit ${runId}`, seedDemo: false,
   }});
   expect(signup.status()).toBe(201);
   const { token } = await signup.json();
@@ -28,7 +30,9 @@ test('individual kit search and status filters do not narrow batch weighing', as
   await expect(page.getByText('No kits match this filter.')).toBeVisible();
   await page.getByRole('button', { name: 'Batch Weigh All Kits' }).click();
   const batch = page.getByRole('dialog', { name: 'Batch Weigh Entire Litter' });
-  await expect(batch.getByText('Alder Kit', { exact: false })).toBeVisible();
+  await expect(batch.getByText('Kit 1 of 2: Alder Kit (A-123)', { exact: true })).toBeVisible();
+  await batch.getByRole('button', { name: 'Skip Kit' }).click();
+  await expect(batch.getByText('Kit 2 of 2: Birch Kit (B-456)', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Clear kit filters' }).click();
   await expect(page.getByRole('row', { name: /Alder Kit/ })).toBeVisible();
