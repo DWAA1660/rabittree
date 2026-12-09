@@ -712,7 +712,7 @@ export function BarnPage() {
                       <summary className="cursor-pointer text-xs font-semibold">Recent adjustment history</summary>
                       <ol className="mt-2 space-y-2 text-xs">
                         {history.map((entry) => (
-                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2">
+                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2 [overflow-wrap:anywhere]">
                             <span className="font-semibold">{entry.delta > 0 ? '+' : ''}{entry.delta.toLocaleString(undefined, { maximumFractionDigits: 6 })} {entry.unit} · {entry.reason}</span>
                             <br />
                             <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: settings?.timeZone || undefined })}</time>
