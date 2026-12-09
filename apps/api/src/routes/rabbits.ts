@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Router, type Response } from 'express';
 import multer from 'multer';
 import {
@@ -119,6 +120,72 @@ export function createRabbitsRouter(db: DB): Router {
     res.json(rows.map(mapRabbit));
   });
 
+  // Paging is opt-in; older clients and unrelated tools keep the existing list contract.
+  // Encode decimal runs by significant length, then digits, so TAG2 sorts before TAG10.
+  db.registerTextFunction('herd_natural_key', (value) =>
+    (value ?? '').trim().normalize('NFKC').toLowerCase().replace(/[0-9]+/g, (run) => {
+      const digits = run.replace(/^0+(?=\d)/, '');
+      return `0${String(digits.length).padStart(6, '0')}:${digits}`;
+    }));
+  db.registerTextFunction('herd_search_fold', (value) =>
+    (value ?? '').normalize('NFKC').toLowerCase());
+
+  router.get('/rabbits/herd-page', (req: AuthRequest, res) => {
+    const uid = req.userId!;
+    const { status, sex, species, q, includeExternal, sort } = req.query;
+    const conditions = ['r.user_id = ?'];
+    const params: string[] = [uid];
+    if (includeExternal !== 'true') conditions.push("r.origin != 'external'");
+    if (species === 'rabbit' || species === 'cavy') {
+      conditions.push('r.species = ?');
+      params.push(species);
+    }
+    if (sex === 'buck' || sex === 'doe') {
+      conditions.push('r.sex = ?');
+      params.push(sex);
+    }
+    if (typeof status === 'string' && ['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(status)) {
+      conditions.push('r.status = ?');
+      params.push(status);
+    }
+    if (typeof q === 'string' && q.trim()) {
+      const needle = q.slice(0, 120).trim().normalize('NFKC').toLowerCase();
+      const columns = ['name', 'prefix', 'tattoo', 'breed', 'variety', 'cage'];
+      conditions.push(`(${columns.map((key) => `instr(herd_search_fold(r.${key}), ?) > 0`).join(' OR ')})`);
+      params.push(...columns.map(() => needle));
+    }
+    const where = conditions.join(' AND ');
+    const pageSize = 48;
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM rabbits r WHERE ${where}`).get(...params) as { total: number };
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    const requested = typeof req.query.page === 'string' && /^\d+$/.test(req.query.page) ? Number(req.query.page) : 1;
+    const page = Math.max(1, Math.min(pages, Number.isSafeInteger(requested) ? requested : 1));
+    const byName = "herd_natural_key(trim(coalesce(r.prefix, '') || ' ' || coalesce(r.name, '')))";
+    const sortable = sort === 'tattoo' ? 'r.tattoo' : sort === 'cage' ? 'r.cage' : sort === 'age' ? 'r.dob' : undefined;
+    const order = sortable ? `NULLIF(trim(${sortable}), '') IS NULL, herd_natural_key(${sortable}), ` : '';
+    const rows = db.prepare(`
+      SELECT r.*,
+        s.name AS sire_name, d.name AS dam_name,
+        (SELECT COUNT(*) FROM show_records sr WHERE sr.rabbit_id = r.id AND sr.won_leg = 1) AS legs_count
+      FROM rabbits r
+      LEFT JOIN rabbits s ON s.id = r.sire_id
+      LEFT JOIN rabbits d ON d.id = r.dam_id
+      WHERE ${where}
+      ORDER BY ${order}${byName}, r.id
+      LIMIT ? OFFSET ?
+    `).all(...params, pageSize, (page - 1) * pageSize);
+    const hasCavies = Boolean(db.prepare("SELECT 1 FROM rabbits WHERE user_id = ? AND species = 'cavy' LIMIT 1").get(uid));
+    res.json({ items: rows.map(mapRabbit), page, pages, total, hasCavies });
+  });
+
+  router.get('/rabbits/herd-parent-choices', (req: AuthRequest, res) => {
+    const choices = db.prepare(`
+      SELECT id, name, prefix, tattoo, status, sex, species FROM rabbits
+      WHERE user_id = ? AND sex IN ('buck', 'doe') ORDER BY id
+    `).all(req.userId!);
+    res.json(choices);
+  });
+
   // Lookup rabbit by QR code / tattoo / id
   router.get('/rabbits/lookup', (req: AuthRequest, res) => {
     const code = String(req.query.code || '').trim();
@@ -129,21 +196,34 @@ export function createRabbitsRouter(db: DB): Router {
     // Extract id if a full URL was scanned (e.g. https://.../rabbits/rab_xxx)
     const idMatch = code.match(/rabbits\/(rab_[a-zA-Z0-9]+)/);
     const lookupKey = idMatch ? idMatch[1] : code;
-
-    const row = db.prepare(`
+    const select = `
       SELECT r.*, s.name as sire_name, d.name as dam_name
       FROM rabbits r
       LEFT JOIN rabbits s ON s.id = r.sire_id
       LEFT JOIN rabbits d ON d.id = r.dam_id
-      WHERE r.user_id = ? AND (r.id = ? OR LOWER(r.tattoo) = LOWER(?) OR r.share_token = ?)
-      LIMIT 1
-    `).get(req.userId, lookupKey, lookupKey, lookupKey);
-
-    if (!row) {
+      WHERE r.user_id = ? AND
+    `;
+    const exact = db.prepare(`${select} (r.id = ? OR r.share_token = ?)
+      ORDER BY CASE WHEN r.id = ? THEN 0 ELSE 1 END LIMIT 1`)
+      .get(req.userId, lookupKey, lookupKey, lookupKey);
+    if (exact) {
+      res.json(mapRabbit(exact));
+      return;
+    }
+    const rows = idMatch ? [] : db.prepare(`${select} LOWER(TRIM(r.tattoo)) = LOWER(?)
+      ORDER BY r.species, r.name, r.id`).all(req.userId, lookupKey);
+    if (rows.length > 1) {
+      const matches = rows.map(mapRabbit).map(({ id, name, prefix, species, cage, status, tattoo }) => ({
+        id, name, prefix, species, cage, status, tattoo,
+      }));
+      res.status(409).json({ error: 'More than one animal has that tattoo', code: 'AMBIGUOUS_TATTOO', matches });
+      return;
+    }
+    if (!rows.length) {
       res.status(404).json({ error: 'No rabbit matched that QR code or tattoo' });
       return;
     }
-    res.json(mapRabbit(row));
+    res.json(mapRabbit(rows[0]));
   });
 
   // Test-Mating simulator (projected pedigree, Wright COI %, Punnett color predictions)
@@ -1075,6 +1155,82 @@ Return ONLY raw JSON without markdown fences. Convert weights (lbs/oz) into gram
       return;
     }
     res.json({ ok: true });
+  });
+
+  function marketplaceListingState(id: string, uid: string) {
+    const row = db.prepare('SELECT * FROM rabbits WHERE id = ? AND user_id = ?').get(id, uid) as
+      (Record<string, unknown> & { id: string; name: string; status: Rabbit['status']; is_public_for_sale: number }) | undefined;
+    if (!row) return null;
+    const photos = db.prepare('SELECT * FROM rabbit_photos WHERE rabbit_id = ? ORDER BY id').all(id);
+    const pins = db.prepare('SELECT * FROM rabbit_route_pins WHERE rabbit_id = ? ORDER BY id').all(id);
+    return {
+      row, version: createHash('sha256').update(JSON.stringify([row, photos, pins])).digest('hex'),
+      discoverable: (Boolean(row.is_public_for_sale) || row.status === 'for_sale') &&
+        !['sold', 'butchered', 'deceased', 'archived'].includes(row.status) && row.origin !== 'external',
+    };
+  }
+
+  type ListingUndo = { id: string; uid: string; version: string; result: 'sold' | 'unlist'; status: Rabbit['status']; isPublic: boolean; expires: number };
+  function listingUndoSignature(body: string) {
+    return createHmac('sha256', config.jwtSecret).update('marketplace-listing-undo:' + body).digest();
+  }
+  function encodeListingUndo(value: ListingUndo) {
+    const body = Buffer.from(JSON.stringify(value)).toString('base64url');
+    return `${body}.${listingUndoSignature(body).toString('base64url')}`;
+  }
+  function readListingUndo(value: unknown): ListingUndo | null {
+    if (typeof value !== 'string' || value.length > 1500) return null;
+    const [body, signature, ...rest] = value.split('.');
+    if (!body || !signature || rest.length) return null;
+    const actual = Buffer.from(signature, 'base64url');
+    const expected = listingUndoSignature(body);
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+    try { return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as ListingUndo; } catch { return null; }
+  }
+
+  router.get('/rabbits/:id/listing-status', (req: AuthRequest, res) => {
+    const state = marketplaceListingState(String(req.params.id), req.userId!);
+    if (!state) { res.status(404).json({ error: 'Listing not found' }); return; }
+    res.set('Cache-Control', 'private, no-store').json({
+      version: state.version, status: state.row.status, discoverable: state.discoverable,
+    });
+  });
+
+  router.post('/rabbits/:id/listing-status', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    const action: unknown = req.body?.action;
+    if (action !== 'sold' && action !== 'unlist' && action !== 'undo') {
+      res.status(400).json({ error: 'Choose sold, unlist, or undo.' }); return;
+    }
+    const outcome = db.transaction(() => {
+      const state = marketplaceListingState(id, uid);
+      if (!state) return { code: 404, error: 'Listing not found' };
+      if (action === 'undo') {
+        const previous = readListingUndo(req.body?.undo);
+        if (!previous || previous.uid !== uid || previous.id !== id || previous.expires < Date.now() ||
+            previous.version !== state.version) {
+          return { code: 409, error: 'Undo expired or this listing changed. Review the current herd record before editing.' };
+        }
+        db.prepare('UPDATE rabbits SET status = ?, is_public_for_sale = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+          .run(previous.status, Number(previous.isPublic), new Date().toISOString(), id, uid);
+        return { code: 200, result: { status: previous.status, discoverable: Boolean(previous.isPublic || previous.status === 'for_sale') } };
+      }
+      if (!state.discoverable || req.body?.version !== state.version) {
+        return { code: 409, error: 'This listing changed. Review the latest status before trying again.' };
+      }
+      const nextStatus = action === 'sold' ? 'sold' : state.row.status === 'for_sale' ? 'active' : state.row.status;
+      db.prepare('UPDATE rabbits SET status = ?, is_public_for_sale = 0, updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(nextStatus, new Date().toISOString(), id, uid);
+      const next = marketplaceListingState(id, uid)!;
+      const undo = encodeListingUndo({
+        id, uid, version: next.version, result: action, status: state.row.status,
+        isPublic: Boolean(state.row.is_public_for_sale), expires: Date.now() + 5 * 60_000,
+      });
+      return { code: 200, result: { status: nextStatus, discoverable: next.discoverable, undo } };
+    })();
+    if (outcome.error) res.status(outcome.code).json({ error: outcome.error });
+    else res.json(outcome.result);
   });
 
   return router;

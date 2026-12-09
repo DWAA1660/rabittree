@@ -47,6 +47,18 @@ import { collectPedigreeReview, pendingPedigreeReview, reviewFieldLabels, review
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type PrepMode = 'contrast' | 'bw' | 'original';
+type ImageCrop = { top: number; right: number; bottom: number; left: number };
+const FULL_IMAGE: ImageCrop = { top: 0, right: 0, bottom: 0, left: 0 };
+const CROP_EDGES = [
+  ['top', 'bottom', 'Top'], ['right', 'left', 'Right'],
+  ['bottom', 'top', 'Bottom'], ['left', 'right', 'Left'],
+] as const;
+
+function turnImageCrop(crop: ImageCrop, degrees: number): ImageCrop {
+  return degrees > 0 ? { top: crop.left, right: crop.top, bottom: crop.right, left: crop.bottom }
+    : { top: crop.right, right: crop.bottom, bottom: crop.left, left: crop.top };
+}
+
 
 function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -465,6 +477,8 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [prepMode, setPrepMode] = useState<PrepMode>('contrast');
   const [rotation, setRotation] = useState(0);
+  const [imageCrop, setImageCrop] = useState<ImageCrop>(FULL_IMAGE);
+  const [preparedSource, setPreparedSource] = useState<{ blob: Blob; rotation: number; url?: string } | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [pdfSource, setPdfSource] = useState<{ file: Blob; pages: number } | null>(null);
   const [pdfPage, setPdfPage] = useState(1);
@@ -541,6 +555,17 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
       recoveredPreview.current?.abort();
     };
   }, [workspace]);
+
+  useEffect(() => {
+    if (!sourceBlob || pdfSource) return;
+    const controller = new AbortController();
+    void abortable(loadPedigreeImage(sourceBlob, rotation), controller.signal).then((canvas) => {
+      if (!controller.signal.aborted) setPreparedSource({ blob: sourceBlob, rotation, url: canvas.toDataURL('image/jpeg', 0.86) });
+    }).catch(() => {
+      if (!controller.signal.aborted) setPreparedSource({ blob: sourceBlob, rotation });
+    });
+    return () => controller.abort();
+  }, [sourceBlob, pdfSource, rotation]);
 
   const hasLocalDraft = Boolean(draft || rawText || sourceBlob || pdfSource);
   useEffect(() => {
@@ -671,12 +696,18 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
     setStatusText('Ready to preview, edit & import');
   }
 
-  async function runOcrOnImageBlob(blob: Blob, mode: PrepMode, rotDeg: number, signal: AbortSignal) {
+  async function runOcrOnImageBlob(blob: Blob, mode: PrepMode, rotDeg: number, signal: AbortSignal, crop: ImageCrop = FULL_IMAGE) {
     setProgress(8);
     setStatusText('Upscaling & preparing image for OCR…');
 
-    const page = await abortable(loadPedigreeImage(blob, rotDeg), signal);
+    const source = await abortable(loadPedigreeImage(blob, rotDeg), signal);
     signal.throwIfAborted();
+    const page = Object.values(crop).some((edge) => edge > 0) ? drawCrop(source, {
+      x0: source.width * crop.left / 100,
+      y0: source.height * crop.top / 100,
+      x1: source.width * (100 - crop.right) / 100,
+      y1: source.height * (100 - crop.bottom) / 100,
+    }, 1) : source;
     const boxes = findPedigreeBoxes(page);
     setPreviewUrl(page.toDataURL('image/jpeg', 0.92));
     setStatusText('Starting OCR…');
@@ -765,6 +796,8 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
     setSourceBlob(null);
     setSourceName(name);
     setRotation(0);
+    setImageCrop(FULL_IMAGE);
+    setPreparedSource(null);
     setPdfSource(null);
     setPdfPage(1);
 
@@ -786,7 +819,7 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
       return;
     }
     setSourceBlob(file);
-    void runScan('Preparing image…', (signal) => runOcrOnImageBlob(file, prepMode, 0, signal));
+    setStatusText('Image ready to prepare and scan.');
   }
 
   function openPdf(file: Blob) {
@@ -823,23 +856,30 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
     void runScan(`Preparing PDF page ${pdfPage}…`, (signal) => withPdf(pdfSource.file, signal, (pdf) => scanPdf(pdf, pdfPage, signal)));
   }
 
-  function scanCurrentImage(nextMode: PrepMode, nextRotation: number) {
+  function scanCurrentImage(nextMode: PrepMode, nextRotation: number, crop: ImageCrop = imageCrop) {
     if (!sourceBlob || activeScan.current || importing) return;
     recoveredPreview.current?.abort();
     // Keep the current edits available if a rescan is canceled or interrupted.
-    void runScan('Preparing image…', (signal) => runOcrOnImageBlob(sourceBlob, nextMode, nextRotation, signal));
+    void runScan('Preparing image…', (signal) => runOcrOnImageBlob(sourceBlob, nextMode, nextRotation, signal, pdfSource ? FULL_IMAGE : crop));
   }
 
   function handleRotateAndRescan(deltaDeg: number) {
     if (!sourceBlob || activeScan.current || importing) return;
     const nextRot = (rotation + deltaDeg + 360) % 360;
+    const nextCrop = turnImageCrop(imageCrop, deltaDeg);
     setRotation(nextRot);
-    scanCurrentImage(prepMode, nextRot);
+    setImageCrop(nextCrop);
+    scanCurrentImage(prepMode, nextRot, nextCrop);
   }
 
   function handlePrepModeChange(nextMode: PrepMode) {
     setPrepMode(nextMode);
-    scanCurrentImage(nextMode, rotation);
+    if (pdfSource) scanCurrentImage(nextMode, rotation);
+  }
+
+  function rotatePreparedImage(degrees: number) {
+    setRotation((previous) => (previous + degrees + 360) % 360);
+    setImageCrop((previous) => turnImageCrop(previous, degrees));
   }
 
   function reparseRawText() {
@@ -853,6 +893,8 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
     clearResult();
     setSourceBlob(null);
     setSourceName('');
+    setPreparedSource(null);
+    setImageCrop(FULL_IMAGE);
     setPdfSource(null);
     setPdfPage(1);
     setPreviewUrl(null);
@@ -1265,10 +1307,50 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
               className="min-h-11 rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Scan selected page</button>
           </section>
         )}
-        {!scanning && !draft && sourceBlob && (
+        {sourceBlob && !pdfSource && (
+          <section aria-label="Prepare pedigree image" className="space-y-3 border-t border-stone-200 pt-4">
+            <p className="text-sm font-semibold text-[#1C241E]">Crop and orient your image before scanning</p>
+            <p className="text-xs text-stone-600">Only the bright area is scanned. Trimming and rotating do not change your original file.</p>
+            {preparedSource?.blob === sourceBlob && preparedSource.rotation === rotation ? (
+              preparedSource.url ? (
+                <div className="relative mx-auto table max-w-full overflow-hidden rounded-lg border border-stone-200">
+                  <img src={preparedSource.url} alt="Source pedigree image" className="block h-auto max-h-64 w-auto max-w-full" />
+                  <div aria-hidden="true" className="pointer-events-none absolute border-2 border-white shadow-[0_0_0_100vmax_rgba(0,0,0,0.55)]"
+                    style={{ inset: `${imageCrop.top}% ${imageCrop.right}% ${imageCrop.bottom}% ${imageCrop.left}%` }} />
+                </div>
+              ) : <p role="status" className="text-sm text-stone-600">Could not show the image preview. Try choosing a different image.</p>
+            ) : <p role="status" className="text-sm text-stone-600">Preparing image preview…</p>}
+            <div className="flex flex-wrap justify-center gap-2">
+              <button type="button" disabled={scanning || importing || discarding} onClick={() => rotatePreparedImage(-90)}
+                className="min-h-11 rounded-xl border border-stone-300 px-3 text-sm font-semibold">Rotate preview left</button>
+              <button type="button" disabled={scanning || importing || discarding} onClick={() => rotatePreparedImage(90)}
+                className="min-h-11 rounded-xl border border-stone-300 px-3 text-sm font-semibold">Rotate preview right</button>
+            </div>
+            <fieldset disabled={scanning || importing || discarding} className="mx-auto grid max-w-md grid-cols-2 gap-2 text-left sm:grid-cols-4">
+              <legend className="mb-2 text-sm font-semibold">Crop edges (%)</legend>
+              {CROP_EDGES.map(([edge, opposite, label]) => (
+                <label key={edge} className="flex min-w-0 flex-col gap-1 text-xs">
+                  Crop {label.toLowerCase()} (%)
+                  <input type="number" min={0} max={90 - imageCrop[opposite]} step={1} value={imageCrop[edge]}
+                    onChange={(event) => {
+                      const desired = event.currentTarget.valueAsNumber;
+                      setImageCrop((previous) => ({ ...previous, [edge]: Math.max(0, Math.min(90 - previous[opposite], Number.isFinite(desired) ? Math.round(desired) : 0)) }));
+                    }}
+                    className="min-h-10 min-w-0 rounded-lg border border-stone-300 px-2 text-sm" />
+                </label>
+              ))}
+            </fieldset>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button type="button" disabled={scanning || importing || discarding} onClick={() => setImageCrop(FULL_IMAGE)}
+                className="min-h-11 rounded-xl border border-stone-300 px-4 text-sm font-semibold">Reset crop</button>
+              <button type="button" disabled={scanning || importing || discarding || !preparedSource?.url || preparedSource.blob !== sourceBlob || preparedSource.rotation !== rotation}
+                onClick={() => scanCurrentImage(prepMode, rotation)}
+                className="min-h-11 rounded-xl bg-[#1B4332] px-4 text-sm font-semibold text-white disabled:opacity-50">Scan source image</button>
+            </div>
+          </section>
+        )}
+        {!scanning && !draft && sourceBlob && pdfSource && (
           <div className="space-y-2">
-            {previewUrl && !pdfSource && <img src={previewUrl} alt="Source pedigree image"
-              className="mx-auto max-h-64 max-w-full rounded-lg border border-stone-200 object-contain" />}
             <div className="flex flex-wrap justify-center gap-2">
             <button type="button" disabled={importing} onClick={() => handleRotateAndRescan(-90)}
               className="min-h-11 rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold">Rotate left &amp; scan</button>
@@ -1300,7 +1382,7 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   <div className="inline-flex bg-stone-100 rounded-xl p-0.5 text-xs font-bold">
                     <button
                       type="button"
@@ -1338,7 +1420,7 @@ function OcrImportWorkspace({ workspace }: { workspace: string }) {
                     <button
                       type="button"
                       onClick={applySubjectBreedToAll}
-                      className="px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer"
+                      className="min-h-11 min-w-0 max-w-full px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 cursor-pointer [overflow-wrap:anywhere]"
                     >
                       Fill &ldquo;{draft.breed}&rdquo; to Empty Breeds
                     </button>
