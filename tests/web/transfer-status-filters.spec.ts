@@ -57,5 +57,5 @@ test('keeps independent transfer-status filters while reviewing and updating tra
   await expect(inbox.getByRole('button', { name: 'Decline', exact: true })).toHaveCount(0);
   await incomingStatus.selectOption('cancelled');
   await expect(inbox.getByText('Incoming revoked', { exact: true })).toBeVisible();
-  await expect(inbox.getByText('Revoked', { exact: true })).toBeVisible();
+  await expect(inbox.locator('span').filter({ hasText: /^Revoked$/ })).toBeVisible();
 });
