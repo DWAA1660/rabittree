@@ -792,6 +792,71 @@ export function runMigrations(db: DB, dbPath?: string): void {
   ensureColumn('route_reservations', 'decline_reason', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('route_reservations', 'declined_by', 'TEXT');
 
+  // Additive audit history: triggers record only committed decision transitions,
+  // including bulk route closure, without guessing states from older data.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS route_reservation_decisions (
+      id INTEGER PRIMARY KEY,
+      reservation_id TEXT NOT NULL REFERENCES route_reservations(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      stage TEXT,
+      pickup_city TEXT,
+      dropoff_city TEXT,
+      proposed_dropoff_city TEXT,
+      reason TEXT,
+      denied_by TEXT,
+      occurred_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_route_reservation_decisions_reservation
+      ON route_reservation_decisions(reservation_id, id);
+
+    CREATE TRIGGER IF NOT EXISTS route_reservation_decision_created
+    AFTER INSERT ON route_reservations BEGIN
+      INSERT INTO route_reservation_decisions (
+        reservation_id, kind, status, stage, pickup_city, dropoff_city, proposed_dropoff_city, reason, denied_by, occurred_at
+      ) VALUES (
+        NEW.id, 'requested', NEW.status, NEW.workflow_stage, NEW.pickup_city, NEW.stop_city,
+        NEW.proposed_dropoff_city, NULL, NULL, NEW.created_at
+      );
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS route_reservation_decision_changed
+    AFTER UPDATE OF status, workflow_stage, pickup_city, stop_city, proposed_dropoff_city, driver_approval, seller_approval, decline_reason, declined_by
+    ON route_reservations
+    WHEN OLD.status IS NOT NEW.status OR OLD.workflow_stage IS NOT NEW.workflow_stage
+      OR OLD.pickup_city IS NOT NEW.pickup_city OR OLD.stop_city IS NOT NEW.stop_city
+      OR OLD.proposed_dropoff_city IS NOT NEW.proposed_dropoff_city OR OLD.driver_approval IS NOT NEW.driver_approval
+      OR OLD.seller_approval IS NOT NEW.seller_approval OR OLD.decline_reason IS NOT NEW.decline_reason OR OLD.declined_by IS NOT NEW.declined_by
+    BEGIN
+      INSERT INTO route_reservation_decisions (
+        reservation_id, kind, status, stage, pickup_city, dropoff_city, proposed_dropoff_city, reason, denied_by, occurred_at
+      )
+      SELECT OLD.id, 'legacy_snapshot', OLD.status, OLD.workflow_stage, OLD.pickup_city, OLD.stop_city,
+        OLD.proposed_dropoff_city, OLD.decline_reason, OLD.declined_by, COALESCE(OLD.updated_at, OLD.created_at)
+      WHERE NOT EXISTS (SELECT 1 FROM route_reservation_decisions WHERE reservation_id = OLD.id);
+
+      INSERT INTO route_reservation_decisions (
+        reservation_id, kind, status, stage, pickup_city, dropoff_city, proposed_dropoff_city, reason, denied_by, occurred_at
+      ) VALUES (
+        NEW.id,
+        CASE
+          WHEN NEW.status = 'declined' THEN 'denied'
+          WHEN NEW.status = 'cancelled' THEN 'cancelled'
+          WHEN NEW.status = 'approved' AND OLD.status IS NOT NEW.status THEN 'approved'
+          WHEN NEW.proposed_dropoff_city IS NOT OLD.proposed_dropoff_city OR NEW.pickup_city IS NOT OLD.pickup_city
+            OR NEW.stop_city IS NOT OLD.stop_city THEN 'revised'
+          WHEN NEW.seller_approval = 'approved' AND OLD.seller_approval IS NOT NEW.seller_approval THEN 'seller_approved'
+          ELSE 'updated'
+        END,
+        NEW.status, NEW.workflow_stage, NEW.pickup_city, NEW.stop_city, NEW.proposed_dropoff_city,
+        CASE WHEN NEW.status = 'declined' THEN NEW.decline_reason ELSE NULL END,
+        CASE WHEN NEW.status = 'declined' THEN NEW.declined_by ELSE NULL END,
+        COALESCE(NEW.updated_at, NEW.created_at)
+      );
+    END;
+  `);
+
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_settings_rt_number ON rabbitry_settings(rabbitree_number);');
 
   // Auto-assign a unique RabbitTree Number (RT-XXXXXX) to any existing rabbitry/caviary missing one
