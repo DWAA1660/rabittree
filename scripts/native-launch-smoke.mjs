@@ -177,8 +177,16 @@ export async function iosDedicatedSmoke(appPath, run = command, check, progress 
   let result;
   let primary;
   try {
+    // The successful hosted iOS 18.5 fixture used an explicit boot request
+    // followed by bootstatus. Bound and report the two stages separately.
+    progress('Starting dedicated simulator (60s request limit)');
+    await step('boot request', 60_000, 'boot', udid);
+    progress('Waiting for simulator boot readiness (165s limit)');
     await step('boot readiness', 165_000, 'bootstatus', udid, '-b');
-    const settings = await step('system app readiness (Settings)', 45_000, 'launch', udid, 'com.apple.Preferences');
+    // bootstatus completion can precede the first successful foreground launch.
+    // Give Settings the same bounded launch budget as the packaged application.
+    progress('Simulator boot completed; launching Settings (120s limit)');
+    const settings = await step('system app readiness (Settings)', 120_000, 'launch', udid, 'com.apple.Preferences');
     assert.match(settings, /^com\.apple\.Preferences:\s+[1-9]\d*$/, 'Settings did not report a Simulator process ID.');
     progress('Simulator boot and system app launch confirmed');
     result = check ? await check(udid, appPath) : await iosSmoke(udid, appPath, run, sleep, progress);

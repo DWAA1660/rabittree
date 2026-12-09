@@ -78,7 +78,8 @@ jobs:
           - platform: android
             runner: ubuntu-24.04
           - platform: ios
-            runner: macos-15-intel
+            # Matches the runner that booted iOS 18.5 and launched the app in the hosted calendar fixture.
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
@@ -169,8 +170,8 @@ jobs:
       - name: Verify the packaged app launches in iOS Simulator
         if: matrix.platform == 'ios'
         shell: bash
-        # Allow bounded app operations and both cleanup attempts to finish.
-        timeout-minutes: 15
+        # Allow the explicitly bounded boot, system/app operations, and cleanup.
+        timeout-minutes: 19
         run: |
           set -euo pipefail
           artifact=(native-artifacts/*-simulator.zip)
@@ -178,6 +179,6 @@ jobs:
           extracted="$(mktemp -d)"
           trap 'rm -rf "$extracted"' EXIT
           ditto -x -k "${artifact[0]}" "$extracted"
-          test "$(uname -m)" = x86_64
-          xcrun lipo "$extracted/App.app/App" -verify_arch x86_64
+          test "$(uname -m)" = arm64
+          xcrun lipo "$extracted/App.app/App" -verify_arch arm64 x86_64
           node scripts/native-launch-smoke.mjs ios-ci "$extracted/App.app" | tee -a "$GITHUB_STEP_SUMMARY"
