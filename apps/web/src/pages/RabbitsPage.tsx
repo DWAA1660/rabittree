@@ -1,6 +1,6 @@
 import { publicUrl } from '../lib/publicUrl';
-import React, { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { ArrowRightLeft, Award, Check, Copy, ExternalLink, Plus, ScanLine, Search, X } from 'lucide-react';
 import {
   ARBA_BREEDS,
@@ -23,8 +23,69 @@ import { useAuth } from '../context/AuthContext';
 import { VarietyGenotypeFields } from '../components/VarietyGenotypeFields';
 import { canSelectForBatch, HerdBatchActions } from '../components/HerdBatchActions';
 
+const HERD_SORT = ['name', 'tattoo', 'age', 'cage'] as const;
+type HerdSort = (typeof HERD_SORT)[number];
+const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+function isHerdSort(value: string | null): value is HerdSort {
+  return HERD_SORT.some((option) => option === value);
+}
+
+function animalName(rabbit: Rabbit) {
+  return [rabbit.prefix, rabbit.name].filter(Boolean).join(' ');
+}
+
+function compareHerd(a: Rabbit, b: Rabbit, sort: HerdSort) {
+  const key = (r: Rabbit) => sort === 'name' ? animalName(r) : sort === 'age' ? r.dob : r[sort];
+  const left = key(a);
+  const right = key(b);
+  return (left && right ? natural.compare(left, right) : left ? -1 : right ? 1 : 0)
+    || natural.compare(animalName(a), animalName(b)) || natural.compare(a.id, b.id);
+}
+
+function readHerdSort(key: string): HerdSort {
+  try {
+    const saved = localStorage.getItem(key);
+    if (isHerdSort(saved)) return saved;
+  } catch { /* Browser storage is optional. */ }
+  return 'name';
+}
+
+function parentOption(animal: Rabbit) {
+  const status = animal.status === 'archived' ? 'Archived'
+    : animal.status.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
+  return [animalName(animal), animal.tattoo ? `#${animal.tattoo}` : 'No tattoo', status]
+    .filter(Boolean).join(' · ');
+}
+
+function ParentChoice({ label, value, choices, onChange }: {
+  label: string; value: string; choices: Rabbit[]; onChange: (value: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const search = query.trim().toLocaleLowerCase();
+  const ordered = [...choices].sort((a, b) => compareHerd(a, b, 'name'));
+  const matched = ordered.filter((animal) => animal.id === value || parentOption(animal).toLocaleLowerCase().includes(search));
+  return <div className="min-w-0 space-y-1">
+    <label className="block text-xs font-semibold text-stone-700">
+      Search {label.toLowerCase()}
+      <input value={query} onChange={(e) => setQuery(e.target.value)}
+        className="block w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+    </label>
+    <label className="block text-xs font-semibold text-stone-700">
+      {label}
+      <select value={value} onChange={(e) => onChange(e.target.value)}
+        className="block w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+        <option value="">— Unknown / Add later on pedigree —</option>
+        {matched.map((animal) => <option key={animal.id} value={animal.id}>{parentOption(animal)}</option>)}
+      </select>
+    </label>
+    {search && !matched.some((animal) => parentOption(animal).toLocaleLowerCase().includes(search)) &&
+      <p role="status" className="text-xs text-stone-600">No matching animals.</p>}
+  </div>;
+}
+
 export function RabbitsPage() {
-  const { settings } = useAuth();
+  const { settings, user } = useAuth();
   const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
   const [tattooSaveError, setTattooSaveError] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
@@ -33,11 +94,41 @@ export function RabbitsPage() {
   const [batchMode, setBatchMode] = useState(false);
   const [batchSelected, setBatchSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
-  const [q, setQ] = useState('');
-  const [speciesFilter, setSpeciesFilter] = useState<'all' | Species>('all');
-  const [sex, setSex] = useState('all');
-  const [status, setStatus] = useState('all');
-  const [includeExternal, setIncludeExternal] = useState(false);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const q = searchParams.get('q') || '';
+  const requestedSpecies = searchParams.get('species');
+  const speciesFilter = requestedSpecies === 'cavy' || requestedSpecies === 'rabbit' ? requestedSpecies : 'all';
+  const requestedSex = searchParams.get('sex');
+  const sex = requestedSex === 'buck' || requestedSex === 'doe' ? requestedSex : 'all';
+  const requestedStatus = searchParams.get('status');
+  const status = requestedStatus && ['active', 'junior', 'for_sale', 'sold', 'butchered', 'archived'].includes(requestedStatus) ? requestedStatus : 'all';
+  const includeExternal = searchParams.get('includeExternal') === 'true';
+  const sortPreferenceKey = `rabbittree:herd-sort:${user?.id || 'local'}`;
+  const urlSort = searchParams.get('sort');
+  const sort = isHerdSort(urlSort) ? urlSort : readHerdSort(sortPreferenceKey);
+  const requestSequence = useRef(0);
+  const restoredHistoryKey = useRef<string | null>(null);
+  const scrollKey = `rabbittree:herd-scroll:${user?.id || 'local'}:${location.key}`;
+
+  function updateParam(key: string, value: string) {
+    const next = new URLSearchParams(searchParams);
+    if (!value || value === 'all') next.delete(key);
+    else next.set(key, value);
+    setSearchParams(next, { replace: true });
+  }
+
+  function chooseSort(value: string) {
+    if (!isHerdSort(value)) return;
+    try { localStorage.setItem(sortPreferenceKey, value); }
+    catch { /* The URL still preserves the choice. */ }
+    updateParam('sort', value);
+  }
+
+  function rememberHerdScroll() {
+    try { sessionStorage.setItem(scrollKey, String(window.scrollY)); }
+    catch { /* Navigation still works without session storage. */ }
+  }
   const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
   const defaultSpecies: Species = settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit';
   const terms = getSpeciesTerms(settings?.speciesMode);
@@ -74,10 +165,10 @@ export function RabbitsPage() {
   });
 
   async function load() {
+    const generation = ++requestSequence.current;
     setLoading(true);
     try {
       const qs = new URLSearchParams();
-      if (q) qs.set('q', q);
       if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
       if (status !== 'all') qs.set('status', status);
@@ -90,17 +181,31 @@ export function RabbitsPage() {
           sent: [],
         })),
       ]);
+      if (generation !== requestSequence.current) return;
       setRabbits(list);
       setAllBreeders(full);
       setTransfers(xfr);
     } finally {
-      setLoading(false);
+      if (generation === requestSequence.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    load();
+    void load().catch(() => { /* A later filter change can retry the list. */ });
+    return () => { requestSequence.current++; };
   }, [speciesFilter, sex, status, includeExternal]);
+
+  useEffect(() => {
+    if (loading || navigationType !== 'POP' || restoredHistoryKey.current === scrollKey) return;
+    const frame = requestAnimationFrame(() => {
+      restoredHistoryKey.current = scrollKey;
+      try {
+        const raw = sessionStorage.getItem(scrollKey);
+        if (raw !== null && Number.isFinite(Number(raw))) window.scrollTo(0, Number(raw));
+      } catch { /* Storage may be disabled. */ }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [loading, navigationType, scrollKey]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -156,7 +261,7 @@ export function RabbitsPage() {
     if (!saved) return;
 
     setShowNew(false);
-    setSearchParams({});
+    if (searchParams.has('new')) updateParam('new', '');
     setForm((f) => ({
       ...f,
       name: '',
@@ -197,14 +302,17 @@ export function RabbitsPage() {
     setTimeout(() => setCopiedTransferId(null), 2000);
   }
 
-  const bucks = allBreeders.filter((r) => r.sex === 'buck');
-  const does = allBreeders.filter((r) => r.sex === 'doe');
+  const eligibleParents = allBreeders.filter((r) => (r.species || 'rabbit') === form.species);
+  const bucks = eligibleParents.filter((r) => r.sex === 'buck');
+  const does = eligibleParents.filter((r) => r.sex === 'doe');
 
   function openAddModal(species: Species) {
     setGenotypeError('');
     setForm((f) => ({
       ...f,
       species,
+      sireId: f.species === species ? f.sireId : '',
+      damId: f.species === species ? f.damId : '',
       breed: species === 'cavy' ? 'American' : 'Holland Lop',
       variety: '',
       genotype: '',
@@ -214,7 +322,7 @@ export function RabbitsPage() {
 
   const filtered = rabbits.filter((r) => {
     if (!q.trim()) return true;
-    const term = q.toLowerCase();
+    const term = q.trim().toLowerCase();
     return (
       r.name.toLowerCase().includes(term) ||
       r.prefix.toLowerCase().includes(term) ||
@@ -223,7 +331,7 @@ export function RabbitsPage() {
       r.variety.toLowerCase().includes(term) ||
       r.cage.toLowerCase().includes(term)
     );
-  });
+  }).sort((a, b) => compareHerd(a, b, sort));
 
   const filteredRabbits = filtered.filter((r) => (r.species || 'rabbit') === 'rabbit');
   const filteredCavies = filtered.filter((r) => r.species === 'cavy');
@@ -252,6 +360,7 @@ export function RabbitsPage() {
       )}
       <Link
       to={`/rabbits/${r.id}`}
+      onClick={rememberHerdScroll}
       className={`group flex-1 self-stretch min-w-0 bg-white rounded-2xl border hover:shadow-md transition p-3.5 sm:p-4 flex gap-3 ${
         r.species === 'cavy'
           ? 'border-amber-200/80 hover:border-amber-600'
@@ -635,15 +744,16 @@ export function RabbitsPage() {
           <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => updateParam('q', e.target.value)}
             placeholder="Search name, tattoo, breed, variety, cage..."
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
           />
         </div>
-        {(settings?.speciesMode === 'both' || rabbits.some((r) => r.species === 'cavy')) && (
+        {(settings?.speciesMode === 'both' || speciesFilter !== 'all' || allBreeders.some((r) => r.species === 'cavy')) && (
           <select
+            aria-label="Filter by species"
             value={speciesFilter}
-            onChange={(e) => setSpeciesFilter(e.target.value as 'all' | Species)}
+            onChange={(e) => updateParam('species', e.target.value)}
             className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white font-medium"
           >
             <option value="all">All Species</option>
@@ -652,8 +762,9 @@ export function RabbitsPage() {
           </select>
         )}
         <select
+          aria-label="Filter by sex"
           value={sex}
-          onChange={(e) => setSex(e.target.value)}
+          onChange={(e) => updateParam('sex', e.target.value)}
           className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white"
         >
           <option value="all">All Sexes</option>
@@ -661,8 +772,9 @@ export function RabbitsPage() {
           <option value="doe">{terms.femaleLabel}s (Female)</option>
         </select>
         <select
+          aria-label="Filter by status"
           value={status}
-          onChange={(e) => setStatus(e.target.value)}
+          onChange={(e) => updateParam('status', e.target.value)}
           className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white"
         >
           <option value="all">All Statuses</option>
@@ -673,11 +785,21 @@ export function RabbitsPage() {
           <option value="butchered">Butchered</option>
           <option value="archived">Archived</option>
         </select>
+        <label className="flex items-center gap-2 text-xs font-medium text-stone-600">
+          Sort by
+          <select value={sort} onChange={(e) => chooseSort(e.target.value)}
+            className="max-w-full min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm bg-white">
+            <option value="name">Name</option>
+            <option value="tattoo">Tattoo</option>
+            <option value="age">Age (oldest first)</option>
+            <option value="cage">Cage</option>
+          </select>
+        </label>
         <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-600 cursor-pointer">
           <input
             type="checkbox"
             checked={includeExternal}
-            onChange={(e) => setIncludeExternal(e.target.checked)}
+            onChange={(e) => updateParam('includeExternal', e.target.checked ? 'true' : '')}
             className="accent-[#1B4332]"
           />
           Show pedigree-only ancestors
@@ -712,7 +834,7 @@ export function RabbitsPage() {
                 Add New {form.species === 'cavy' ? 'Cavy (Guinea Pig)' : 'Rabbit'}
               </h2>
               <button
-                onClick={() => { setShowNew(false); setSearchParams({}); }}
+                onClick={() => { setShowNew(false); if (searchParams.has('new')) updateParam('new', ''); }}
                 className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -732,6 +854,8 @@ export function RabbitsPage() {
                       setForm((f) => ({
                         ...f,
                         species: sp.id as Species,
+                        sireId: f.species === sp.id ? f.sireId : '',
+                        damId: f.species === sp.id ? f.damId : '',
                         breed:
                           sp.id === 'cavy' && ARBA_BREEDS.includes(f.breed) && !ARBA_CAVY_BREEDS.includes(f.breed)
                             ? sp.defaultBreed
@@ -889,36 +1013,10 @@ export function RabbitsPage() {
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Sire (Father)</label>
-                  <select
-                    value={form.sireId}
-                    onChange={(e) => setForm({ ...form, sireId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">— Unknown / Add later on pedigree —</option>
-                    {bucks.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.prefix ? `${b.prefix} ` : ''}{b.name} {b.tattoo ? `(${b.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Dam (Mother)</label>
-                  <select
-                    value={form.damId}
-                    onChange={(e) => setForm({ ...form, damId: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
-                  >
-                    <option value="">— Unknown / Add later on pedigree —</option>
-                    {does.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.prefix ? `${d.prefix} ` : ''}{d.name} {d.tattoo ? `(${d.tattoo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <ParentChoice key={`sire-${form.species}`} label="Sire (Father)" value={form.sireId}
+                  choices={bucks} onChange={(sireId) => setForm((f) => ({ ...f, sireId }))} />
+                <ParentChoice key={`dam-${form.species}`} label="Dam (Mother)" value={form.damId}
+                  choices={does} onChange={(damId) => setForm((f) => ({ ...f, damId }))} />
               </div>
 
               <div>
@@ -945,7 +1043,7 @@ export function RabbitsPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => { setShowNew(false); setSearchParams({}); }}
+                  onClick={() => { setShowNew(false); if (searchParams.has('new')) updateParam('new', ''); }}
                   className="px-4 py-2 rounded-xl border border-stone-300 text-sm font-medium cursor-pointer"
                 >
                   Cancel
