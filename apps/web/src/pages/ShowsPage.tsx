@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   Compass,
   ExternalLink,
   Lock,
@@ -39,6 +40,8 @@ import {
   type UpcomingShowType,
 } from '@rabbittree/shared';
 import { ApiError, apiFetch, apiUrl } from '../lib/api';
+import { exportFile } from '../lib/fileExport';
+import { showEntryCsv } from '../lib/showEntryCsv';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 
@@ -75,6 +78,11 @@ const DISTANCE_OPTIONS = [
 type EntryDraft = { entryClass: string; notes: string };
 type EntryWriteState = { kind: 'saving' | 'saved' | 'error' };
 
+function hasEntryChanges(entry: ShowEntryItem, draft?: EntryDraft) {
+  return Boolean(draft && (draft.entryClass !== entry.entryClass || draft.notes !== entry.notes));
+}
+
+
 export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { user, settings } = useAuth();
   const [tab, setTab] = useState<'upcoming' | 'entries' | 'results'>('upcoming');
@@ -85,6 +93,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const entryListRequest = useRef(0);
   const [selectedEntryShowId, setSelectedEntryShowId] = useState<string>('');
   const [entrySearch, setEntrySearch] = useState('');
+  const exportLock = useRef(false);
+  const [exporting, setExporting] = useState(false);
+  const [entryExportResult, setEntryExportResult] = useState<{ showId: string; error: boolean; text: string } | null>(null);
   const [entryDrafts, setEntryDrafts] = useState<Record<string, EntryDraft>>({});
   const [entryWrites, setEntryWrites] = useState<Record<string, EntryWriteState>>({});
   const pendingEntryWrites = useRef(new Map<string, AbortController>());
@@ -484,6 +495,32 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
       if (!request.signal.aborted) setEntryWrites((previous) => ({ ...previous, [entry.id]: { kind: 'error' } }));
     } finally {
       if (pendingEntryWrites.current.get(entry.id) === request) pendingEntryWrites.current.delete(entry.id);
+    }
+  }
+
+  function hasUnconfirmedEntries(showId: string, includePendingRef = false) {
+    return myEntries.some((entry) => entry.showId === showId && (
+      entryWrites[entry.id]?.kind === 'saving' || (includePendingRef && pendingEntryWrites.current.has(entry.id)) || hasEntryChanges(entry, entryDrafts[entry.id])
+    ));
+  }
+
+  async function exportShowEntries(show: UpcomingShow) {
+    if (entryListState !== 'ready' || exportLock.current || hasUnconfirmedEntries(show.id, true)) return;
+    exportLock.current = true;
+    setExporting(true);
+    setEntryExportResult(null);
+    try {
+      const slug = show.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'show';
+      const csv = showEntryCsv(myEntries, show.id, settings?.weightUnit);
+      const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' });
+      const outcome = await exportFile(blob, `rabbittree-${slug}-${show.startDate}-entries.csv`);
+      setEntryExportResult({ showId: show.id, error: false, text: outcome === 'canceled' ? 'Export canceled.' :
+        outcome === 'shared' ? 'Show entries shared through your device.' : 'Show entry CSV download started.' });
+    } catch (error) {
+      setEntryExportResult({ showId: show.id, error: true, text: error instanceof Error ? error.message : 'Could not export the show entries. Try again.' });
+    } finally {
+      exportLock.current = false;
+      setExporting(false);
     }
   }
 
@@ -1122,7 +1159,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
               {(() => {
                 const activeShow = upcomingShows.find((s) => s.id === selectedEntryShowId);
                 const showEntries = myEntries.filter((e) => e.showId === selectedEntryShowId);
+                const unconfirmedEntries = hasUnconfirmedEntries(selectedEntryShowId);
                 return activeShow && entryListState === 'ready' ? (
+                  <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => printShowEntryList(activeShow, showEntries)}
@@ -1130,10 +1169,20 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                   >
                     <Printer className="w-4 h-4" /> Print Show List ({showEntries.length})
                   </button>
+                  <button type="button" className="workspace-button" disabled={exporting || !showEntries.length || unconfirmedEntries}
+                    aria-describedby={unconfirmedEntries ? 'entry-export-save-hint' : undefined}
+                    onClick={() => void exportShowEntries(activeShow)}>
+                    <Download aria-hidden="true" className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Show Entries CSV'}
+                  </button>
+                  {unconfirmedEntries && <p id="entry-export-save-hint" className="basis-full text-xs text-stone-600">
+                    Save this show’s entry changes before exporting the CSV.
+                  </p>}
+                  </div>
                 ) : null;
               })()}
             </div>
 
+            {entryExportResult?.showId === selectedEntryShowId && <p role={entryExportResult.error ? 'alert' : 'status'} className="text-sm text-stone-700">{entryExportResult.text}</p>}
             {entryListState === 'loading' && <p role="status" className="text-sm text-stone-600">Loading show entries…</p>}
             {entryListState === 'error' && (
               <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm">
@@ -1223,7 +1272,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                               {showEntries.map((entry) => {
                                 const draft = entryDrafts[entry.id];
                                 const rowState = entryWrites[entry.id]?.kind;
-                                const changed = Boolean(draft && (draft.entryClass !== entry.entryClass || draft.notes !== entry.notes));
+                                const changed = hasEntryChanges(entry, draft);
                                 return (
                                 <div
                                   key={entry.id}
@@ -1361,9 +1410,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 <Link
                   key={g.rabbitId}
                   to={`/rabbits/${g.rabbitId}`}
-                  className="bg-white rounded-2xl border border-[#E5E2D8] hover:border-[#1B4332] p-4 flex items-center justify-between"
+                  className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E2D8] bg-white p-4 hover:border-[#1B4332]"
                 >
-                  <div>
+                  <div className="min-w-0 flex-1 basis-32 [overflow-wrap:anywhere]">
                     <div className="font-bold text-sm text-[#1C241E]">{g.rabbitName}</div>
                     <div className="text-xs text-stone-500 mt-0.5">
                       {g.legs} Leg{g.legs > 1 ? 's' : ''} • {g.seniorLegs} Senior • {g.uniqueJudges} Judge{g.uniqueJudges > 1 ? 's' : ''}
@@ -1384,7 +1433,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
           )}
 
           <div className="grid lg:grid-cols-3 gap-6">
-            <form onSubmit={handleSubmitResult} aria-label="Show result" aria-busy={resultSaving} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+            <form onSubmit={handleSubmitResult} aria-label="Show result" aria-busy={resultSaving} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit min-w-0">
               {resultNotice && <p role={resultNotice.error ? 'alert' : 'status'} className="text-sm">{resultNotice.message}</p>}
               <fieldset disabled={resultSaving} className="min-w-0 space-y-3">
               <div className="flex items-center justify-between">
@@ -1401,7 +1450,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 required
                 value={form.rabbitId}
                 onChange={(e) => setForm({ ...form, rabbitId: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
+                className="w-full min-w-0 max-w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
               >
                 {rabbits.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -1501,13 +1550,13 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
               </fieldset>
             </form>
 
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+            <div className="min-w-0 lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
               {data.records.length === 0 ? (
                 <div className="p-10 text-center text-stone-500 text-sm">No show records logged yet.</div>
               ) : (
                 data.records.map((s) => (
-                  <div key={s.id} className="p-4 flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
+                  <div key={s.id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+                    <div className="min-w-0 flex-1 basis-32 space-y-1 [overflow-wrap:anywhere]">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-sm text-[#1C241E]">{s.showName}</span>
                         <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#EDF6F0] text-[#1B4332]">
