@@ -1,6 +1,6 @@
 import { publicShowPath } from '../lib/publicShow';
 import { localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -77,6 +77,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   // Private per-show entry lists state
   const [myEntries, setMyEntries] = useState<ShowEntryItem[]>([]);
+  const [entryListState, setEntryListState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const entryListRequest = useRef(0);
   const [selectedEntryShowId, setSelectedEntryShowId] = useState<string>('');
   const [entrySearch, setEntrySearch] = useState('');
 
@@ -162,11 +164,15 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   }
 
   async function loadMyEntries() {
+    const generation = ++entryListRequest.current;
+    setEntryListState('loading');
     try {
-      const list = await apiFetch<ShowEntryItem[]>('/shows/entries');
+      const list = await apiFetch<ShowEntryItem[]>('/shows/entries', { offlineCache: false });
+      if (generation !== entryListRequest.current) return;
       setMyEntries(list);
+      setEntryListState('ready');
     } catch {
-      setMyEntries([]);
+      if (generation === entryListRequest.current) setEntryListState('error');
     }
   }
 
@@ -194,7 +200,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   useEffect(() => {
     loadResults();
-    loadMyEntries();
+    void loadMyEntries();
+    return () => { entryListRequest.current++; };
   }, []);
 
   useEffect(() => {
@@ -412,6 +419,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   }
 
   async function toggleRabbitForShow(showId: string, rabbitId: string) {
+    if (entryListState !== 'ready') return;
     const existing = myEntries.find((e) => e.showId === showId && e.rabbitId === rabbitId);
     if (existing) {
       await apiFetch(`/shows/entries/${existing.id}`, { method: 'DELETE' });
@@ -608,7 +616,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
             tab === 'entries' ? 'bg-[#1B4332] text-white' : 'text-stone-600 hover:bg-stone-100'
           }`}
         >
-          <Lock className="w-3.5 h-3.5" /> My Show Entries ({myEntries.length})
+          <Lock className="w-3.5 h-3.5" /> My Show Entries{entryListState === 'ready' ? ` (${myEntries.length})` : ''}
         </button>
         <button
           onClick={() => setTab('results')}
@@ -1050,7 +1058,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
               {(() => {
                 const activeShow = upcomingShows.find((s) => s.id === selectedEntryShowId);
                 const showEntries = myEntries.filter((e) => e.showId === selectedEntryShowId);
-                return activeShow ? (
+                return activeShow && entryListState === 'ready' ? (
                   <button
                     type="button"
                     onClick={() => printShowEntryList(activeShow, showEntries)}
@@ -1062,6 +1070,16 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
               })()}
             </div>
 
+            {entryListState === 'loading' && <p role="status" className="text-sm text-stone-600">Loading show entries…</p>}
+            {entryListState === 'error' && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm">
+                <p role="alert" className="text-red-800">Could not load show entries.{myEntries.length > 0 ? ' Showing the last successfully loaded entries.' : ''}</p>
+                <button type="button" className="workspace-button mt-2" onClick={() => void loadMyEntries()}>Retry show entries</button>
+              </div>
+            )}
+            {entryListState === 'ready' && myEntries.length === 0 && (
+              <p className="text-sm text-stone-600">No show entries yet.</p>
+            )}
             {upcomingShows.length === 0 ? (
               <div className="p-8 text-center text-sm text-stone-500 bg-stone-50 rounded-xl">
                 No upcoming shows posted yet. Post a show or RSVP to an upcoming show first.
@@ -1091,7 +1109,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                           <div className="flex items-start justify-between gap-2">
                             <div className="font-bold text-xs text-[#1C241E] leading-snug">{sh.title}</div>
                             <span className="px-2 py-0.5 rounded-full bg-[#1B4332] text-white text-[10px] font-bold shrink-0">
-                              {count}
+                              {entryListState === 'ready' ? count : '—'}
                             </span>
                           </div>
                           <div className="text-[11px] text-stone-500 mt-1">
@@ -1129,14 +1147,14 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
                             <div className="text-xs font-bold text-[#1C241E]">
-                              Entered for {activeShow.title} ({showEntries.length})
+                              Entered for {activeShow.title}{entryListState === 'ready' ? ` (${showEntries.length})` : ''}
                             </div>
                           </div>
-                          {showEntries.length === 0 ? (
+                          {showEntries.length === 0 ? (entryListState === 'ready' ? (
                             <div className="p-4 rounded-xl bg-stone-50 border border-dashed border-stone-200 text-xs text-stone-500">
                               No rabbits or guinea pigs selected for this show yet. Check animals from your herd below to add them.
                             </div>
-                          ) : (
+                          ) : null) : (
                             <div className="space-y-2">
                               {showEntries.map((entry) => (
                                 <div
@@ -1160,7 +1178,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <select
                                       value={entry.entryClass}
-                                      onChange={(e) => updateShowEntryField(entry.id, { entryClass: e.target.value })}
+                                      disabled={entryListState !== 'ready'}
+                                    onChange={(e) => updateShowEntryField(entry.id, { entryClass: e.target.value })}
                                       className="px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
                                     >
                                       <option value="">Class...</option>
@@ -1178,12 +1197,14 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                     <input
                                       placeholder="Note (e.g. Open + Youth)"
                                       value={entry.notes}
-                                      onChange={(e) => updateShowEntryField(entry.id, { notes: e.target.value })}
+                                      disabled={entryListState !== 'ready'}
+                                    onChange={(e) => updateShowEntryField(entry.id, { notes: e.target.value })}
                                       className="w-36 px-2 py-1 rounded-lg border border-stone-300 text-[11px] bg-white"
                                     />
                                     <button
                                       type="button"
-                                      onClick={() => toggleRabbitForShow(activeShow.id, entry.rabbitId)}
+                                      disabled={entryListState !== 'ready'}
+                                    onClick={() => toggleRabbitForShow(activeShow.id, entry.rabbitId)}
                                       className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
                                       title="Remove from show list"
                                     >
@@ -1224,6 +1245,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                                   <input
                                     type="checkbox"
                                     checked={checked}
+                                    disabled={entryListState !== 'ready'}
                                     onChange={() => toggleRabbitForShow(activeShow.id, r.id)}
                                     className="accent-[#1B4332]"
                                   />
