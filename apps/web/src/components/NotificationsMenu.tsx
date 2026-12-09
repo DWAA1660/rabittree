@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -16,6 +16,11 @@ import { useAuth } from '../context/AuthContext';
 import { apiFetch, apiUrl } from '../lib/api';
 
 const REFRESH_EVENT = 'rabbittree:notifications-refresh';
+const KINDS = [
+  ['all', 'All types'], ['message', 'Messages'], ['inquiry', 'Inquiries'],
+  ['transfer', 'Transfers'], ['reservation', 'Route events'],
+] as const;
+type NotificationKindFilter = (typeof KINDS)[number][0];
 
 export function triggerNotificationsRefresh(): void {
   window.dispatchEvent(new CustomEvent(REFRESH_EVENT));
@@ -51,6 +56,15 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     reservationPendingCount: 0,
     items: [],
   });
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [lastRefresh, setLastRefresh] = useState<number | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const typeFilterId = useId();
+  const [kindFilter, setKindFilter] = useState<NotificationKindFilter>('all');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const filtered = kindFilter !== 'all' || unreadOnly;
+  const shown = data.items.filter((item) =>
+    (kindFilter === 'all' || item.kind === kindFilter) && (!unreadOnly || item.unread));
   const [markingAll, setMarkingAll] = useState(false);
   const [markAllError, setMarkAllError] = useState('');
   const pendingMarkAll = useRef<{ readThrough: string; acknowledged: boolean } | null>(null);
@@ -64,9 +78,19 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
   const feedRef = useRef<ReturnType<typeof createNotificationRefresh<NotificationsPayload>> | null>(null);
   if (!feedRef.current) {
     feedRef.current = createNotificationRefresh(
-      (signal) => apiFetch<NotificationsPayload>('/notifications', { signal, cache: 'no-store', offlineCache: false }),
+      async (signal) => {
+        try {
+          const res = await apiFetch<NotificationsPayload>('/notifications', { signal, cache: 'no-store', offlineCache: false });
+          if (!res || !Array.isArray(res.items) || !Number.isFinite(res.unreadCount)) throw new Error('Invalid notification snapshot');
+          return res;
+        } catch (error) {
+          if (!signal.aborted) setRefreshFailed(true);
+          throw error;
+        }
+      },
       (res) => {
-        if (!res || !Array.isArray(res.items) || !Number.isFinite(res.unreadCount)) throw new Error('Invalid notification snapshot');
+        setLastRefresh(Date.now());
+        setRefreshFailed(false);
         notePollSuccess.current?.();
         setData(res);
         onCounts.current.onCountChange?.(res.unreadCount);
@@ -90,6 +114,7 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
     });
     notePollSuccess.current = poll.noteSuccess;
     function updatePolling() {
+      setOnline(navigator.onLine);
       if (!canPoll()) {
         poll.pause();
         feed.cancel();
@@ -141,7 +166,10 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
       }
     }
     function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        containerRef.current?.querySelector('button')?.focus();
+      }
     }
     if (open) {
       document.addEventListener('mousedown', handleOutside);
@@ -277,14 +305,45 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
                 onClick={() => void handleMarkAllRead(data.readThrough)}
                 className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1B4332] hover:underline cursor-pointer disabled:opacity-50"
               >
-                <CheckCheck className="w-3.5 h-3.5" /> {markingAll ? 'Updating…' : markAllError ? 'Retry' : 'Mark all read'}
+                <CheckCheck className="w-3.5 h-3.5" /> {markingAll ? 'Updating…' : markAllError ? 'Retry mark all read' : 'Mark all read'}
               </button>
             )}
           </div>
 
           {markAllError && <p role="alert" className="px-4 py-2 text-xs text-rose-800">{markAllError}</p>}
-          <div className="max-h-[65vh] overflow-y-auto divide-y divide-stone-100">
-            {data.items.length === 0 ? (
+          {(!online || refreshFailed) && (
+            <div className="px-4 py-2 text-xs text-stone-700">
+              <p role="status">{!online ? 'You’re offline. Notifications will refresh when you reconnect.'
+                : 'Could not refresh notifications.'}{lastRefresh !== null && <> Last updated at <time dateTime={new Date(lastRefresh).toISOString()}>{new Date(lastRefresh).toLocaleTimeString()}</time>.</>}</p>
+              {online && !markAllError && <button type="button" onClick={fetchNotifications} className="mt-1 font-semibold underline">Retry notifications</button>}
+            </div>
+          )}
+          {lastRefresh !== null && (
+            <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 border-y border-stone-200 text-xs">
+              <legend className="sr-only">Filter notification history</legend>
+              <div className="flex items-center gap-1">
+                <label htmlFor={typeFilterId}>Type</label>
+                <select id={typeFilterId} value={kindFilter} onChange={(e) => setKindFilter(e.target.value as NotificationKindFilter)}
+                  className="rounded border border-stone-300 px-1 py-1">
+                  {KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </div>
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} /> Unread only
+              </label>
+              <button type="button" aria-disabled={!filtered} onClick={() => { setKindFilter('all'); setUnreadOnly(false); }}
+                className="font-semibold underline aria-disabled:text-stone-500">Clear filters</button>
+              {filtered && <span role="status" className="w-full">{shown.length} of {data.items.length} loaded notifications · {shown.filter((item) => item.unread).length} unread shown</span>}
+            </fieldset>
+          )}
+          <div className="max-h-[50vh] overflow-y-auto divide-y divide-stone-100">
+            {lastRefresh === null ? (
+              online && !refreshFailed && <p role="status" className="p-4 text-xs text-stone-700">Loading notifications…</p>
+            ) : shown.length === 0 && filtered ? (
+              <p className="p-4 text-xs text-stone-700">No loaded notifications match these filters.</p>
+            ) : shown.length === 0 && (!online || refreshFailed) ? (
+              <p className="p-4 text-xs text-stone-700">No notifications in the last update.</p>
+            ) : shown.length === 0 ? (
               <div className="p-8 text-center space-y-1.5">
                 <Bell className="w-8 h-8 text-stone-300 mx-auto" />
                 <p className="text-xs font-semibold text-stone-600">You&apos;re all caught up!</p>
@@ -293,7 +352,7 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
                 </p>
               </div>
             ) : (
-              data.items.map((item) => (
+              shown.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -307,7 +366,7 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-xs text-[#1C241E] truncate flex items-center gap-1.5">
                         {item.unread && <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />}
-                        <span className="truncate">{item.title}</span>
+                        <span className="truncate">{item.title}</span>{item.unread && <span className="sr-only">Unread</span>}
                       </span>
                       <span className="text-[10px] text-stone-400 shrink-0">{timeAgo(item.createdAt)}</span>
                     </div>

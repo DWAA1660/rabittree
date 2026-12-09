@@ -441,6 +441,20 @@ export function createSettingsRouter(db: DB): Router {
     res.json(mapSettings(updated));
   });
 
+  // Removing a profile image detaches the current setting; don't remove a file
+  // that may still be referenced by history or a backup.
+  for (const [kind, column] of [['avatar', 'avatar_url'], ['cover', 'cover_url']] as const) {
+    router.delete(`/settings/${kind}`, (req: AuthRequest, res) => {
+      const result = db.prepare(`UPDATE rabbitry_settings SET ${column} = NULL, updated_at = ? WHERE user_id = ?`)
+        .run(new Date().toISOString(), req.userId);
+      if (!result.changes) {
+        res.status(404).json({ error: 'Settings not found' });
+        return;
+      }
+      res.json(mapSettings(db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId)));
+    });
+  }
+
   router.get('/settings', (req: AuthRequest, res) => {
     const row = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);
     if (!row) {
@@ -448,6 +462,25 @@ export function createSettingsRouter(db: DB): Router {
       return;
     }
     res.json(mapSettings(row));
+  });
+
+  router.post('/settings/calendar-feed/rotate', (req: AuthRequest, res) => {
+    res.set('Cache-Control', 'no-store');
+    const expected = req.body?.expectedToken;
+    if (typeof expected !== 'string' || !expected || expected.length > 128) {
+      res.status(400).json({ error: 'Review the current calendar link before rotating it.' });
+      return;
+    }
+    const calendarToken = newToken();
+    const result = db.prepare(`
+      UPDATE rabbitry_settings SET calendar_token = ?, updated_at = ?
+      WHERE user_id = ? AND calendar_token = ?
+    `).run(calendarToken, new Date().toISOString(), req.userId, expected);
+    if (result.changes !== 1) {
+      res.status(409).json({ error: 'The calendar link changed. Refresh it before rotating again.' });
+      return;
+    }
+    res.json({ calendarToken });
   });
 
   router.put('/settings/start-view', (req: AuthRequest, res) => {
