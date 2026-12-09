@@ -19,8 +19,8 @@ test('dashboard statistics open the exact filtered list and let users clear it',
   await make('/rabbits', { name: 'Metric junior animal', status: 'junior' });
   await make('/rabbits', { name: 'Metric sold animal', status: 'sold' });
   await make('/rabbits', { name: 'Metric external animal', status: 'active', origin: 'external' });
-  await make('/litters', { code: 'METRIC-BRED', bredDate: '2020-01-01' });
-  const { litter: archived } = await make('/litters', { code: 'METRIC-ARCHIVED', bredDate: '2020-01-01' });
+  await make('/litters', { code: 'METRIC-BRED', bredDate: '2090-01-01' });
+  const { litter: archived } = await make('/litters', { code: 'METRIC-ARCHIVED', bredDate: '2090-01-01' });
   expect((await request.put('/api/v1/litters/' + archived.id, { headers, data: { status: 'archived' } })).ok()).toBeTruthy();
   await make('/tasks', { title: 'Metric overdue task', dueDate: '2020-01-01' });
   await make('/tasks', { title: 'Metric future task', dueDate: '2090-01-01' });
@@ -51,6 +51,7 @@ test('dashboard statistics open the exact filtered list and let users clear it',
   const litters = stats.getByRole('link', { name: /^Active litters/ });
   await expect(litters.locator('.overview-stat-value')).toHaveText('1');
   await litters.click();
+  await expect(page.getByRole('button', { name: 'Clear dashboard litters filter' })).toBeVisible();
   await expect(page.getByText('METRIC-BRED', { exact: true })).toBeVisible();
   await expect(page.getByText('METRIC-ARCHIVED', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear dashboard litters filter' }).click();
