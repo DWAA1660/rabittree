@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -59,6 +59,7 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
   const [online, setOnline] = useState(() => navigator.onLine);
   const [lastRefresh, setLastRefresh] = useState<number | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const typeFilterId = useId();
   const [kindFilter, setKindFilter] = useState<NotificationKindFilter>('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const filtered = kindFilter !== 'all' || unreadOnly;
@@ -320,13 +321,13 @@ function AccountNotificationsMenu({ onCountChange, onCountsChange }: Notificatio
           {lastRefresh !== null && (
             <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 border-y border-stone-200 text-xs">
               <legend className="sr-only">Filter notification history</legend>
-              <label className="flex items-center gap-1">
-                Type
-                <select value={kindFilter} onChange={(e) => setKindFilter(e.target.value as NotificationKindFilter)}
+              <div className="flex items-center gap-1">
+                <label htmlFor={typeFilterId}>Type</label>
+                <select id={typeFilterId} value={kindFilter} onChange={(e) => setKindFilter(e.target.value as NotificationKindFilter)}
                   className="rounded border border-stone-300 px-1 py-1">
                   {KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
-              </label>
+              </div>
               <label className="flex items-center gap-1">
                 <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} /> Unread only
               </label>
