@@ -22,32 +22,62 @@ interface PublicPedigreePayload {
   } | null;
 }
 
+type PrivatePedigreeInfo = { rabbitName?: string; rabbitry?: { name: string; slug: string } | null };
+type PedigreeResult =
+  | { kind: 'ready'; data: PublicPedigreePayload }
+  | { kind: 'private'; info: PrivatePedigreeInfo }
+  | { kind: 'not-found' | 'unavailable' };
+
 export function PublicPedigreePage() {
   const { shareToken } = useParams();
-  const [data, setData] = useState<PublicPedigreePayload | null>(null);
+  return <PublicPedigreeContent key={shareToken} shareToken={shareToken} />;
+}
+
+function PublicPedigreeContent({ shareToken }: { shareToken?: string }) {
   const [generations, setGenerations] = useState(4);
-  const [privateInfo, setPrivateInfo] = useState<{ rabbitName?: string; rabbitry?: { name: string; slug: string } | null } | null>(null);
-  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [completed, setCompleted] = useState<{ generations: number; attempt: number; result: PedigreeResult } | null>(null);
 
   useEffect(() => {
     if (!shareToken) return;
+    const request = new AbortController();
+    function finish(result: PedigreeResult) {
+      if (!request.signal.aborted) setCompleted({ generations, attempt, result });
+    }
+
     const token = getToken();
-    fetch(apiUrl(`/api/v1/public/pedigree/${shareToken}?generations=${generations}`), {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then(async (res) => {
-        const json = await res.json();
-        if (res.status === 403 && json.isPrivate) {
-          setPrivateInfo({ rabbitName: json.rabbitName, rabbitry: json.rabbitry });
+    async function load() {
+      try {
+        const response = await fetch(apiUrl(`/api/v1/public/pedigree/${encodeURIComponent(shareToken!)}?generations=${generations}`), {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: request.signal,
+          cache: 'no-store',
+        });
+        if (response.status === 404 || response.status === 410) {
+          finish({ kind: 'not-found' });
           return;
         }
-        if (!res.ok) throw new Error(json.error || 'Not found');
-        setData(json);
-      })
-      .catch((e) => setError(e.message));
-  }, [shareToken, generations]);
+        const payload = await response.json();
+        if (response.status === 403 && payload?.isPrivate === true) {
+          finish({ kind: 'private', info: { rabbitName: payload.rabbitName, rabbitry: payload.rabbitry } });
+        } else if (response.ok && payload?.rabbit && payload?.tree && payload?.analysis) {
+          finish({ kind: 'ready', data: payload });
+        } else {
+          finish({ kind: 'unavailable' });
+        }
+      } catch {
+        finish({ kind: 'unavailable' });
+      }
+    }
+    void load();
+    return () => request.abort();
+  }, [shareToken, generations, attempt]);
 
-  if (privateInfo) {
+  const result: PedigreeResult | null = !shareToken ? { kind: 'not-found' }
+    : completed?.generations === generations && completed.attempt === attempt ? completed.result : null;
+
+  if (result?.kind === 'private') {
+    const privateInfo = result.info;
     return (
       <div className="min-h-screen bg-[#F6F5F0] flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl border border-[#E5E2D8] max-w-md w-full p-8 text-center space-y-4 shadow-xs">
@@ -71,11 +101,29 @@ export function PublicPedigreePage() {
     );
   }
 
-  if (error) {
-    return <div className="min-h-screen flex items-center justify-center text-stone-600">{error}</div>;
+  if (result?.kind === 'not-found' || result?.kind === 'unavailable') {
+    const unavailable = result.kind === 'unavailable';
+    return (
+      <div className="min-h-screen bg-[#F6F5F0] flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] max-w-md w-full p-8 text-center space-y-4">
+          <h1 role={unavailable ? 'alert' : undefined} className="text-xl font-bold text-[#1C241E]">
+            {unavailable ? 'Could not load this pedigree' : 'Shared pedigree not found'}
+          </h1>
+          <p className="text-sm text-stone-600">{unavailable
+            ? 'The connection or server may be temporarily unavailable. You can retry without leaving this link.'
+            : 'This link may have been removed or is no longer valid.'}</p>
+          {unavailable && (
+            <button type="button" onClick={() => setAttempt((previous) => previous + 1)} className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-bold">
+              Retry loading pedigree
+            </button>
+          )}
+        </div>
+      </div>
+    );
   }
-  if (!data) {
-    return <div className="min-h-screen flex items-center justify-center text-stone-500">Loading digital pedigree...</div>;
+  const data = result?.kind === 'ready' ? result.data : null;
+  if (!data && completed?.result.kind !== 'ready') {
+    return <div role="status" className="min-h-screen flex items-center justify-center text-stone-500">Loading digital pedigree...</div>;
   }
 
   return (
@@ -90,6 +138,8 @@ export function PublicPedigreePage() {
             {[4, 6, 8].map((g) => (
               <button
                 key={g}
+                type="button"
+                aria-pressed={generations === g}
                 onClick={() => setGenerations(g)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
                   generations === g ? 'bg-[#1B4332] text-white' : 'bg-white border border-stone-300 text-stone-700'
@@ -101,7 +151,7 @@ export function PublicPedigreePage() {
           </div>
         </div>
 
-        <PedigreeCertificate
+        {data ? <PedigreeCertificate
           rabbit={data.rabbit}
           tree={data.tree}
           analysis={data.analysis}
@@ -109,7 +159,7 @@ export function PublicPedigreePage() {
           weightUnit={data.rabbitry?.weightUnit}
           rabbitry={data.rabbitry}
           readOnly
-        />
+        /> : <p role="status" className="text-center text-stone-500">Loading digital pedigree...</p>}
       </div>
     </div>
   );

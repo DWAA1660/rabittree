@@ -1,6 +1,6 @@
 import { publicUrl } from '../lib/publicUrl';
 import { RouteItinerary } from '../components/RouteItinerary';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -29,7 +29,7 @@ import {
   type RouteAvailableRabbit,
   type Species,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
 const ROUTE_TYPE_LABELS: Record<PublicRouteDetail['route']['routeType'], string> = {
@@ -40,10 +40,15 @@ const ROUTE_TYPE_LABELS: Record<PublicRouteDetail['route']['routeType'], string>
 
 export function PublicRoutePage({ standalone = false }: { standalone?: boolean }) {
   const { id } = useParams<{ id: string }>();
+  return <PublicRouteContent key={id} id={id} standalone={standalone} />;
+}
+
+function PublicRouteContent({ id, standalone }: { id?: string; standalone: boolean }) {
   const { user } = useAuth();
   const [data, setData] = useState<PublicRouteDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<'not-found' | 'unavailable' | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Filters
@@ -55,9 +60,16 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
   const [q, setQ] = useState('');
 
   async function load() {
-    if (!id) return;
+    if (!id) {
+      setLoading(false);
+      setError('not-found');
+      return;
+    }
+    activeRequest.current?.abort();
+    const request = new AbortController();
+    activeRequest.current = request;
     setLoading(true);
-    setError('');
+    setError(null);
     try {
       const qs = new URLSearchParams();
       if (pickupStopIndex !== '') qs.set('pickupStopIndex', pickupStopIndex);
@@ -67,18 +79,29 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
       if (maxPrice && Number(maxPrice) > 0) qs.set('maxPriceCents', String(Math.round(Number(maxPrice) * 100)));
       if (q.trim()) qs.set('q', q.trim());
 
-      const res = await apiFetch<PublicRouteDetail>(`/public/routes/${id}?${qs.toString()}`);
-      setData(res);
-    } catch (e: any) {
-      setError(e?.message || 'Delivery route not found');
+      const res = await apiFetch<PublicRouteDetail>(`/public/routes/${encodeURIComponent(id)}?${qs.toString()}`, {
+        signal: request.signal,
+        offlineCache: false,
+        cache: 'no-store',
+      });
+      if (!res?.route) throw new Error('Unrecognized route response');
+      if (activeRequest.current === request && !request.signal.aborted) setData(res);
+    } catch (error) {
+      if (request.signal.aborted || activeRequest.current !== request) return;
+      const gone = error instanceof ApiError && (error.status === 404 || error.status === 410);
+      setError(gone ? 'not-found' : 'unavailable');
       setData(null);
     } finally {
-      setLoading(false);
+      if (activeRequest.current === request && !request.signal.aborted) {
+        activeRequest.current = null;
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    load();
+    void load();
+    return () => activeRequest.current?.abort();
   }, [id, pickupStopIndex, selectedBreed, speciesFilter, sex]);
 
   function copyShareUrl() {
@@ -131,13 +154,26 @@ export function PublicRoutePage({ standalone = false }: { standalone?: boolean }
       </div>
 
       {loading && !data ? (
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
+        <div role="status" className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center text-sm text-stone-500">
           Loading delivery route &amp; available rabbits...
         </div>
       ) : error || !route ? (
         <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center space-y-2">
           <Truck className="w-10 h-10 text-stone-300 mx-auto" />
-          <p className="font-bold text-stone-700">{error || 'Delivery route not found'}</p>
+          {error === 'unavailable' ? (
+            <>
+              <h1 role="alert" className="font-bold text-stone-700">Could not load this delivery route</h1>
+              <p className="text-sm text-stone-600">The connection or server may be temporarily unavailable. You can retry without leaving this link.</p>
+              <button type="button" onClick={() => void load()} className="inline-flex px-4 py-2 rounded-xl border border-stone-300 text-sm font-bold">
+                Retry loading route
+              </button>
+            </>
+          ) : (
+            <>
+              <h1 className="font-bold text-stone-700">Delivery route not found</h1>
+              <p className="text-sm text-stone-600">The route may have been removed or unpublished.</p>
+            </>
+          )}
           <Link
             to="/marketplace"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold"
