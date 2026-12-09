@@ -223,7 +223,18 @@ export async function iosDedicatedSmoke(appPath, run = command, check, progress 
     // bootstatus completion can precede the first successful foreground launch.
     // Give Settings the same bounded launch budget as the packaged application.
     progress('Simulator boot completed; launching Settings (120s limit)');
-    const settings = await step('system app readiness (Settings)', 120_000, 'launch', udid, 'com.apple.Preferences');
+    const settingsCommand = ['launch', udid, 'com.apple.Preferences'];
+    let settings;
+    try {
+      settings = await step('system app readiness (Settings)', 120_000, ...settingsCommand);
+    } catch (error) {
+      if (!error.cause?.killed) throw error;
+      // The first client may time out during simulator startup. Ask the same
+      // dedicated simulator once more, without forcing an already running app
+      // to terminate. A valid PID is still required from simctl.
+      progress('iOS Simulator Settings launch timed out; retrying once (45s limit)');
+      settings = await step('system app readiness (Settings) retry', 45_000, ...settingsCommand);
+    }
     assert.match(settings, /^com\.apple\.Preferences:\s+[1-9]\d*$/, 'Settings did not report a Simulator process ID.');
     progress('Simulator boot and system app launch confirmed');
     result = check ? await check(udid, appPath) : await iosSmoke(udid, appPath, run, sleep, progress);

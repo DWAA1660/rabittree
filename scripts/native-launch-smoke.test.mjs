@@ -212,21 +212,22 @@ test('CI launches a system app before RabbitTree and deletes only its fresh simu
   assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
 });
 
-test('a system app timeout skips the RabbitTree check and still disposes the fresh simulator', async () => {
+test('two system app timeouts skip the RabbitTree check and still dispose the fresh simulator', async () => {
   const { run, calls } = dedicatedSimulator({
-    ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: Object.assign(new Error('timeout'), { killed: true }),
+    ['xcrun launch ' + freshUdid + ' com.apple.Preferences']: Array.from({ length: 2 }, () => Object.assign(new Error('timeout'), { killed: true })),
     ['xcrun shutdown ' + freshUdid]: new Error('already shut down'),
   });
   const progress = [];
   await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched before readiness'),
-    (message) => progress.push(message)), /system app readiness \(Settings\) failed: command timed out/);
+    (message) => progress.push(message)), /system app readiness \(Settings\) retry failed: command timed out/);
   assert.deepEqual(progress, [
     'Starting dedicated simulator (60s request limit)',
     'Waiting for simulator boot readiness (165s limit)',
     'Simulator boot completed; launching Settings (120s limit)',
+    'iOS Simulator Settings launch timed out; retrying once (45s limit)',
     'Dedicated simulator deleted',
   ]);
-  assert.equal(calls.filter(key => key === 'xcrun launch ' + freshUdid + ' com.apple.Preferences').length, 1);
+  assert.equal(calls.filter(key => key === 'xcrun launch ' + freshUdid + ' com.apple.Preferences').length, 2);
   assert.equal(calls.at(-1), 'xcrun delete ' + freshUdid);
 });
 
@@ -287,4 +288,37 @@ test('iOS does not retry non-timeout inspection errors or invalid inventories', 
   const wrong = mock({ ...ios, [booted]: JSON.stringify({ devices: {} }) });
   await assert.rejects(iosSmoke(uuid, 'App.app', wrong.run, noWait), /Boot the selected iOS Simulator first/);
   assert.deepEqual(wrong.calls, [booted]);
+});
+
+test('Settings timeout requires a positive PID on the one retry before checking RabbitTree', async () => {
+  const key = 'xcrun launch ' + freshUdid + ' com.apple.Preferences';
+  const timeout = Object.assign(new Error('timeout'), { killed: true });
+  const steps = [];
+  const { run, calls } = dedicatedSimulator({ [key]: [timeout, 'com.apple.Preferences: 125'] });
+  const result = await iosDedicatedSmoke('/test/App.app', run, async (udid, path) => {
+    assert.equal(udid, freshUdid);
+    assert.equal(path, '/test/App.app');
+    assert.equal(calls.at(-1), key);
+    assert.equal(calls.filter(call => call === key).length, 2);
+    return { fixture: true };
+  }, message => steps.push(message));
+  assert.deepEqual(result, { fixture: true });
+  assert.ok(steps.indexOf('iOS Simulator Settings launch timed out; retrying once (45s limit)') <
+    steps.indexOf('Simulator boot and system app launch confirmed'));
+  assert.deepEqual(calls.slice(-2), ['xcrun shutdown ' + freshUdid, 'xcrun delete ' + freshUdid]);
+
+  const invalid = dedicatedSimulator({ [key]: [timeout, 'com.apple.Preferences: 0'] });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', invalid.run, () => assert.fail('Missing valid Settings PID')),
+    /Settings did not report a Simulator process ID/);
+  assert.equal(invalid.calls.filter(call => call === key).length, 2);
+  assert.equal(invalid.calls.at(-1), 'xcrun delete ' + freshUdid);
+});
+
+test('a non-timeout Settings failure is not retried', async () => {
+  const key = 'xcrun launch ' + freshUdid + ' com.apple.Preferences';
+  const { run, calls } = dedicatedSimulator({ [key]: Object.assign(new Error('refused'), { code: 2 }) });
+  await assert.rejects(iosDedicatedSmoke('/test/App.app', run, () => assert.fail('RabbitTree launched after failure')),
+    /system app readiness \(Settings\) failed: exit code 2/);
+  assert.equal(calls.filter(call => call === key).length, 1);
+  assert.equal(calls.at(-1), 'xcrun delete ' + freshUdid);
 });
