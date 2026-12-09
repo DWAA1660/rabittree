@@ -78,7 +78,7 @@ jobs:
           - platform: android
             runner: ubuntu-24.04
           - platform: ios
-            runner: macos-15
+            runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
@@ -95,6 +95,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # Capacitor generates the native Gradle project during the build.
+          # Key the cache by the inputs checked out before that generation.
+          cache: gradle
+          cache-dependency-path: |
+            package-lock.json
+            scripts/native-build.sh
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '3'
       - name: Verify runner Android SDK
         if: matrix.platform == 'android'
         shell: bash
@@ -161,23 +169,15 @@ jobs:
       - name: Verify the packaged app launches in iOS Simulator
         if: matrix.platform == 'ios'
         shell: bash
-        timeout-minutes: 7
+        # Allow bounded app operations and both cleanup attempts to finish.
+        timeout-minutes: 15
         run: |
           set -euo pipefail
-          udid="$(xcrun simctl list devices available --json | node -e '
-            const devices = JSON.parse(require("node:fs").readFileSync(0, "utf8")).devices;
-            const match = Object.entries(devices)
-              .filter(([runtime]) => runtime.startsWith("com.apple.CoreSimulator.SimRuntime.iOS-"))
-              .reverse()
-              .flatMap(([, group]) => group)
-              .find((device) => device.isAvailable && device.name.startsWith("iPhone"));
-            if (!match) throw new Error("No iPhone simulator is available on this runner.");
-            process.stdout.write(match.udid);
-          ')"
-          xcrun simctl bootstatus "$udid" -b
           artifact=(native-artifacts/*-simulator.zip)
           test "${#artifact[@]}" = 1 && test -f "${artifact[0]}"
           extracted="$(mktemp -d)"
           trap 'rm -rf "$extracted"' EXIT
           ditto -x -k "${artifact[0]}" "$extracted"
-          node scripts/native-launch-smoke.mjs ios "$udid" "$extracted/App.app" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(uname -m)" = x86_64
+          xcrun lipo "$extracted/App.app/App" -verify_arch x86_64
+          node scripts/native-launch-smoke.mjs ios-ci "$extracted/App.app" | tee -a "$GITHUB_STEP_SUMMARY"

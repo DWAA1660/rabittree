@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -30,7 +30,7 @@ import {
   type SpeciesMode,
   type WeightUnit,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 import { RabbitTreeQrCard } from '../components/RabbitTreeQrCard';
@@ -80,9 +80,65 @@ interface PublicRabbitryPayload {
   }>;
 }
 
+function ProfileDialog({ labelId, onClose, opener, wide, children }: {
+  labelId: string;
+  onClose: () => void;
+  opener: HTMLElement | null;
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-profile-dialog-focus]')?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={labelId}
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onKeyDown={event => {
+        if (event.key !== 'Tab') return;
+        const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), a[href]'
+        )).filter(element => element.getClientRects().length > 0);
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (!first || !last) return;
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }}
+      className={`m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl bg-white p-4 shadow-xl backdrop:bg-black/50 sm:p-6 ${wide ? 'max-w-lg' : 'max-w-md'}`}
+    >
+      <div className="space-y-4">{children}</div>
+    </dialog>
+  );
+}
+
 export function PublicRabbitryPage() {
   const { slug, rtNumber } = useParams();
+  return <PublicRabbitryContent key={rtNumber ? `rt:${rtNumber}` : `r:${slug}`} slug={slug} rtNumber={rtNumber} />;
+}
+
+function PublicRabbitryContent({ slug, rtNumber }: { slug?: string; rtNumber?: string }) {
   const { user } = useAuth();
+  const messageTitleId = useId();
+  const qrTitleId = useId();
+  const messageOpener = useRef<HTMLElement | null>(null);
+  const qrOpener = useRef<HTMLElement | null>(null);
+  const profileMessageButton = useRef<HTMLButtonElement | null>(null);
+
   const [data, setData] = useState<PublicRabbitryPayload | null>(null);
   const [activeTab, setActiveTab] = useState<'sales' | 'posts'>('sales');
   const [routesModalRabbit, setRoutesModalRabbit] = useState<PublicForSaleRabbit | null>(null);
@@ -103,6 +159,21 @@ export function PublicRabbitryPage() {
   const [sendingMsg, setSendingMsg] = useState(false);
   const [msgSentSuccess, setMsgSentSuccess] = useState(false);
   const [msgError, setMsgError] = useState('');
+  const [inquiryReceipt, setInquiryReceipt] = useState<{ listing: string; reply: string; message: string } | null>(null);
+  const [uncertainInquiry, setUncertainInquiry] = useState(false);
+  const sendLock = useRef(false);
+
+  function dismissMessage() {
+    if (sendLock.current) return;
+    setShowMessageModal(false);
+    if (!uncertainInquiry) {
+      setInquiryReceipt(null);
+      setMsgBody('');
+      setGuestName('');
+      setGuestEmail('');
+      setGuestPhone('');
+    }
+  }
 
   useEffect(() => {
     const endpoint = rtNumber
@@ -131,7 +202,14 @@ export function PublicRabbitryPage() {
     setFollowersCount(res.followersCount);
   }
 
-  function openMessageModal(prefill?: string, rabbit?: PublicForSaleRabbit | null) {
+  function openMessageModal(opener: HTMLElement | null, prefill?: string, rabbit?: PublicForSaleRabbit | null) {
+    messageOpener.current = opener;
+    if (sendLock.current) return;
+    if (uncertainInquiry) {
+      setShowMessageModal(true);
+      return;
+    }
+    setInquiryReceipt(null);
     setMsgSentSuccess(false);
     setMsgError('');
     setMsgRabbit(rabbit || null);
@@ -141,11 +219,13 @@ export function PublicRabbitryPage() {
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!data || !msgBody.trim()) return;
+    if (!data || !msgBody.trim() || sendLock.current || uncertainInquiry) return;
+    const guest = !user || user.id === data.rabbitry.userId;
+    sendLock.current = true;
     setSendingMsg(true);
     setMsgError('');
     try {
-      if (user && user.id !== data.rabbitry.userId) {
+      if (!guest) {
         // Signed-in breeder -> instant Direct Message with attached rabbit listing!
         await apiFetch('/community/messages', {
           method: 'POST',
@@ -156,23 +236,40 @@ export function PublicRabbitryPage() {
           }),
         });
       } else {
-        // Guest visitor -> Public Inquiry to breeder's Messages inbox with attached rabbit listing!
-        await apiFetch(`/public/rabbitry/${data.rabbitry.slug}/inquire`, {
-          method: 'POST',
-          body: JSON.stringify({
-            senderName: guestName.trim(),
-            senderEmail: guestEmail.trim(),
-            senderPhone: guestPhone.trim(),
-            rabbitId: msgRabbit?.id || null,
-            body: msgBody.trim(),
-          }),
+        const email = guestEmail.trim();
+        const phone = guestPhone.trim();
+        const message = msgBody.trim();
+        const result = await apiFetch<{ ok: boolean; id: string }>(
+          `/public/rabbitry/${encodeURIComponent(data.rabbitry.slug)}/inquire`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ senderName: guestName.trim(), senderEmail: email, senderPhone: phone,
+              rabbitId: msgRabbit?.id || null, body: message }),
+          },
+        );
+        if (result?.ok !== true || !result.id) throw new Error('The inquiry receipt was missing.');
+        setInquiryReceipt({
+          listing: msgRabbit ? [msgRabbit.prefix, msgRabbit.name].filter(Boolean).join(' ') : 'General rabbitry inquiry',
+          reply: [email ? `Email: ${email}` : '', phone ? `Phone: ${phone}` : ''].filter(Boolean).join(' · ') ||
+            'No reply contact was included.',
+          message,
         });
+        setGuestName('');
+        setGuestEmail('');
+        setGuestPhone('');
       }
       setMsgSentSuccess(true);
       setMsgBody('');
-    } catch (err: any) {
-      setMsgError(err.message || 'Could not send message');
+    } catch (err) {
+      const definitelyRejected = err instanceof ApiError && [400, 404, 422, 429].includes(err.status);
+      if (guest && !definitelyRejected) {
+        setUncertainInquiry(true);
+        setMsgError('Delivery could not be confirmed. The breeder may already have your inquiry. Check for a reply before sending another.');
+      } else {
+        setMsgError(err instanceof Error ? err.message : 'Could not send message.');
+      }
     } finally {
+      sendLock.current = false;
       setSendingMsg(false);
     }
   }
@@ -264,7 +361,7 @@ export function PublicRabbitryPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowQrModal(true)}
+                  onClick={event => { qrOpener.current = event.currentTarget; setShowQrModal(true); }}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-bold text-stone-700 cursor-pointer"
                   title="Show scannable RabbitTree QR code"
                 >
@@ -300,7 +397,9 @@ export function PublicRabbitryPage() {
                       </button>
                     )}
                     <button
-                      onClick={() => openMessageModal()}
+                      type="button"
+                      ref={profileMessageButton}
+                      onClick={event => openMessageModal(event.currentTarget)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer shadow-xs"
                     >
                       <MessageSquare className="w-3.5 h-3.5" /> Message Rabbitry
@@ -392,7 +491,8 @@ export function PublicRabbitryPage() {
                 </p>
                 {!isOwner && (
                   <button
-                    onClick={() => openMessageModal(`Hi ${rabbitry.name}, I'd love to ask about upcoming litters or your waitlist!`)}
+                    type="button"
+                    onClick={event => openMessageModal(event.currentTarget, `Hi ${rabbitry.name}, I'd love to ask about upcoming litters or your waitlist!`)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" /> Send Waitlist Inquiry
@@ -466,8 +566,9 @@ export function PublicRabbitryPage() {
                         {r.isPedigreePublic === false ? (
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={event =>
                               openMessageModal(
+                                event.currentTarget,
                                 `Hi ${rabbitry.name}, could you share the pedigree for ${r.prefix ? `${r.prefix} ` : ''}${r.name}?`,
                                 r
                               )
@@ -487,8 +588,9 @@ export function PublicRabbitryPage() {
                         {!isOwner && (
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={event =>
                               openMessageModal(
+                                event.currentTarget,
                                 `Hi ${rabbitry.name}, I'm interested in ${r.prefix ? `${r.prefix} ` : ''}${r.name} (${r.breed}). Is this rabbit still available?`,
                                 r
                               )
@@ -546,8 +648,7 @@ export function PublicRabbitryPage() {
 
       {/* MESSAGE PUBLIC PROFILE MODAL (Works for both Signed-In Breeders & Guests!) */}
       {showMessageModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+        <ProfileDialog labelId={messageTitleId} opener={messageOpener.current} onClose={dismissMessage}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-full bg-[#EDF6F0] overflow-hidden flex items-center justify-center shrink-0">
@@ -558,13 +659,13 @@ export function PublicRabbitryPage() {
                   )}
                 </div>
                 <div>
-                  <h3 className="font-bold text-sm text-[#1C241E]">Message {rabbitry.name}</h3>
+                  <h2 id={messageTitleId} className="font-bold text-sm text-[#1C241E] [overflow-wrap:anywhere]">Message {rabbitry.name}</h2>
                   <p className="text-[11px] text-stone-500">
                     {user ? 'Sends directly to their RabbitTree Messages inbox' : 'Delivered directly to the breeder\'s RabbitTree inbox'}
                   </p>
                 </div>
               </div>
-              <button onClick={() => setShowMessageModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <button type="button" aria-label="Close message" onClick={dismissMessage} disabled={sendingMsg} className="shrink-0 p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -572,12 +673,19 @@ export function PublicRabbitryPage() {
             {msgSentSuccess ? (
               <div className="rounded-xl bg-[#EDF6F0] border border-[#B7E4C7] p-5 text-center space-y-3">
                 <CheckCircle2 className="w-8 h-8 text-[#1B4332] mx-auto" />
-                <div className="font-bold text-sm text-[#1C241E]">Message Sent!</div>
+                <div role="status" className="font-bold text-sm text-[#1C241E]">{inquiryReceipt ? 'Inquiry sent' : 'Message Sent!'}</div>
                 <p className="text-xs text-stone-600">
                   Your message has been delivered to <strong>{rabbitry.name}</strong>.
                 </p>
+                {inquiryReceipt && (
+                  <dl aria-label="Your inquiry receipt" className="space-y-2 rounded-lg bg-white p-3 text-left text-xs">
+                    <div><dt className="font-semibold">Listing</dt><dd>{inquiryReceipt.listing}</dd></div>
+                    <div><dt className="font-semibold">Reply contact</dt><dd className="break-words">{inquiryReceipt.reply}</dd></div>
+                    <div><dt className="font-semibold">Your message</dt><dd className="whitespace-pre-wrap break-words">{inquiryReceipt.message}</dd></div>
+                  </dl>
+                )}
                 <div className="flex justify-center gap-2 pt-1">
-                  {user && (
+                  {user && !inquiryReceipt && (
                     <Link
                       to={`/community?tab=messages&message=${rabbitry.userId}`}
                       className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold"
@@ -586,7 +694,7 @@ export function PublicRabbitryPage() {
                     </Link>
                   )}
                   <button
-                    onClick={() => setShowMessageModal(false)}
+                    onClick={dismissMessage} disabled={sendingMsg}
                     className="px-4 py-2 rounded-xl border border-stone-300 bg-white text-xs font-semibold cursor-pointer"
                   >
                     Done
@@ -596,28 +704,37 @@ export function PublicRabbitryPage() {
             ) : (
               <form onSubmit={handleSendMessage} className="space-y-3">
                 {msgError && (
-                  <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
                     {msgError}
                   </div>
                 )}
 
-                {!user && (
+                {(!user || isOwner) && (
                   <>
                     <div>
-                      <label className="block text-xs font-semibold text-stone-700 mb-1">Your Name *</label>
+                      <label htmlFor={`${messageTitleId}-name`} className="block text-xs font-semibold text-stone-700 mb-1">Your Name *</label>
                       <input
+                        id={`${messageTitleId}-name`}
+                        data-profile-dialog-focus
                         required
+                        aria-label="Your name"
+                        maxLength={120}
+                        readOnly={sendingMsg || uncertainInquiry}
                         value={guestName}
                         onChange={(e) => setGuestName(e.target.value)}
                         placeholder="Jane Doe"
                         className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 gap-2.5 min-[380px]:grid-cols-2">
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">Email</label>
+                        <label htmlFor={`${messageTitleId}-email`} className="block text-xs font-semibold text-stone-700 mb-1">Email</label>
                         <input
+                          id={`${messageTitleId}-email`}
                           type="email"
+                          aria-label="Email"
+                          maxLength={160}
+                          readOnly={sendingMsg || uncertainInquiry}
                           value={guestEmail}
                           onChange={(e) => setGuestEmail(e.target.value)}
                           placeholder="you@email.com"
@@ -625,8 +742,12 @@ export function PublicRabbitryPage() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-stone-700 mb-1">Phone</label>
+                        <label htmlFor={`${messageTitleId}-phone`} className="block text-xs font-semibold text-stone-700 mb-1">Phone</label>
                         <input
+                          id={`${messageTitleId}-phone`}
+                          aria-label="Phone"
+                          maxLength={40}
+                          readOnly={sendingMsg || uncertainInquiry}
                           value={guestPhone}
                           onChange={(e) => setGuestPhone(e.target.value)}
                           placeholder="555-0199"
@@ -638,10 +759,15 @@ export function PublicRabbitryPage() {
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">Message *</label>
+                  <label htmlFor={`${messageTitleId}-body`} className="block text-xs font-semibold text-stone-700 mb-1">Message *</label>
                   <textarea
+                    id={`${messageTitleId}-body`}
+                    data-profile-dialog-focus={user && !isOwner ? "" : undefined}
                     required
                     rows={4}
+                    aria-label="Message"
+                    maxLength={!user || isOwner ? 2000 : undefined}
+                    readOnly={sendingMsg || uncertainInquiry}
                     value={msgBody}
                     onChange={(e) => setMsgBody(e.target.value)}
                     placeholder={`Write your message to ${rabbitry.name}...`}
@@ -652,23 +778,30 @@ export function PublicRabbitryPage() {
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setShowMessageModal(false)}
+                    onClick={dismissMessage} disabled={sendingMsg}
                     className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    disabled={sendingMsg || !msgBody.trim()}
+                    disabled={sendingMsg || uncertainInquiry || !msgBody.trim()}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" /> {sendingMsg ? 'Sending...' : 'Send Message'}
                   </button>
+                  {uncertainInquiry && <button type="button" className="workspace-button" onClick={() => {
+                    setUncertainInquiry(false);
+                    setMsgError('');
+                    setMsgBody('');
+                    setGuestName('');
+                    setGuestEmail('');
+                    setGuestPhone('');
+                  }}>Discard draft and start a different inquiry</button>}
                 </div>
               </form>
             )}
-          </div>
-        </div>
+        </ProfileDialog>
       )}
 
       {/* Available Delivery Routes Modal */}
@@ -688,6 +821,7 @@ export function PublicRabbitryPage() {
           onClose={() => setRoutesModalRabbit(null)}
           onMessageSeller={() =>
             openMessageModal(
+              profileMessageButton.current,
               `Hi ${rabbitry.name}, I saw ${routesModalRabbit.prefix ? `${routesModalRabbit.prefix} ` : ''}${routesModalRabbit.name} has delivery routes available — could we coordinate transport?`
             )
           }
@@ -695,16 +829,17 @@ export function PublicRabbitryPage() {
       )}
       {/* QR Code Share Modal */}
       {showQrModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-xl space-y-4">
+        <ProfileDialog labelId={qrTitleId} opener={qrOpener.current} onClose={() => setShowQrModal(false)} wide>
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-base text-[#1C241E] flex items-center gap-2">
-                <QrCode className="w-5 h-5 text-[#1B4332]" /> {rabbitry.name} — RabbitTree QR
+              <h2 id={qrTitleId} className="min-w-0 font-bold text-base text-[#1C241E] [overflow-wrap:anywhere]">
+                <QrCode aria-hidden="true" className="mr-1 inline-block w-5 h-5 text-[#1B4332]" /> {rabbitry.name} — RabbitTree QR
               </h2>
               <button
                 type="button"
+                aria-label="Close QR code"
+                data-profile-dialog-focus
                 onClick={() => setShowQrModal(false)}
-                className="p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
+                className="shrink-0 p-1.5 rounded-lg hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -719,8 +854,7 @@ export function PublicRabbitryPage() {
               location={rabbitry.location}
               compact
             />
-          </div>
-        </div>
+        </ProfileDialog>
       )}
     </div>
   );
