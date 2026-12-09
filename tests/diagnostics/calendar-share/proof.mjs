@@ -4,7 +4,6 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { chromium } from '@playwright/test';
 
 const exec = promisify(execFile);
 const execText = async (bin, ...args) => (await exec(bin, args, { timeout: 30_000 })).stdout.trim();
@@ -30,7 +29,7 @@ assert.equal(await adb('get-state'), 'device');
 const apks = (await readdir('native-artifacts')).filter(name => name.endsWith('-debug.apk'));
 assert.equal(apks.length, 1);
 const installed = [];
-let browser, port;
+let wire, port;
 try {
   await adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable');
   await adb('shell', 'svc', 'wifi', 'disable');
@@ -53,23 +52,76 @@ try {
   });
   port = await adb('forward', 'tcp:0', 'localabstract:' + socket);
   assert.match(port, /^\d+$/);
-  browser = await chromium.connectOverCDP('http://127.0.0.1:' + port, { timeout: 30_000 });
-  const [context] = browser.contexts();
-  const page = await poll('The embedded app webpage did not open', () =>
-    context.pages().find(p => new URL(p.url()).hostname === 'localhost'));
-  await page.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.origin === 'https://localhost') return route.continue();
-    if (url.origin === apiOrigin && url.pathname === '/api/v1/public/shows/calendar-fixture') {
-      return route.fulfill({ json: fixture, headers: { 'access-control-allow-origin': 'https://localhost' } });
-    }
-    return route.abort();
+  const target = await poll('The embedded app webpage did not open', async () => {
+    const response = await fetch('http://127.0.0.1:' + port + '/json/list');
+    return (await response.json()).find(item => item.type === 'page' && item.url.startsWith('https://localhost/'));
   });
-  await page.goto('https://localhost/shows/calendar-fixture', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await page.getByRole('heading', { name: fixture.title, exact: true }).waitFor({ timeout: 30_000 });
-  assert.equal(await page.evaluate(() => window.Capacitor?.getPlatform()), 'android');
+  const targetUrl = new URL(target.webSocketDebuggerUrl);
+  assert.ok(targetUrl.pathname.startsWith('/devtools/page/'), 'Expected WebView page debugger');
+  wire = new WebSocket('ws://127.0.0.1:' + port + targetUrl.pathname);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('WebView page websocket did not open')), 15_000);
+    wire.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    wire.addEventListener('error', () => { clearTimeout(timer); reject(new Error('WebView page websocket error')); }, { once: true });
+  });
+  const callbacks = new Map();
+  let sequence = 0;
+  let intercepted = 0;
+  let fixtureError;
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++sequence;
+    const timer = setTimeout(() => { callbacks.delete(id); reject(new Error('CDP timeout: ' + method)); }, 15_000);
+    callbacks.set(id, event => {
+      clearTimeout(timer);
+      if (event.error) reject(new Error(method + ': ' + event.error.message));
+      else resolve(event.result);
+    });
+    wire.send(JSON.stringify({ id, method, params }));
+  });
+  wire.addEventListener('message', ({ data }) => {
+    const event = JSON.parse(data);
+    if (event.id) {
+      callbacks.get(event.id)?.(event);
+      callbacks.delete(event.id);
+      return;
+    }
+    if (event.method !== 'Fetch.requestPaused') return;
+    const { request, requestId } = event.params;
+    const url = new URL(request.url);
+    let response;
+    if (url.origin === 'https://localhost') {
+      response = send('Fetch.continueRequest', { requestId });
+    } else if (url.origin === apiOrigin && url.pathname === '/api/v1/public/shows/calendar-fixture') {
+      ++intercepted;
+      response = send('Fetch.fulfillRequest', {
+        requestId, responseCode: 200, body: Buffer.from(JSON.stringify(fixture)).toString('base64'),
+        responseHeaders: [{ name: 'Content-Type', value: 'application/json' },
+          { name: 'Access-Control-Allow-Origin', value: 'https://localhost' }],
+      });
+    } else {
+      response = send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+    }
+    void response.catch(error => { fixtureError ||= error; });
+  });
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  const navigate = await send('Page.navigate', { url: 'https://localhost/shows/calendar-fixture' });
+  assert.equal(navigate.errorText, undefined);
+  const xy = await poll('Did not find the actual calendar export button in the Android wrapper', async () => {
+    if (fixtureError) throw fixtureError;
+    const evaluated = await send('Runtime.evaluate', { returnByValue: true, expression:
+      '(() => {' +
+      'const heading = document.querySelector("h1");' +
+      'if (!heading || heading.textContent.trim() !== "Native fixture show" || window.Capacitor?.getPlatform() !== "android") return null;' +
+      'const button = [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Download calendar event");' +
+      'if (!button || button.disabled) return null; button.scrollIntoView({block: "center"});' +
+      'const box = button.getBoundingClientRect(); const x = box.x + box.width/2; const y = box.y + box.height/2;' +
+      'return button.contains(document.elementFromPoint(x,y)) ? {x,y} : null; })()' });
+    return evaluated.result.value;
+  });
+  assert.ok(intercepted > 0, 'Route did not load from the intercepted synthetic public API request');
   console.log('Embedded public route rendered from intercepted synthetic fixture.');
-  await page.getByRole('button', { name: 'Download calendar event', exact: true }).click({ timeout: 15_000 });
+  await send('Input.dispatchMouseEvent', { ...xy, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { ...xy, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
   const box = await poll('Android chooser did not expose the independent receiver', async () => {
     const xml = '/data/local/tmp/calendar-fixture-chooser.xml';
     await adb('shell', 'rm', '-f', xml);
@@ -105,7 +157,7 @@ try {
     checked: ['actual Capacitor public route button', 'system chooser', 'separate receiving package', 'ContentResolver readable URI',
       'calendar content and public link'], physicalDeviceVerified: false }));
 } finally {
-  if (browser) await browser.close().catch(() => {});
+  if (wire) wire.close();
   if (port) await adb('forward', '--remove', 'tcp:' + port).catch(() => {});
   for (const id of installed.reverse()) await adb('uninstall', id).catch(() => {});
 }

@@ -25,6 +25,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            package-lock.json
+            scripts/native-build.sh
       - run: npm ci
       - run: bash scripts/native-build.sh android
       - name: Build independent receiver fixture
