@@ -197,13 +197,21 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
   const [formBaseline, setFormBaseline] = useState(() => JSON.stringify(freshForm()));
   const [pendingDraft, setPendingDraft] = useState(() => readNewAnimalDraft(draftKey));
   const [draftStorageFailed, setDraftStorageFailed] = useState(false);
+  const lastWrittenDraft = useRef<string | null>(null);
   const serialized = JSON.stringify(form);
   const formDirty = serialized !== formBaseline;
 
   useEffect(() => {
-    if (!showNew || pendingDraft || !formDirty) return;
+    if (!showNew || pendingDraft) return;
     try {
-      localStorage.setItem(draftKey, serialized);
+      if (formDirty) {
+        localStorage.setItem(draftKey, serialized);
+        lastWrittenDraft.current = serialized;
+      } else if (lastWrittenDraft.current) {
+        // If every edit was undone, remove only the draft this form wrote.
+        if (localStorage.getItem(draftKey) === lastWrittenDraft.current) localStorage.removeItem(draftKey);
+        lastWrittenDraft.current = null;
+      }
       setDraftStorageFailed(false);
     } catch {
       setDraftStorageFailed(true);
@@ -226,6 +234,7 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
   function clearAnimalDraft() {
     try {
       localStorage.removeItem(draftKey);
+      lastWrittenDraft.current = null;
       setDraftStorageFailed(false);
       setPendingDraft(null);
       restartAnimalForm(form.species);
