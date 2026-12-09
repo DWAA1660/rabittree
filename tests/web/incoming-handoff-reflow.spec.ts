@@ -4,7 +4,7 @@ async function register(request: APIRequestContext, key: string) {
   const email = `transport-layout-${key}@example.test`;
   const password = 'fixture-only-password';
   const response = await request.post('/api/v1/auth/register', {
-    data: { email, password, ownerName: 'Test owner', rabbitryName: 'Transport Layout Fixture', seedDemo: false },
+    data: { email, password, ownerName: 'Test owner', rabbitryName: `Layout ${key}`, seedDemo: false },
   });
   expect(response.status()).toBe(201);
   return { email, password, headers: { Authorization: `Bearer ${(await response.json()).token}` } };
@@ -59,11 +59,18 @@ test('long incoming handoff details and edit action remain in view', async ({ pa
     for (const label of [rabbitName, 'Seller or driver: ' + contactName, 'Your pickup address · ' + location, notes, 'scheduled']) {
       await expectInside(card.getByText(label, { exact: true }), card, width);
     }
+    await expectInside(card.getByRole('button', { name: 'Review handoff removal' }), card, width);
     await expectInside(card.getByRole('button', { name: 'Edit handoff' }), card, width);
     await expectInside(card.getByRole('button', { name: 'Complete & record purchase' }), card, width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await page.setViewportSize({ width: 320, height: 568 });
+  await card.getByRole('button', { name: 'Review handoff removal' }).click();
+  const review = page.getByRole('dialog', { name: 'Review handoff removal' });
+  await expect(review.getByRole('button', { name: 'Record cancellation' })).toBeVisible();
+  await review.getByRole('button', { name: 'Keep handoff' }).click();
+  await expect(review).not.toBeVisible();
+  await expect(card.getByText('scheduled', { exact: true })).toBeVisible();
   await card.getByRole('button', { name: 'Edit handoff' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
 });
