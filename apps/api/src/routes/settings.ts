@@ -91,6 +91,9 @@ const BACKUP_SETTINGS = 'name prefix arba_number owner_name email phone location
 type RestoreMode = 'merge' | 'empty' | 'legacy';
 
 class RestoreConflict extends Error {}
+class StaleBackupPreview extends RestoreConflict {
+  constructor() { super('This workspace changed since the backup was previewed. No records were added. Refresh the preview to continue.'); }
+}
 
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -142,7 +145,7 @@ function backupFields(row: BackupRow, allowList: string): Record<string, BackupV
   return output;
 }
 
-function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreMode, previewOnly = false) {
+function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreMode, previewOnly = false, expectedRevision?: string) {
   const previewRollback = new Error('Backup preview rollback');
   const rows = new Map<BackupSection, BackupRow[]>();
   const newIds = new Map<BackupSection, Map<string, string>>();
@@ -204,6 +207,7 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreM
   let alreadyImported = false;
   let skippedSeedTemplates = 0;
   let savedMedia = 0;
+  let workspaceRevision: string | undefined;
 
   function mapped(section: BackupSection, id: unknown, required = false): string | null {
     const value = typeof id === 'string' ? newIds.get(section)?.get(id) : undefined;
@@ -216,18 +220,28 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreM
 
   const restore = db.transaction(() => {
     alreadyImported = Boolean(db.prepare('SELECT 1 FROM backup_imports WHERE user_id = ? AND fingerprint = ?').get(userId, fingerprint));
-    if (alreadyImported && !previewOnly) throw new RestoreConflict('This backup was already restored to this workspace. No records were added.');
+    const workspaceHash = previewOnly || expectedRevision ? createHash('sha256') : undefined;
+    if (workspaceHash) {
+      const fields = BACKUP_SETTINGS.replaceAll(' ', ', ') + ', time_zone, certificate_layout_style, certificate_theme_id';
+      const currentSettings = db.prepare(`SELECT ${fields} FROM rabbitry_settings WHERE user_id = ?`).get(userId);
+      workspaceHash.update(JSON.stringify(canonicalize([userId, fingerprint, alreadyImported, currentSettings])));
+    }
     const seedTemplates = new Map<BackupRow, BackupRow>();
     for (const section of BACKUP_SECTIONS) {
       const spec = BACKUP_TABLES[section];
       const fields = conflictFields[section];
       const details = section === 'breedChainTemplates' ? ['description', 'steps_json'] : [];
-      const columns = ['id', ...new Set([...fields, ...details])].join(', ');
+      const revisionFields = workspaceHash ? [...spec.fields.split(' '), ...(linkFields[section]?.split(' ') ?? [])] : [];
+      const columnNames = ['id', ...new Set([...fields, ...details, ...revisionFields])];
       const current = spec.owner
-        ? db.prepare(`SELECT ${columns} FROM ${spec.table} WHERE user_id = ?`).all(userId)
+        ? db.prepare(`SELECT ${columnNames.join(', ')} FROM ${spec.table} WHERE user_id = ? ORDER BY id`).all(userId)
         : section === 'weightLogs'
-          ? db.prepare('SELECT w.id FROM weight_logs w JOIN rabbits r ON r.id = w.rabbit_id WHERE r.user_id = ?').all(userId)
-          : db.prepare('SELECT w.id FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id WHERE k.user_id = ?').all(userId);
+          ? db.prepare(`SELECT ${columnNames.map((column) => 'w.' + column).join(', ')} FROM weight_logs w JOIN rabbits r ON r.id = w.rabbit_id WHERE r.user_id = ? ORDER BY w.id`).all(userId)
+          : db.prepare(`SELECT ${columnNames.map((column) => 'w.' + column).join(', ')} FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id WHERE k.user_id = ? ORDER BY w.id`).all(userId);
+      if (workspaceHash) {
+        workspaceHash.update(`\n${section}:${current.length}\n`);
+        for (const row of current) workspaceHash.update(JSON.stringify(canonicalize(row)) + '\n');
+      }
       existingCounts[section] = current.length;
       if (current.some((record) => section !== 'breedChainTemplates' || !isSeedTemplate(record))) emptyWorkspace = false;
       if (section === 'breedChainTemplates' && mode !== 'legacy') {
@@ -254,7 +268,10 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreM
         if (matched) conflicts[section] = matched;
       }
     }
+    workspaceRevision = workspaceHash?.digest('hex');
+    if (expectedRevision && expectedRevision !== workspaceRevision) throw new StaleBackupPreview();
     if (alreadyImported && previewOnly) throw previewRollback;
+    if (alreadyImported) throw new RestoreConflict('This backup was already restored to this workspace. No records were added.');
     if (mode === 'empty' && !emptyWorkspace) throw new RestoreConflict('This workspace already contains records. Choose merge instead.');
 
     const applyingSettings = mode !== 'merge' || (previewOnly && emptyWorkspace);
@@ -384,7 +401,7 @@ function restoreBackup(db: DB, userId: string, backup: BackupRow, mode: RestoreM
 
   return {
     ...(previewOnly ? {
-      preview: { fingerprint, incomingCounts, existingCounts, conflicts, emptyWorkspace, alreadyImported,
+      preview: { fingerprint, workspaceRevision, incomingCounts, existingCounts, conflicts, emptyWorkspace, alreadyImported,
         mediaCount: media.count, missingMedia: media.missing, skippedPhotos, skippedSeedTemplates },
     } : {}),
     restoredRabbits: count('rabbits'),
@@ -804,11 +821,19 @@ export function createSettingsRouter(db: DB): Router {
         res.status(400).json({ error: 'Invalid RabbitTree JSON backup format or restore mode.' });
         return;
       }
+      const revision = previewOnly ? undefined : req.query.previewRevision;
+      if (revision !== undefined && (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision))) {
+        res.status(400).json({ error: 'Refresh the backup preview before restoring.' });
+        return;
+      }
       try {
-        const result = restoreBackup(db, req.userId!, backup, mode, previewOnly);
+        const result = restoreBackup(db, req.userId!, backup, mode, previewOnly, revision);
         res.json(previewOnly ? result.preview : { ok: true, ...result });
       } catch (error) {
-        if (error instanceof RestoreConflict) {
+        if (error instanceof StaleBackupPreview || (revision && error instanceof Error && 'errcode' in error &&
+            typeof error.errcode === 'number' && (error.errcode & 0xff) === 5)) {
+          res.status(409).json({ error: new StaleBackupPreview().message, code: 'STALE_BACKUP_PREVIEW' });
+        } else if (error instanceof RestoreConflict) {
           res.status(409).json({ error: error.message });
         } else if (error instanceof InvalidBackup || (error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 0xff) === 19)) {
           res.status(400).json({ error: error instanceof InvalidBackup ? error.message : 'The backup contains invalid records. Nothing was restored.' });
