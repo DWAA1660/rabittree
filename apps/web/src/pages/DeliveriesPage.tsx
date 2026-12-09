@@ -1,6 +1,7 @@
 import { followDialogViewport } from '../lib/dialogViewport';
 import { usePrintPage } from '../lib/printPage';
 import { TransportWorkSummary } from '../components/TransportWorkSummary';
+import { ReservationDecisionTimeline } from '../components/ReservationDecisionTimeline';
 import { groupManagedRoutes, managedRouteGroups, requiresDriverDecision, transportView } from '../lib/transportWorkspace';
 import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
@@ -1711,6 +1712,7 @@ export function DeliveriesPage() {
                               <strong>Denied by {r.declinedBy === 'driver' ? 'Transporter' : r.declinedBy === 'seller' ? 'Seller' : 'Buyer'}:</strong> &ldquo;{r.declineReason}&rdquo;
                             </div>
                           )}
+                          <ReservationDecisionTimeline reservationId={r.id} revision={JSON.stringify([r.status, r.workflowStage, r.pickupCity, r.proposedDropoffCity, r.declineReason])} />
                         </div>
                         {r.workflowStage === 'buyer_confirm_dropoff' && (
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1830,6 +1832,7 @@ export function DeliveriesPage() {
                               <strong>Denied by {r.declinedBy === 'driver' ? 'Transporter' : r.declinedBy === 'seller' ? 'Seller' : 'Buyer'}:</strong> &ldquo;{r.declineReason}&rdquo;
                             </div>
                           )}
+                          <ReservationDecisionTimeline reservationId={r.id} revision={JSON.stringify([r.status, r.workflowStage, r.pickupCity, r.proposedDropoffCity, r.declineReason])} />
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {isWaitingOnSeller && (
@@ -1859,6 +1862,19 @@ export function DeliveriesPage() {
             )}
 
             <>
+                {dashReservations.length > 0 && (
+                  <details className="space-y-3 rounded-2xl border border-[#E5E2D8] bg-white p-4">
+                    <summary className="cursor-pointer font-bold">Driver reservation history</summary>
+                    <ul className="space-y-2">
+                      {dashReservations.map((r) => (
+                        <li key={r.id} className="space-y-1">
+                          <p className="break-words text-sm font-semibold">{r.routeTitle} · {r.requesterRabbitryName || 'Buyer'} · {r.rabbitSummary || 'Transport request'}</p>
+                          <ReservationDecisionTimeline reservationId={r.id} revision={JSON.stringify([r.status, r.workflowStage, r.pickupCity, r.proposedDropoffCity, r.declineReason])} />
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {/* Incoming Requests Section */}
                 <div id="driver-transport-requests" className="scroll-mt-20 bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden">
                   <div className="px-5 py-3.5 border-b border-stone-200 bg-amber-50/70 flex items-center justify-between gap-2">
