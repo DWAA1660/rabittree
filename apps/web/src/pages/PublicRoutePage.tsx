@@ -278,7 +278,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
           {/* Route Hero Card */}
           <div className="bg-gradient-to-br from-[#1B4332] to-[#2D6A4F] text-white rounded-2xl p-5 sm:p-6 shadow-md space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
+              <div className="min-w-0 max-w-full space-y-1 [overflow-wrap:anywhere]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-white/15 text-[#D8F3DC]">
                     {ROUTE_TYPE_LABELS[route.routeType]}
@@ -337,7 +337,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
             </div>
 
             {route.notes && (
-              <p className="text-xs text-white/90 bg-black/15 rounded-xl px-3.5 py-2">{route.notes}</p>
+              <p className="text-xs text-white/90 bg-black/15 rounded-xl px-3.5 py-2 [overflow-wrap:anywhere]">{route.notes}</p>
             )}
 
             {/* Interactive Clickable Stops Strip */}
@@ -367,16 +367,18 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
                         type="button"
                         aria-pressed={active}
                         onClick={() => updateFilters('stop', active ? '' : stopFingerprint(wp))}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+                        className={`inline-flex min-w-0 max-w-full items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition [overflow-wrap:anywhere] ${
                           active
                             ? 'bg-amber-300 text-[#1C241E]'
                             : 'bg-white/15 text-white hover:bg-white/25'
                         }`}
                       >
                         <MapPin className="w-3 h-3 shrink-0" />
-                        {wp.city.split(',')[0]}
-                        {wp.kind === 'origin' ? ' (Start)' : wp.kind === 'destination' ? ' (End)' : ''}
-                        {wp.eta && ` — ${formatRouteEta(wp.eta, wp.timeZone)}`}
+                        <span className="min-w-0">
+                          {wp.city.split(',')[0]}
+                          {wp.kind === 'origin' ? ' (Start)' : wp.kind === 'destination' ? ' (End)' : ''}
+                          {wp.eta && ` — ${formatRouteEta(wp.eta, wp.timeZone)}`}
+                        </span>
                       </button>
                     );
                   })}
@@ -406,7 +408,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
                 const stop = route.waypoints.find((entry) => String(entry.index) === e.target.value);
                 updateFilters('stop', stop ? stopFingerprint(stop) : '');
               }}
-              className="px-2.5 py-1.5 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold"
+              className="min-w-0 max-w-full px-2.5 py-1.5 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold"
             >
               <option value="">Your pickup from driver: Any stop</option>
               {route.waypoints.map((wp) => (
