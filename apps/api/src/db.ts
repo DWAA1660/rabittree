@@ -13,6 +13,7 @@ export interface StatementWrapper {
 export interface DB {
   exec: (sql: string) => void;
   prepare: (sql: string) => StatementWrapper;
+  registerTextFunction: (name: string, transform: (value: string | null) => string) => void;
   transaction: <T>(fn: () => T) => () => T;
   close: () => void;
 }
@@ -55,6 +56,9 @@ export function createDatabase(dbPath: string): DB {
           };
         },
       };
+    },
+    registerTextFunction(name, transform) {
+      raw.function(name, { deterministic: true }, (value) => transform(typeof value === 'string' ? value : null));
     },
     transaction<T>(fn: () => T): () => T {
       return () => {
