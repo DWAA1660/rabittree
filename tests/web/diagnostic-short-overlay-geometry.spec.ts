@@ -51,12 +51,13 @@ test('diagnostic: Marketplace message overlay actually renders at short heights'
   const seller = await register(request, 'seller');
   const buyer = await register(request, 'buyer');
   await signIn(page, buyer.token);
-  await page.route(/\/api\/v1\/public\/marketplace(?:\?|$)/, (route) => route.fulfill({ json: { breeds: [], listings: [{
-    id: 'fixture-listing', userId: seller.user.id, name: 'Fixture rabbit', species: 'rabbit',
-    status: 'for_sale', breed: 'Mini Rex', variety: 'Black', sex: 'doe', priceCents: 2000, currency: 'USD',
-    rabbitrySlug: 'fixture-seller', rabbitryName: 'Geometry fixture seller', rabbitryLocation: 'Fixture town',
-    listedAt: '2026-12-01', availableRoutesCount: 2,
-  }] } }));
+  const listing = await request.post('/api/v1/rabbits', { headers: seller.headers, data: {
+    name: 'Fixture rabbit', sex: 'doe', breed: 'Mini Rex', status: 'for_sale', isPublicForSale: true, priceCents: 2000,
+  } });
+  expect(listing.status()).toBe(201);
+  const { id } = await listing.json();
+  const results = await request.get('/api/v1/public/marketplace');
+  expect((await results.json()).listings).toEqual(expect.arrayContaining([expect.objectContaining({ id })]));
   await page.goto('/marketplace');
   await page.getByRole('button', { name: /^Message Seller:/ }).click();
   const caption = page.getByRole('heading', { name: 'Message Geometry fixture seller' });
