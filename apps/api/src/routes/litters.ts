@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { addDays, checkLitterDates, LITTER_DATE_FIELDS, LITTER_DATE_LABELS, localDateKey, type LitterDates, type LitterLog, kitUpdateSchema, litterCreateSchema, litterUpdateSchema, lookupCavyVariety, lookupRabbitVariety, type BreedChainStep } from '@rabbittree/shared';
 import type { DB } from '../db.js';
@@ -514,23 +515,82 @@ export function createLittersRouter(db: DB): Router {
     res.json(mapLitter(updated));
   });
 
-  // A foster home cannot be deleted while it holds another litter's biological kit;
-  // likewise, do not remove the only source of a fostered-out kit's ancestry.
-  router.delete('/litters/:id', (req: AuthRequest, res) => {
-    const related = db.prepare(`
+  function litterDeletionImpact(id: string, uid: string) {
+    const litter = db.prepare('SELECT code, updated_at FROM litters WHERE id = ? AND user_id = ?').get(id, uid) as
+      { code: string; updated_at: string } | undefined;
+    if (!litter) return null;
+    const kits = db.prepare('SELECT * FROM kits WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as
+      Array<{ id: string; name: string; tattoo: string; promoted_rabbit_id: string | null }>;
+    const weights = db.prepare(`
+      SELECT w.id, w.weight_grams, w.age_days, w.recorded_at, w.notes FROM kit_weight_logs w JOIN kits k ON k.id = w.kit_id
+      WHERE k.litter_id = ? AND k.user_id = ? ORDER BY w.id
+    `).all(id, uid);
+    const logs = db.prepare('SELECT id, title, event_type, event_date, notes FROM litter_logs WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as Array<{ id: string; title: string }>;
+    const tasks = db.prepare('SELECT id, title FROM tasks WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid) as Array<{ id: string; title: string }>;
+    const ledgerEntries = db.prepare('SELECT id FROM transactions WHERE litter_id = ? AND user_id = ? ORDER BY id').all(id, uid);
+    const fosterHistory = db.prepare(`
+      SELECT id, kit_id, source_litter_id, destination_litter_id FROM kit_foster_moves
+      WHERE user_id = ? AND (source_litter_id = ? OR destination_litter_id = ? OR kit_id IN (
+        SELECT id FROM kits WHERE litter_id = ? AND user_id = ?
+      )) ORDER BY id
+    `).all(uid, id, id, id, uid);
+    const promotedAnimals = db.prepare(`
+      SELECT id, name, tattoo FROM rabbits WHERE user_id = ? AND (
+        litter_id = ? OR id IN (SELECT promoted_rabbit_id FROM kits WHERE litter_id = ? AND user_id = ?)
+      ) ORDER BY id
+    `).all(uid, id, id, uid) as Array<{ id: string; name: string; tattoo: string }>;
+    // Do not remove either biological ancestry or the current home of a fostered kit.
+    const blocker = db.prepare(`
       SELECT id FROM kits WHERE user_id = ? AND biological_litter_id <> litter_id
         AND (biological_litter_id = ? OR litter_id = ?) LIMIT 1
-    `).get(req.userId, req.params.id, req.params.id);
-    if (related) {
-      res.status(409).json({ error: 'This litter has a kit fostered across litters. Keep or archive the litter instead.' });
-      return;
-    }
-    const info = db.prepare('DELETE FROM litters WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
-    if (info.changes === 0) {
+    `).get(uid, id, id)
+      ? 'This litter has a kit fostered across litters. Keep or archive the litter instead.' : null;
+    const version = createHash('sha256')
+      .update(JSON.stringify([id, litter, kits, weights, logs, tasks, ledgerEntries, fosterHistory, promotedAnimals, blocker]))
+      .digest('hex');
+    return {
+      code: litter.code,
+      removed: { kits: kits.length, kitWeights: weights.length, observationLogs: logs.length },
+      retained: {
+        tasks: tasks.length, promotedAnimals: promotedAnimals.length,
+        ledgerEntries: ledgerEntries.length, fosterHistory: fosterHistory.length,
+      },
+      records: {
+        kits: kits.map(({ name, tattoo }) => [name, tattoo].filter(Boolean).join(' · ') || 'Unnamed kit'),
+        observations: logs.map(({ title }) => title),
+        tasks: tasks.map(({ title }) => title),
+        animals: promotedAnimals.map(({ name, tattoo }) => [name, tattoo].filter(Boolean).join(' · ') || 'Unnamed animal'),
+      },
+      blocker, version,
+    };
+  }
+
+  router.get('/litters/:id/deletion-impact', (req: AuthRequest, res) => {
+    const impact = litterDeletionImpact(String(req.params.id), req.userId!);
+    if (!impact) {
       res.status(404).json({ error: 'Litter not found' });
       return;
     }
-    res.json({ ok: true });
+    res.set('Cache-Control', 'no-store').json(impact);
+  });
+
+  router.delete('/litters/:id', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    // Compare and delete within one transaction so another process cannot change the reviewed impact in between.
+    const result = db.transaction(() => {
+      const impact = litterDeletionImpact(id, uid);
+      if (!impact) return { status: 404, error: 'Litter not found' };
+      if (impact.blocker) return { status: 409, error: impact.blocker };
+      // Older clients may not send a version. The current UI always supplies it from the preview.
+      if (req.query.preview !== undefined && req.query.preview !== impact.version) {
+        return { status: 409, error: 'The affected records changed. Review the updated deletion preview and try again.' };
+      }
+      db.prepare('DELETE FROM litters WHERE id = ? AND user_id = ?').run(id, uid);
+      return { status: 200 };
+    })();
+    if (result.error) res.status(result.status).json({ error: result.error });
+    else res.json({ ok: true });
   });
 
   // Physical placement changes; pedigree and kit ID do not.

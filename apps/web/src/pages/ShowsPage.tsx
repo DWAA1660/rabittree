@@ -37,7 +37,7 @@ import {
   type UpcomingShow,
   type UpcomingShowType,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 
@@ -86,6 +86,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [data, setData] = useState<ShowsResponse>({ records: [], gcTracker: [] });
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [resultSaving, setResultSaving] = useState(false);
+  const [resultNotice, setResultNotice] = useState<{ error: boolean; message: string } | null>(null);
+  const resultLock = useRef(false);
   const [form, setForm] = useState({
     rabbitId: '',
     showName: '',
@@ -534,6 +537,8 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   // Past Show Results handlers
   function startEdit(s: ShowRecord) {
+    if (resultLock.current) return;
+    setResultNotice(null);
     setEditingId(s.id);
     setForm({
       rabbitId: s.rabbitId,
@@ -558,18 +563,42 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   async function handleSubmitResult(e: React.FormEvent) {
     e.preventDefault();
+    if (resultLock.current) return;
+    resultLock.current = true;
+    setResultSaving(true);
+    setResultNotice(null);
     const payload = {
       ...form,
       rabbitsInClass: Number(form.rabbitsInClass),
       exhibitorsInClass: Number(form.exhibitorsInClass),
     };
-    if (editingId) {
-      await apiFetch(`/shows/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
-    } else {
-      await apiFetch('/shows', { method: 'POST', body: JSON.stringify(payload) });
+    try {
+      const response = await apiFetch<ShowRecord>(editingId ? `/shows/${editingId}` : '/shows', {
+        method: editingId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!response?.id) throw new Error('Missing saved result.');
+    } catch (error) {
+      const clearlyRejected = error instanceof ApiError && [400, 404, 422].includes(error.status);
+      setResultNotice({ error: true, message: clearlyRejected
+        ? `Could not save the result: ${error.message}. Your entries were kept.`
+        : 'The result could not be confirmed. Your entries were kept. See whether it already appears below before trying again.' });
+      if (!clearlyRejected) void loadResults().catch(() => {});
+      resultLock.current = false;
+      setResultSaving(false);
+      return;
     }
+
     resetForm();
-    loadResults();
+    setResultNotice({ error: false, message: 'Show result saved.' });
+    try {
+      await loadResults();
+    } catch {
+      setResultNotice({ error: false, message: 'Show result saved. Reopen the page to refresh the results list.' });
+    } finally {
+      resultLock.current = false;
+      setResultSaving(false);
+    }
   }
 
   async function handleDeleteResult(id: string) {
@@ -1306,7 +1335,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
           )}
 
           <div className="grid lg:grid-cols-3 gap-6">
-            <form onSubmit={handleSubmitResult} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+            <form onSubmit={handleSubmitResult} aria-label="Show result" aria-busy={resultSaving} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3 h-fit">
+              {resultNotice && <p role={resultNotice.error ? 'alert' : 'status'} className="text-sm">{resultNotice.message}</p>}
+              <fieldset disabled={resultSaving} className="min-w-0 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 font-bold text-base text-[#1C241E]">
                   <Award className="w-4 h-4 text-[#1B4332]" /> {editingId ? 'Edit Show Result' : 'Log Show Result'}
@@ -1416,8 +1447,9 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                 type="submit"
                 className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer"
               >
-                <Plus className="w-4 h-4" /> {editingId ? 'Update Show Entry' : 'Save Show Entry'}
+                <Plus className="w-4 h-4" /> {resultSaving ? 'Saving result…' : editingId ? 'Update Show Entry' : 'Save Show Entry'}
               </button>
+              </fieldset>
             </form>
 
             <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
@@ -1447,7 +1479,7 @@ export function ShowsPage({ embedded = false }: { embedded?: boolean } = {}) {
                       {s.remarks && <p className="text-xs text-stone-500 italic">&ldquo;{s.remarks}&rdquo;</p>}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button onClick={() => startEdit(s)} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit show entry">
+                      <button disabled={resultSaving} onClick={() => startEdit(s)} className="text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit show entry">
                         <Pencil className="w-4 h-4" />
                       </button>
                       <button onClick={() => handleDeleteResult(s.id)} className="text-stone-300 hover:text-red-500 cursor-pointer" title="Delete show entry">
