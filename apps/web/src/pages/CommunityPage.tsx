@@ -127,6 +127,48 @@ export function CommunityPage({ defaultTab = 'feed' }: { defaultTab?: CommunityT
   return <CommunityWorkspace key={user?.id ?? 'guest'} defaultTab={defaultTab} />;
 }
 
+type ResourcePhase = 'loading' | 'ready' | 'error';
+
+function useCommunityResource<T>() {
+  const [value, setValue] = useState<T[]>([]);
+  const [phase, setPhase] = useState<ResourcePhase>('loading');
+  const revision = useRef(0);
+
+  async function load(fetchValue: () => Promise<T[]>, background = false) {
+    const request = ++revision.current;
+    if (!background) setPhase('loading');
+    try {
+      const next = await fetchValue();
+      if (request !== revision.current) return;
+      setValue(next);
+      setPhase('ready');
+    } catch {
+      if (request === revision.current) setPhase('error');
+    }
+  }
+
+  return { value, setValue, phase, load };
+}
+
+function CommunityResourceNotice({ phase, subject, hasResults, retry, label }: {
+  phase: ResourcePhase;
+  subject: string;
+  hasResults: boolean;
+  retry: () => void;
+  label: string;
+}) {
+  if (phase === 'ready') return null;
+  if (phase === 'loading') {
+    return <p role="status" className="p-3 text-sm text-stone-600">Loading {subject}…{hasResults && ' Showing previous results.'}</p>;
+  }
+  return (
+    <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+      <p>Could not load {subject}.{hasResults && ' Showing previous results.'}</p>
+      <button type="button" className="workspace-button mt-2" onClick={retry}>{label}</button>
+    </div>
+  );
+}
+
 function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   const { user, settings, setSettings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -134,12 +176,16 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   const [section, setSection] = useState<'feed' | 'shows' | 'directory' | 'messages'>(initialTab);
 
   // Feed & Breed Groups state
-  const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const { value: posts, setValue: setPosts, phase: feedPhase, load: requestFeed } = useCommunityResource<CommunityPost>();
+  const appliedFeedSearch = useRef('');
+  const [feedRequestLabel, setFeedRequestLabel] = useState('community posts');
   const [breedGroups, setBreedGroups] = useState<BreedGroup[]>([]);
   const [selectedBreed, setSelectedBreed] = useState<string>('all');
   const [feedScope, setFeedScope] = useState<'all' | 'following' | 'mine'>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchQ, setSearchQ] = useState('');
+  const activeFeedFilters = useRef({ feedScope, typeFilter, selectedBreed });
+  activeFeedFilters.current = { feedScope, typeFilter, selectedBreed };
   const [myRabbits, setMyRabbits] = useState<Rabbit[]>([]);
 
   // Quick Profile Bio / Avatar / Cover editing
@@ -186,7 +232,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   } | null>(null);
 
   // Directory state
-  const [directory, setDirectory] = useState<BreederDirectoryItem[]>([]);
+  const { value: directory, setValue: setDirectory, phase: directoryPhase, load: requestDirectory } = useCommunityResource<BreederDirectoryItem>();
+  const appliedDirectorySearch = useRef('');
+  const [directoryRequestLabel, setDirectoryRequestLabel] = useState('breeder directory');
   const [dirSearch, setDirSearch] = useState('');
   const [dirBreed, setDirBreed] = useState('all');
 
@@ -194,8 +242,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   const [messagesBox, setMessagesBox] = useState<'dms' | 'inquiries'>(
     searchParams.get('box') === 'inquiries' ? 'inquiries' : 'dms'
   );
-  const [threads, setThreads] = useState<MessageThread[]>([]);
-  const [inquiries, setInquiries] = useState<PublicInquiry[]>([]);
+  const { value: threads, phase: threadsPhase, load: requestThreads } = useCommunityResource<MessageThread>();
+  const { value: inquiries, setValue: setInquiries, phase: inquiriesPhase, load: requestInquiries } = useCommunityResource<PublicInquiry>();
   const activePartnerId = searchParams.get('message') || '';
   const activePartnerRef = useRef(activePartnerId);
   activePartnerRef.current = activePartnerId;
@@ -263,34 +311,43 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     return () => { current = false; };
   }, [listingId, activePartnerId]);
 
-  async function loadFeed() {
-    const qs = new URLSearchParams();
-    qs.set('tab', feedScope);
+  function loadFeed() {
+    const { feedScope, typeFilter, selectedBreed } = activeFeedFilters.current;
+    const q = appliedFeedSearch.current;
+    const qs = new URLSearchParams({ tab: feedScope });
     if (typeFilter !== 'all') qs.set('type', typeFilter);
     if (selectedBreed !== 'all') qs.set('breed', selectedBreed);
-    if (searchQ.trim()) qs.set('q', searchQ.trim());
-
-    const [p, bg] = await Promise.all([
-      apiFetch<CommunityPost[]>(`/community/posts?${qs.toString()}`),
-      apiFetch<BreedGroup[]>('/community/breeds'),
-    ]);
-    setPosts(p);
-    setBreedGroups(bg);
+    if (q) qs.set('q', q);
+    const filter = [feedScope === 'mine' ? 'my posts' : feedScope === 'following' ? 'following' : 'all posts'];
+    if (typeFilter !== 'all') filter.push(POST_TYPE_META[typeFilter as CommunityPostType]?.label ?? typeFilter);
+    if (selectedBreed !== 'all') filter.push(selectedBreed);
+    if (q) filter.push(`“${q}”`);
+    setFeedRequestLabel(`community posts (${filter.join(', ')})`);
+    return requestFeed(() => apiFetch<CommunityPost[]>(`/community/posts?${qs.toString()}`, { offlineCache: false }));
   }
 
-  async function loadDirectory() {
-    const qs = dirSearch.trim() ? `?q=${encodeURIComponent(dirSearch.trim())}` : '';
-    const list = await apiFetch<BreederDirectoryItem[]>(`/community/directory${qs}`);
-    setDirectory(list);
+  function loadDirectory() {
+    const q = appliedDirectorySearch.current;
+    setDirectoryRequestLabel(q ? `breeder directory for “${q}”` : 'breeder directory');
+    const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+    return requestDirectory(() => apiFetch<BreederDirectoryItem[]>(`/community/directory${qs}`, { offlineCache: false }));
   }
 
-  async function loadThreadsAndInquiries() {
-    const [tList, iList] = await Promise.all([
-      apiFetch<MessageThread[]>('/community/messages/threads'),
-      apiFetch<PublicInquiry[]>('/community/inquiries'),
-    ]);
-    setThreads(tList);
-    setInquiries(iList);
+  function submitDirectorySearch() {
+    appliedDirectorySearch.current = dirSearch.trim();
+    void loadDirectory();
+  }
+
+  function loadThreads(background = false) {
+    return requestThreads(() => apiFetch<MessageThread[]>('/community/messages/threads', { offlineCache: false }), background);
+  }
+
+  function loadInquiries(background = false) {
+    return requestInquiries(() => apiFetch<PublicInquiry[]>('/community/inquiries', { offlineCache: false }), background);
+  }
+
+  function loadThreadsAndInquiries(background = false) {
+    return Promise.all([loadThreads(background), loadInquiries(background)]);
   }
 
   async function loadThreadMessages(otherUserId: string) {
@@ -308,7 +365,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     if (section !== 'messages') return;
     const timer = window.setInterval(() => {
       if (!navigator.onLine) return;
-      void loadThreadsAndInquiries().catch(() => {});
+      void loadThreadsAndInquiries(true);
       if (activePartnerId) {
         apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${activePartnerId}`)
           .then((res) => {
@@ -325,7 +382,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
 
   useEffect(() => {
     apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
-    void loadThreadsAndInquiries().catch(() => {});
+    void apiFetch<BreedGroup[]>('/community/breeds').then(setBreedGroups).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -1050,7 +1107,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  loadFeed();
+                  appliedFeedSearch.current = searchQ.trim();
+                  void loadFeed();
                 }}
                 className="w-full sm:flex-1 sm:min-w-[180px] relative"
               >
@@ -1065,7 +1123,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
             </div>
 
             {/* Posts List */}
-            {posts.length === 0 ? (
+            <CommunityResourceNotice phase={feedPhase} subject={feedRequestLabel} hasResults={posts.length > 0} retry={() => void loadFeed()} label="Retry feed" />
+            {posts.length === 0 ? feedPhase === 'ready' && (
               <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center space-y-2">
                 <p className="font-semibold text-stone-700">
                   No posts in {selectedBreed === 'all' ? 'this feed' : `the ${selectedBreed} group`} yet.
@@ -1319,7 +1378,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                loadDirectory();
+                submitDirectorySearch();
               }}
               className="w-full sm:flex-1 sm:min-w-[200px] relative"
             >
@@ -1344,13 +1403,15 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
               ))}
             </select>
             <button
-              onClick={loadDirectory}
+              onClick={submitDirectorySearch}
               className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
             >
               Search
             </button>
           </div>
 
+          <CommunityResourceNotice phase={directoryPhase} subject={directoryRequestLabel} hasResults={filteredDirectory.length > 0} retry={() => void loadDirectory()} label="Retry directory" />
+          {directoryPhase === 'ready' && filteredDirectory.length === 0 && <p role="status" className="p-4 text-sm text-stone-600">No breeders match this search.</p>}
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredDirectory.map((item) => (
               <div
@@ -1496,12 +1557,14 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
             </button>
           </div>
 
+          {messagesBox === 'dms' && <CommunityResourceNotice phase={threadsPhase} subject="direct messages" hasResults={threads.length > 0} retry={() => void loadThreads()} label="Retry direct messages" />}
+          {messagesBox === 'inquiries' && <CommunityResourceNotice phase={inquiriesPhase} subject="public inquiries" hasResults={inquiries.length > 0} retry={() => void loadInquiries()} label="Retry public inquiries" />}
           {messagesBox === 'dms' ? (
             <div className="grid md:grid-cols-12 gap-4 bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden min-h-[460px]">
               {/* Threads List */}
               <div className={`md:col-span-4 md:border-r border-stone-200 divide-y divide-stone-100 ${activePartnerId ? 'hidden md:block' : ''}`}>
                 <div className="p-4 font-bold text-sm text-[#1C241E] bg-stone-50">Conversations</div>
-                {threads.length === 0 ? (
+                {threads.length === 0 ? threadsPhase === 'ready' && (
                   <div className="p-6 text-center text-xs text-stone-500">
                     No direct messages yet. Visit the <strong>Breeders</strong> tab or any public profile to start a conversation!
                   </div>
@@ -1833,7 +1896,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                 </div>
               </div>
 
-              {inquiries.length === 0 ? (
+              {inquiries.length === 0 ? inquiriesPhase === 'ready' && (
                 <div className="p-10 text-center text-sm text-stone-500">
                   No public inquiries yet. Share your public profile link to receive buyer &amp; pedigree messages!
                 </div>
