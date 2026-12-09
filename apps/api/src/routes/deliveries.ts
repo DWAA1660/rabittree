@@ -1347,8 +1347,8 @@ export function createDeliveriesRouter(db: DB): Router {
 
     const action = String(req.body?.action || '').trim();
     const requestedStatus = String(req.body?.status || existing.status);
-    if (route.status === 'cancelled' && (action || requestedStatus !== 'cancelled')) {
-      res.status(409).json({ error: 'This route is cancelled.' });
+    if (['cancelled', 'completed'].includes(route.status) && (action || requestedStatus !== 'cancelled')) {
+      res.status(409).json({ error: 'This route is closed to reservation changes.' });
       return;
     }
     if (!action && !['pending', 'approved', 'declined', 'cancelled'].includes(requestedStatus)) {
