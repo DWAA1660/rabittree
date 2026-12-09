@@ -1,23 +1,89 @@
 import { localDateKey } from '@rabbittree/shared';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Baby, Plus, X } from 'lucide-react';
 import { addDays, getSpeciesTerms, type BreedChainTemplate, type Litter, type Rabbit, type Species } from '@rabbittree/shared';
 import { ApiError, apiFetch, discardOfflineWrite, getOfflineQueue, isOfflineQueued, type OfflineQueuedResult } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
+type LoadingPhase = 'loading' | 'ready' | 'error';
+
+function useLitterResource<T>(path: string) {
+  const [state, setState] = useState<{ path: string; phase: LoadingPhase; items: T[] }>({
+    path, phase: 'loading', items: [],
+  });
+  const request = useRef<AbortController | null>(null);
+  const reload = useCallback(async () => {
+    request.current?.abort();
+    const next = new AbortController();
+    request.current = next;
+    setState((previous) => ({ path, phase: 'loading', items: previous.path === path ? previous.items : [] }));
+    try {
+      const items = await apiFetch<T[]>(path, { signal: next.signal });
+      if (!next.signal.aborted) setState({ path, phase: 'ready', items });
+    } catch {
+      if (!next.signal.aborted) setState((previous) => ({ ...previous, phase: 'error' }));
+    }
+  }, [path]);
+  useEffect(() => {
+    void reload();
+    return () => request.current?.abort();
+  }, [reload]);
+  return state.path === path ? { ...state, reload } : { phase: 'loading' as const, items: [] as T[], reload };
+}
+
+function ResourceNotice({ phase, subject, stale, reload }: {
+  phase: LoadingPhase; subject: string; stale: boolean; reload: () => Promise<void>;
+}) {
+  if (phase === 'ready') return null;
+  return phase === 'loading'
+    ? <p role="status" className="text-sm text-stone-600">Loading {subject}…</p>
+    : <div className="rounded-xl border border-amber-200 p-2 text-sm">
+        <p role="alert">Could not load {subject}.{stale ? ' Showing the last loaded results.' : ''}</p>
+        <button type="button" className="workspace-button mt-1" onClick={() => void reload()}>Retry {subject}</button>
+      </div>;
+}
+
+function parentAvailable(animal: Rabbit | undefined) {
+  return Boolean(animal && ['active', 'junior', 'for_sale'].includes(animal.status));
+}
+
+function parentChoiceLabel(animal: Rabbit) {
+  const name = [animal.prefix, animal.name].filter(Boolean).join(' ');
+  const tattoo = animal.tattoo ? ` (${animal.tattoo})` : '';
+  const status = animal.status.replaceAll('_', ' ');
+  return `${name}${tattoo}${parentAvailable(animal) ? '' : ` · ${status} (unavailable)`}`;
+}
+
 export function LittersPage() {
   const { settings } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [litters, setLitters] = useState<Litter[]>([]);
-  const [rabbits, setRabbits] = useState<Rabbit[]>([]);
-  const [chains, setChains] = useState<BreedChainTemplate[]>([]);
-  const [statusFilter, setStatusFilter] = useState('all');
+  const requestedStatus = searchParams.get('status');
+  const statusFilter = requestedStatus && ['active', 'bred', 'palpated', 'kindled', 'weaned', 'missed', 'archived'].includes(requestedStatus) ? requestedStatus : 'all';
+  function setStatusFilter(status: string) {
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (status === 'all') next.delete('status');
+      else next.set('status', status);
+      return next;
+    });
+  }
+  const litterList = useLitterResource<Litter>(`/litters?status=${statusFilter === 'active' ? 'all' : statusFilter}`);
+  const herd = useLitterResource<Rabbit>('/rabbits');
+  const templates = useLitterResource<BreedChainTemplate>('/breed-chains');
+  const litters = statusFilter === 'active'
+    ? litterList.items.filter(litter => ['bred', 'palpated', 'kindled'].includes(litter.status))
+    : litterList.items;
+  const { items: rabbits } = herd;
+  const { items: chains } = templates;
   const [showNew, setShowNew] = useState(searchParams.get('new') === '1');
   const [banner, setBanner] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const saveInFlight = useRef(false);
+
+  const rememberedParents = useRef<Partial<Record<Species, { sireId: string; damId: string }>>>({});
+  const [parentNotice, setParentNotice] = useState('');
 
   const defaultSpecies: Species = settings?.speciesMode === 'cavies' ? 'cavy' : 'rabbit';
   const terms = getSpeciesTerms(settings?.speciesMode);
@@ -33,36 +99,52 @@ export function LittersPage() {
     notes: '',
   });
 
-  async function load() {
-    const [lit, rab, ch] = await Promise.all([
-      apiFetch<Litter[]>(`/litters?status=${statusFilter}`),
-      apiFetch<Rabbit[]>('/rabbits'),
-      apiFetch<BreedChainTemplate[]>('/breed-chains'),
-    ]);
-    setLitters(lit);
-    setRabbits(rab);
-    setChains(ch);
-    const def = ch.find((c) => c.isDefault) || ch[0];
-    if (def && !form.chainTemplateId) {
-      setForm((f) => ({ ...f, chainTemplateId: def.id }));
+  useEffect(() => {
+    const def = chains.find((c) => c.isDefault) || chains[0];
+    if (def) setForm((f) => f.chainTemplateId ? f : { ...f, chainTemplateId: def.id });
+  }, [chains]);
+
+  function chooseSpecies(next: Species) {
+    if (next === form.species) return;
+    rememberedParents.current[form.species] = { sireId: form.sireId, damId: form.damId };
+    const previous = rememberedParents.current[next];
+    function restore(id: string | undefined, sex: Rabbit['sex']) {
+      return id && parentAvailable(rabbits.find((animal) => animal.id === id && animal.species === next && animal.sex === sex)) ? id : '';
+    }
+    const sireId = restore(previous?.sireId, 'buck');
+    const damId = restore(previous?.damId, 'doe');
+    const matchingChain = next === 'cavy' ? chains.find((c) => c.name.toLowerCase().includes('cavy'))
+      : chains.find((c) => c.isDefault && !c.name.toLowerCase().includes('cavy')) || chains[0];
+    setForm((current) => ({ ...current, species: next, sireId, damId, chainTemplateId: matchingChain?.id ?? current.chainTemplateId }));
+    if (!sireId || !damId) {
+      setParentNotice(!sireId && !damId ? 'Choose a sire and dam for the selected species.' :
+        !sireId ? 'Choose a replacement sire for the selected species.' : 'Choose a replacement dam for the selected species.');
+    } else {
+      setParentNotice('Your previously selected parents for this species were restored.');
     }
   }
-
-  useEffect(() => {
-    load();
-  }, [statusFilter]);
 
   function closeBreedingForm() {
     if (saveInFlight.current) return;
     setSaveError('');
     setShowNew(false);
-    setSearchParams({});
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('new');
+      return next;
+    });
   }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     // Lock immediately, before React has rendered the disabled form.
-    if (saveInFlight.current) return;
+    if (saveInFlight.current || (herd.phase !== 'ready' && !rabbits.length)) return;
+    const validParent = (id: string, sex: Rabbit['sex']) =>
+      parentAvailable(rabbits.find((animal) => animal.id === id && animal.species === form.species && animal.sex === sex));
+    if (!validParent(form.sireId, 'buck') || !validParent(form.damId, 'doe')) {
+      setParentNotice('Select available parents of the matching species before recording breeding.');
+      return;
+    }
     saveInFlight.current = true;
     setSaving(true);
     setSaveError('');
@@ -116,9 +198,7 @@ export function LittersPage() {
       ? '' // The outbox tracks queued creations through confirmation.
       : `Litter ${res.litter.code} created with ${res.generatedTasksCount} automated Breed Chain task${res.generatedTasksCount === 1 ? '' : 's'}!`;
     setBanner(confirmation);
-    void load().catch(() => {
-      setBanner(`${confirmation ? confirmation + ' ' : ''}The litter list could not refresh. Reload to see the latest records.`);
-    });
+    void litterList.reload();
   }
 
   const bucks = rabbits.filter((r) => r.sex === 'buck' && (form.species ? r.species === form.species : true));
@@ -154,8 +234,12 @@ export function LittersPage() {
         </div>
       )}
 
+      {statusFilter === 'active' && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: bred, palpated, or kindled litters.</span>
+        <button type="button" onClick={() => setStatusFilter('all')} className="workspace-button">Clear dashboard litters filter</button>
+      </div>}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {['all', 'bred', 'palpated', 'kindled', 'weaned', 'missed', 'archived'].map((st) => (
+        {['all', 'active', 'bred', 'palpated', 'kindled', 'weaned', 'missed', 'archived'].map((st) => (
           <button
             key={st}
             onClick={() => setStatusFilter(st)}
@@ -168,12 +252,13 @@ export function LittersPage() {
         ))}
       </div>
 
-      {litters.length === 0 ? (
+      <ResourceNotice phase={litterList.phase} subject="litters" stale={Boolean(litters.length)} reload={litterList.reload} />
+      {litters.length === 0 ? (litterList.phase === 'ready' ? (
         <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center">
           <Baby className="w-10 h-10 text-stone-300 mx-auto mb-2" />
           <p className="text-stone-600 font-medium">No litters in this view yet.</p>
         </div>
-      ) : (
+      ) : null) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
           {litters.map((l) => (
             <Link
@@ -263,20 +348,8 @@ export function LittersPage() {
                     key={sp.id}
                     type="button"
                     disabled={saving}
-                    onClick={() => {
-                      const nextSp = sp.id as Species;
-                      const matchingChain =
-                        nextSp === 'cavy'
-                          ? chains.find((c) => c.name.toLowerCase().includes('cavy'))
-                          : chains.find((c) => c.isDefault && !c.name.toLowerCase().includes('cavy')) || chains[0];
-                      setForm((f) => ({
-                        ...f,
-                        species: nextSp,
-                        sireId: '',
-                        damId: '',
-                        chainTemplateId: matchingChain?.id || f.chainTemplateId,
-                      }));
-                    }}
+                    aria-pressed={form.species === sp.id}
+                    onClick={() => chooseSpecies(sp.id as Species)}
                     className={`py-2 px-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
                       form.species === sp.id
                         ? 'bg-[#1B4332] text-white border-[#1B4332]'
@@ -287,42 +360,42 @@ export function LittersPage() {
                   </button>
                 ))}
               </div>
+              <ResourceNotice phase={herd.phase} subject="parent choices" stale={Boolean(rabbits.length)} reload={herd.reload} />
+              {parentNotice && <p role="status" className="text-sm text-stone-700">{parentNotice}</p>}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-blue-700 mb-1">
+                  <label htmlFor="breeding-sire" className="block text-xs font-semibold text-blue-700 mb-1">
                     Sire ({formTerms.maleLabel})
                   </label>
                   <select
                     required
                     disabled={saving}
+                    id="breeding-sire"
                     value={form.sireId}
-                    onChange={(e) => setForm({ ...form, sireId: e.target.value })}
+                    onChange={(e) => { setParentNotice(''); setForm({ ...form, sireId: e.target.value }); }}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                   >
                     <option value="">Select {formTerms.maleLabel.toLowerCase()}...</option>
                     {bucks.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} {b.tattoo ? `(${b.tattoo})` : ''}
-                      </option>
+                      <option key={b.id} value={b.id} disabled={!parentAvailable(b)}>{parentChoiceLabel(b)}</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-rose-700 mb-1">
+                  <label htmlFor="breeding-dam" className="block text-xs font-semibold text-rose-700 mb-1">
                     Dam ({formTerms.femaleLabel})
                   </label>
                   <select
                     required
                     disabled={saving}
+                    id="breeding-dam"
                     value={form.damId}
-                    onChange={(e) => setForm({ ...form, damId: e.target.value })}
+                    onChange={(e) => { setParentNotice(''); setForm({ ...form, damId: e.target.value }); }}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                   >
                     <option value="">Select {formTerms.femaleLabel.toLowerCase()}...</option>
                     {does.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} {d.tattoo ? `(${d.tattoo})` : ''}
-                      </option>
+                      <option key={d.id} value={d.id} disabled={!parentAvailable(d)}>{parentChoiceLabel(d)}</option>
                     ))}
                   </select>
                 </div>
@@ -380,11 +453,12 @@ export function LittersPage() {
                 </div>
               </div>
 
+              <ResourceNotice phase={templates.phase} subject="breed chain templates" stale={Boolean(chains.length)} reload={templates.reload} />
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">Automated Breed Chain</label>
                 <select
                   disabled={saving}
-                  value={form.chainTemplateId}
+                  value={form.chainTemplateId || 'none'}
                   onChange={(e) => setForm({ ...form, chainTemplateId: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                 >
@@ -420,7 +494,7 @@ export function LittersPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || (herd.phase !== 'ready' && !rabbits.length)}
                   className="px-5 py-2 rounded-xl bg-[#1B4332] text-white text-sm font-semibold cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {saving ? 'Recording breeding…' : 'Record Breeding'}

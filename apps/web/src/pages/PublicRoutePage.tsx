@@ -1,7 +1,7 @@
 import { publicUrl } from '../lib/publicUrl';
 import { RouteItinerary } from '../components/RouteItinerary';
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
@@ -27,7 +27,7 @@ import {
   formatRouteEta,
   type PublicRouteDetail,
   type RouteAvailableRabbit,
-  type Species,
+  type RouteWaypoint,
 } from '@rabbittree/shared';
 import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -37,6 +37,32 @@ const ROUTE_TYPE_LABELS: Record<PublicRouteDetail['route']['routeType'], string>
   show_run: 'ARBA Show Run',
   rabbit_train: 'Rabbit Train',
 };
+
+const SHARED_FILTERS = ['stop', 'species', 'breed', 'sex', 'maxPriceCents'] as const;
+
+function stopFingerprint(stop: RouteWaypoint) {
+  // The waypoint positions can shift when a different stop is removed. Keep
+  // public route choices tied to the stop's details, without putting the
+  // stop's street/meeting-point text in a share URL.
+  const input = JSON.stringify([stop.kind, stop.city, stop.meetingSpot, stop.lat, stop.lon, stop.eta, stop.timeZone]);
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < input.length; i++) hash = ((hash ^ BigInt(input.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn;
+  return hash.toString(36);
+}
+
+function resolvePickup(waypoints: RouteWaypoint[], selection: string) {
+  const same = waypoints.filter((stop) => stopFingerprint(stop) === selection);
+  return same.length === 1 ? same[0] : undefined;
+}
+
+function shareableFilterParams(params: URLSearchParams) {
+  const result = new URLSearchParams();
+  for (const key of SHARED_FILTERS) {
+    const value = params.get(key);
+    if (value) result.set(key, value);
+  }
+  return result;
+}
 
 export function PublicRoutePage({ standalone = false }: { standalone?: boolean }) {
   const { id } = useParams<{ id: string }>();
@@ -51,13 +77,49 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
   const activeRequest = useRef<AbortController | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Filters
-  const [pickupStopIndex, setPickupStopIndex] = useState<string>('');
-  const [selectedBreed, setSelectedBreed] = useState('all');
-  const [speciesFilter, setSpeciesFilter] = useState<'all' | Species>('all');
-  const [sex, setSex] = useState('all');
-  const [maxPrice, setMaxPrice] = useState('');
-  const [q, setQ] = useState('');
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const appliedQuery = typeof location.state?.publicRouteQuery === 'string' ? location.state.publicRouteQuery : '';
+  const selection = params.get('stop') || '';
+  const selectedBreed = params.get('breed') || 'all';
+  const speciesValue = params.get('species');
+  const speciesFilter = speciesValue === 'rabbit' || speciesValue === 'cavy' ? speciesValue : 'all';
+  const sexValue = params.get('sex');
+  const sex = sexValue === 'buck' || sexValue === 'doe' ? sexValue : 'all';
+  const priceCents = Number(params.get('maxPriceCents'));
+  const appliedPrice = Number.isSafeInteger(priceCents) && priceCents > 0 ? String(priceCents / 100) : '';
+  const [maxPrice, setMaxPrice] = useState(appliedPrice);
+  const [q, setQ] = useState(appliedQuery);
+  const [stopNotice, setStopNotice] = useState('');
+  const [refresh, setRefresh] = useState(0);
+
+  // A species/sex/stop navigation should not overwrite text that the
+  // filter form is about to commit. Reset only when that applied value changes.
+  useEffect(() => { setMaxPrice(appliedPrice); }, [appliedPrice]);
+  useEffect(() => { setQ(appliedQuery); }, [appliedQuery]);
+
+  function updateFilters(key?: (typeof SHARED_FILTERS)[number], value = '') {
+    if (key === 'stop') setStopNotice('');
+    // BrowserRouter updates the URL immediately; use it as the last write
+    // when two controls change before React commits the first render.
+    const current = shareableFilterParams(new URLSearchParams(window.location.search));
+    const next = new URLSearchParams(current);
+    if (key) {
+      if (value && value !== 'all') next.set(key, value);
+      else next.delete(key);
+    }
+    const cents = Math.round(Number(maxPrice) * 100);
+    if (Number.isSafeInteger(cents) && cents > 0) next.set('maxPriceCents', String(cents));
+    else next.delete('maxPriceCents');
+    const query = q.trim();
+    if (next.toString() === current.toString() && query === appliedQuery) {
+      setRefresh((value) => value + 1);
+      return;
+    }
+    // Freeform search text is restored on Back in this tab, but the share
+    // URL only carries public structured browse choices.
+    setParams(next, { state: { ...location.state, publicRouteQuery: query } });
+  }
 
   async function load() {
     if (!id) {
@@ -72,20 +134,49 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
     setError(null);
     try {
       const qs = new URLSearchParams();
-      if (pickupStopIndex !== '') qs.set('pickupStopIndex', pickupStopIndex);
       if (selectedBreed !== 'all') qs.set('breed', selectedBreed);
       if (speciesFilter !== 'all') qs.set('species', speciesFilter);
       if (sex !== 'all') qs.set('sex', sex);
-      if (maxPrice && Number(maxPrice) > 0) qs.set('maxPriceCents', String(Math.round(Number(maxPrice) * 100)));
-      if (q.trim()) qs.set('q', q.trim());
+      if (appliedPrice) qs.set('maxPriceCents', String(priceCents));
+      if (appliedQuery) qs.set('q', appliedQuery);
 
-      const res = await apiFetch<PublicRouteDetail>(`/public/routes/${encodeURIComponent(id)}?${qs.toString()}`, {
+      const fetchRoute = () => apiFetch<PublicRouteDetail>(`/public/routes/${encodeURIComponent(id)}?${qs.toString()}`, {
         signal: request.signal,
         offlineCache: false,
         cache: 'no-store',
       });
-      if (!res?.route) throw new Error('Unrecognized route response');
-      if (activeRequest.current === request && !request.signal.aborted) setData(res);
+      const current = () => activeRequest.current === request && !request.signal.aborted;
+      function clearRemovedStop() {
+        setData(null);
+        setStopNotice('The selected pickup stop is no longer on this route or has changed. Showing all stops instead.');
+        const next = shareableFilterParams(params);
+        next.delete('stop');
+        setParams(next, { replace: true, state: location.state });
+      }
+
+      const initial = await fetchRoute();
+      if (!current()) return;
+      if (!initial?.route) throw new Error('Unrecognized route response');
+      if (!selection) {
+        setData(initial);
+        return;
+      }
+      const selected = resolvePickup(initial.route.waypoints, selection);
+      if (!selected) {
+        clearRemovedStop();
+        return;
+      }
+
+      qs.set('pickupStopIndex', String(selected.index));
+      const filtered = await fetchRoute();
+      if (!current()) return;
+      if (!filtered?.route) throw new Error('Unrecognized route response');
+      if (resolvePickup(filtered.route.waypoints, selection)?.index !== selected.index) {
+        clearRemovedStop();
+        return;
+      }
+      setStopNotice('');
+      setData(filtered);
     } catch (error) {
       if (request.signal.aborted || activeRequest.current !== request) return;
       const gone = error instanceof ApiError && (error.status === 404 || error.status === 410);
@@ -102,10 +193,11 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
   useEffect(() => {
     void load();
     return () => activeRequest.current?.abort();
-  }, [id, pickupStopIndex, selectedBreed, speciesFilter, sex]);
+  }, [id, selection, selectedBreed, speciesFilter, sex, appliedPrice, appliedQuery, refresh]);
 
   function copyShareUrl() {
-    const url = publicUrl(`/routes/${id}`);
+    const query = shareableFilterParams(params).toString();
+    const url = publicUrl(`/routes/${id}${query ? '?' + query : ''}`);
     navigator.clipboard?.writeText(url).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -120,8 +212,8 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
   }
 
   const route = data?.route;
-  const selectedPickupWp =
-    route && pickupStopIndex !== '' ? route.waypoints[Number(pickupStopIndex)] || null : null;
+  const selectedPickupWp = route && selection ? resolvePickup(route.waypoints, selection) : undefined;
+  const pickupStopIndex = selectedPickupWp ? String(selectedPickupWp.index) : '';
 
   const content = (
     <div className="space-y-5">
@@ -186,7 +278,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
           {/* Route Hero Card */}
           <div className="bg-gradient-to-br from-[#1B4332] to-[#2D6A4F] text-white rounded-2xl p-5 sm:p-6 shadow-md space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
+              <div className="min-w-0 max-w-full space-y-1 [overflow-wrap:anywhere]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-white/15 text-[#D8F3DC]">
                     {ROUTE_TYPE_LABELS[route.routeType]}
@@ -245,7 +337,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
             </div>
 
             {route.notes && (
-              <p className="text-xs text-white/90 bg-black/15 rounded-xl px-3.5 py-2">{route.notes}</p>
+              <p className="text-xs text-white/90 bg-black/15 rounded-xl px-3.5 py-2 [overflow-wrap:anywhere]">{route.notes}</p>
             )}
 
             {/* Interactive Clickable Stops Strip */}
@@ -257,7 +349,8 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setPickupStopIndex('')}
+                    aria-pressed={pickupStopIndex === ''}
+                    onClick={() => updateFilters('stop')}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
                       pickupStopIndex === ''
                         ? 'bg-white text-[#1B4332]'
@@ -272,17 +365,20 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
                       <button
                         key={wp.index}
                         type="button"
-                        onClick={() => setPickupStopIndex(active ? '' : String(wp.index))}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
+                        aria-pressed={active}
+                        onClick={() => updateFilters('stop', active ? '' : stopFingerprint(wp))}
+                        className={`inline-flex min-w-0 max-w-full items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition [overflow-wrap:anywhere] ${
                           active
                             ? 'bg-amber-300 text-[#1C241E]'
                             : 'bg-white/15 text-white hover:bg-white/25'
                         }`}
                       >
                         <MapPin className="w-3 h-3 shrink-0" />
-                        {wp.city.split(',')[0]}
-                        {wp.kind === 'origin' ? ' (Start)' : wp.kind === 'destination' ? ' (End)' : ''}
-                        {wp.eta && ` — ${formatRouteEta(wp.eta, wp.timeZone)}`}
+                        <span className="min-w-0">
+                          {wp.city.split(',')[0]}
+                          {wp.kind === 'origin' ? ' (Start)' : wp.kind === 'destination' ? ' (End)' : ''}
+                          {wp.eta && ` — ${formatRouteEta(wp.eta, wp.timeZone)}`}
+                        </span>
                       </button>
                     );
                   })}
@@ -301,15 +397,18 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              load();
+              updateFilters();
             }}
             className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap items-center gap-2.5"
           >
             <select
               value={pickupStopIndex}
               aria-label="Your pickup from driver"
-              onChange={(e) => setPickupStopIndex(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold"
+              onChange={(e) => {
+                const stop = route.waypoints.find((entry) => String(entry.index) === e.target.value);
+                updateFilters('stop', stop ? stopFingerprint(stop) : '');
+              }}
+              className="min-w-0 max-w-full px-2.5 py-1.5 rounded-xl border border-[#B7E4C7] bg-[#EDF6F0] text-[#1B4332] text-xs font-bold"
             >
               <option value="">Your pickup from driver: Any stop</option>
               {route.waypoints.map((wp) => (
@@ -323,6 +422,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
             <div className="relative flex-1 min-w-[160px]">
               <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
+                aria-label="Search route listings"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Search breed, color, seller..."
@@ -332,7 +432,8 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
 
             <select
               value={speciesFilter}
-              onChange={(e) => setSpeciesFilter(e.target.value as 'all' | Species)}
+              aria-label="Listing species"
+              onChange={(e) => updateFilters('species', e.target.value)}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="all">All Species</option>
@@ -340,13 +441,16 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
               <option value="cavy">🐹 Cavies</option>
             </select>
 
-            {data.breeds.length > 0 && (
+            {(data.breeds.length > 0 || selectedBreed !== 'all') && (
               <select
                 value={selectedBreed}
-                onChange={(e) => setSelectedBreed(e.target.value)}
+                aria-label="Listing breed"
+                onChange={(e) => updateFilters('breed', e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
               >
                 <option value="all">All Breeds</option>
+                {selectedBreed !== 'all' && !data.breeds.some(({ breed }) => breed === selectedBreed) &&
+                  <option value={selectedBreed}>{selectedBreed} (0)</option>}
                 {data.breeds.map((b) => (
                   <option key={b.breed} value={b.breed}>
                     {b.breed} ({b.count})
@@ -357,7 +461,8 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
 
             <select
               value={sex}
-              onChange={(e) => setSex(e.target.value)}
+              aria-label="Listing sex"
+              onChange={(e) => updateFilters('sex', e.target.value)}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
               <option value="all">All Sexes</option>
@@ -368,7 +473,9 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
             <input
               type="number"
               min="0"
+              step="0.01"
               placeholder="Max Price ($)"
+              aria-label="Maximum listing price"
               value={maxPrice}
               onChange={(e) => setMaxPrice(e.target.value)}
               className="w-28 px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
@@ -379,6 +486,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
             </button>
           </form>
 
+          {stopNotice && <p role="status" className="text-sm text-stone-700">{stopNotice}</p>}
           {selectedPickupWp && (
             <div className="text-xs text-[#1B4332] bg-[#EDF6F0] border border-[#B7E4C7] rounded-xl px-3.5 py-2 font-medium">
               Showing for-sale animals that can reach <strong>{selectedPickupWp.city}</strong>
@@ -389,7 +497,9 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
           )}
 
           {/* Available Rabbits Grid */}
-          {data.listings.length === 0 ? (
+          {loading ? (
+            <p role="status" className="text-sm text-stone-600">Updating route listings…</p>
+          ) : data.listings.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#E5E2D8] p-12 text-center space-y-2">
               <ShoppingBag className="w-10 h-10 text-stone-300 mx-auto" />
               <p className="font-semibold text-stone-700">

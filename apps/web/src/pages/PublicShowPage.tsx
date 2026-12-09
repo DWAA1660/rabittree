@@ -5,6 +5,8 @@ import { localDateKey, type PublicShowDetail } from '@rabbittree/shared';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch, apiUrl, getToken } from '../lib/api';
 import { publicUrl } from '../lib/publicUrl';
+import { exportFile } from '../lib/fileExport';
+import { publicShowCalendar } from '../lib/publicShowCalendar';
 import { publicShowPath, publicShowStatus, showRsvpSignInPath } from '../lib/publicShow';
 
 type Rsvp = { status: 'going' | 'interested' | null; bringingCount: number };
@@ -20,6 +22,9 @@ function ShowDetail({ showId }: { showId: string }) {
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
   const [share, setShare] = useState<'closed' | 'copied' | 'manual'>('closed');
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [calendarResult, setCalendarResult] = useState('');
+  const [calendarError, setCalendarError] = useState('');
   const canonicalUrl = publicUrl(publicShowPath(showId));
   const rsvpPath = `/shows/upcoming/${encodeURIComponent(showId)}/rsvp`;
   const isPublished = view.state === 'ready';
@@ -100,6 +105,23 @@ function ShowDetail({ showId }: { showId: string }) {
     }
   }
 
+  async function saveCalendar(show: PublicShowDetail) {
+    if (calendarBusy) return;
+    setCalendarBusy(true);
+    setCalendarError('');
+    setCalendarResult('');
+    try {
+      const file = new Blob([publicShowCalendar(show, canonicalUrl)], { type: 'text/calendar;charset=utf-8' });
+      const result = await exportFile(file, 'rabbittree-show.ics');
+      if (result === 'download-started') setCalendarResult('Calendar download started.');
+      else if (result === 'shared') setCalendarResult('Calendar file shared.');
+    } catch {
+      setCalendarError('Could not prepare this show’s calendar file. Try again.');
+    } finally {
+      setCalendarBusy(false);
+    }
+  }
+
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(canonicalUrl);
@@ -150,8 +172,8 @@ function ShowDetail({ showId }: { showId: string }) {
                 </label>
               )}
               <h1 className="mt-3 break-words text-2xl font-extrabold text-[#1C241E] sm:text-3xl">{show.title}</h1>
-              {show.clubName && <p className="mt-1 text-sm font-semibold text-stone-600">{show.clubName}</p>}
-              <dl className="my-5 grid gap-4 text-sm sm:grid-cols-2">
+              {show.clubName && <p className="mt-1 text-sm font-semibold text-stone-600 [overflow-wrap:anywhere]">{show.clubName}</p>}
+              <dl className="my-5 grid gap-4 text-sm [overflow-wrap:anywhere] sm:grid-cols-2">
                 <div className="space-y-1">
                   <dt className="font-bold"><Calendar size={16} aria-hidden="true" className="mr-1 inline-block" /> Schedule</dt>
                   <dd>Starts <time dateTime={show.startDate}>{show.startDate}</time>{show.startTime ? ` at ${show.startTime}` : ' · start time not posted'}</dd>
@@ -174,6 +196,16 @@ function ShowDetail({ showId }: { showId: string }) {
                   ) : 'Not posted'}</dd>
                 </div>
               </dl>
+              {!show.cancelled && (
+                <section aria-label="Calendar download" className="mb-4 space-y-2">
+                  <button className="workspace-button" type="button" disabled={calendarBusy} onClick={() => void saveCalendar(show)}>
+                    <Calendar size={16} aria-hidden="true" /> {calendarBusy ? 'Preparing calendar file…' : 'Download calendar event'}
+                  </button>
+                  {(show.startTime || show.endTime) && <p className="text-xs text-stone-600">No venue time zone was published. The download saves the event as all-day and includes the posted local times in its details.</p>}
+                  {calendarResult && <p role="status" className="text-xs text-emerald-800">{calendarResult}</p>}
+                  {calendarError && <p role="alert" className="text-xs text-red-800">{calendarError}</p>}
+                </section>
+              )}
               <section aria-labelledby="show-rsvp" className="space-y-3 border-t border-stone-200 pt-4">
                 <h2 id="show-rsvp" className="font-bold">RSVP</h2>
                 {rsvpClosed && <p className="text-sm">This show is not accepting new RSVPs.</p>}

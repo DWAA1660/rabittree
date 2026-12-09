@@ -45,7 +45,7 @@ function SavedSearches({ userId }: { userId: string }) {
         <ul className="divide-y divide-stone-100">
           {searches.map((query) => (
             <li key={query} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <Link className="font-semibold underline text-[#1B4332]" to={`/marketplace?${query}`}>
+              <Link className="min-w-0 max-w-full font-semibold underline text-[#1B4332] [overflow-wrap:anywhere]" to={`/marketplace?${query}`}>
                 {searchLabel(query)}
               </Link>
               <button className="workspace-button" type="button" aria-label={`Remove saved search: ${searchLabel(query)}`}

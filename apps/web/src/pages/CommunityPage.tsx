@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { ConversationMessageViewport } from '../components/ConversationMessageViewport';
 import {
   ArrowLeft,
   ArrowRightLeft,
   Award,
   Camera,
   Check,
-  CheckCircle2,
   ExternalLink,
   GitFork,
   Heart,
@@ -47,6 +47,7 @@ import { communityDraftKey, decodeCommunityDraft, decodeMessageDraft, EMPTY_POST
 import { useAuth } from '../context/AuthContext';
 import { triggerNotificationsRefresh } from '../components/NotificationsMenu';
 import { CommunitySafety, type SafetyTarget } from '../components/CommunitySafety';
+import { ChatListingSaleAction } from '../components/ChatListingSaleAction';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { ShowsPage } from './ShowsPage';
 
@@ -234,6 +235,23 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     breedTag: string;
   } | null>(null);
 
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [confirmDiscardEdit, setConfirmDiscardEdit] = useState(false);
+  const originalEdit = useRef('');
+  const editPending = useRef(false);
+  const editDialog = useRef<HTMLDialogElement>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  const [reactionSaving, setReactionSaving] = useState<Record<string, boolean>>({});
+  const [reactionErrors, setReactionErrors] = useState<Record<string, string>>({});
+  const pendingReactions = useRef(new Set<string>());
+  const editingPostId = editingPost?.id;
+  useEffect(() => {
+    const dialog = editDialog.current;
+    if (editingPostId && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [editingPostId]);
+
   // Directory state
   const { value: directory, setValue: setDirectory, phase: directoryPhase, load: requestDirectory } = useCommunityResource<BreederDirectoryItem>();
   const appliedDirectorySearch = useRef('');
@@ -248,6 +266,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   const { value: threads, phase: threadsPhase, load: requestThreads } = useCommunityResource<MessageThread>();
   const { value: inquiries, setValue: setInquiries, phase: inquiriesPhase, load: requestInquiries } = useCommunityResource<PublicInquiry>();
   const activePartnerId = searchParams.get('message') || '';
+  const listingMutationVersion = useRef(0);
+  const attachmentVersions = useRef(new Map<string, number>());
   const activePartnerRef = useRef(activePartnerId);
   activePartnerRef.current = activePartnerId;
   const listingId = searchParams.get('rabbit') || '';
@@ -308,8 +328,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     setAttachedListing(null);
     if (!listingId) return;
     let current = true;
+    const mutationVersion = attachmentVersions.current.get(listingId);
     apiFetch<MessageListingAttachment>(`/community/listing-preview/${encodeURIComponent(listingId)}`)
-      .then((preview) => { if (current) setAttachedListing(preview); })
+      .then((preview) => { if (current && mutationVersion === attachmentVersions.current.get(listingId)) setAttachedListing(preview); })
       .catch(() => { if (current) setListingError('Could not load the attached listing. Reopen the listing or remove the attachment to send.'); });
     return () => { current = false; };
   }, [listingId, activePartnerId]);
@@ -353,10 +374,11 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     return Promise.all([loadThreads(background), loadInquiries(background)]);
   }
 
-  async function loadThreadMessages(otherUserId: string) {
+  async function loadThreadMessages(otherUserId: string, liveOnly = false) {
     if (!otherUserId) return;
-    const res = await apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${otherUserId}`);
-    if (activePartnerRef.current !== otherUserId) return;
+    const mutationVersion = listingMutationVersion.current;
+    const res = await apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${otherUserId}`, { offlineCache: !liveOnly });
+    if (activePartnerRef.current !== otherUserId || mutationVersion !== listingMutationVersion.current) return;
     setActivePartner(res.partner);
     setMessages(res.messages);
     setCommunicationBlocked(Boolean(res.communicationBlocked));
@@ -370,9 +392,10 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
       if (!navigator.onLine) return;
       void loadThreadsAndInquiries(true);
       if (activePartnerId) {
-        apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${activePartnerId}`)
+        const mutationVersion = listingMutationVersion.current;
+        apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${activePartnerId}`, { offlineCache: false })
           .then((res) => {
-            if (activePartnerRef.current !== activePartnerId) return;
+            if (activePartnerRef.current !== activePartnerId || mutationVersion !== listingMutationVersion.current) return;
             setActivePartner(res.partner);
             setMessages(res.messages);
             setCommunicationBlocked(Boolean(res.communicationBlocked));
@@ -494,12 +517,23 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   }
 
   async function handleLike(postId: string) {
-    const res = await apiFetch<{ liked: boolean; likesCount: number }>(`/community/posts/${postId}/like`, {
-      method: 'POST',
-    });
-    setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, likedByMe: res.liked, likesCount: res.likesCount } : p))
-    );
+    if (pendingReactions.current.has(postId)) return;
+    pendingReactions.current.add(postId);
+    setReactionSaving((current) => ({ ...current, [postId]: true }));
+    setReactionErrors((current) => ({ ...current, [postId]: '' }));
+    try {
+      const result = await apiFetch<{ liked: boolean; likesCount: number }>(`/community/posts/${postId}/like`, { method: 'POST' });
+      setPosts((previous) => previous.map((post) => (
+        post.id === postId ? { ...post, likedByMe: result.liked, likesCount: result.likesCount } : post
+      )));
+    } catch {
+      setReactionErrors((current) => ({ ...current, [postId]: 'Could not confirm the reaction. Check its current state before trying again.' }));
+      // A lost response may still have reached the server; reconcile without sending another toggle.
+      await loadFeed().catch(() => {});
+    } finally {
+      pendingReactions.current.delete(postId);
+      setReactionSaving((current) => ({ ...current, [postId]: false }));
+    }
   }
 
   async function handleAddComment(e: React.FormEvent<HTMLFormElement>, postId: string) {
@@ -541,20 +575,45 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     loadFeed();
   }
 
-  async function handleSaveEditPost(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingPost) return;
-    await apiFetch(`/community/posts/${editingPost.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        postType: editingPost.postType,
-        title: editingPost.title,
-        body: editingPost.body,
-        breedTag: editingPost.breedTag,
-      }),
-    });
+  function openEditPost(post: CommunityPost, trigger: HTMLButtonElement) {
+    const draft = { id: post.id, postType: post.postType, title: post.title, body: post.body, breedTag: post.breedTag };
+    originalEdit.current = JSON.stringify(draft);
+    editTrigger.current = trigger;
+    setEditError('');
+    setConfirmDiscardEdit(false);
+    setEditingPost(draft);
+  }
+
+  function closeEditPost() {
+    editDialog.current?.close();
+    setConfirmDiscardEdit(false);
     setEditingPost(null);
-    loadFeed();
+    if (editTrigger.current?.isConnected) editTrigger.current.focus();
+  }
+
+  function requestEditClose() {
+    if (editPending.current || !editingPost) return;
+    if (JSON.stringify(editingPost) !== originalEdit.current) setConfirmDiscardEdit(true);
+    else closeEditPost();
+  }
+
+  async function handleSaveEditPost(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!editingPost || editPending.current || confirmDiscardEdit) return;
+    const { id, ...changes } = editingPost;
+    editPending.current = true;
+    setEditSaving(true);
+    setEditError('');
+    try {
+      await apiFetch(`/community/posts/${id}`, { method: 'PUT', body: JSON.stringify(changes) });
+      closeEditPost();
+      void loadFeed().catch(() => {});
+    } catch {
+      setEditError('Could not save this post. Your changes were kept. Try again.');
+    } finally {
+      editPending.current = false;
+      setEditSaving(false);
+    }
   }
 
   async function handleToggleConnect(targetUserId: string) {
@@ -628,17 +687,27 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   }
 
   async function handleMarkListingSoldFromChat(listing: MessageListingAttachment) {
-    await apiFetch(`/rabbits/${listing.id}`, {
+    // This deliberate state change needs live confirmation, not a future offline replay.
+    const updated = await apiFetch<Rabbit>(`/rabbits/${listing.id}`, {
       method: 'PUT',
+      signal: new AbortController().signal,
       body: JSON.stringify({ status: 'sold', isPublicForSale: false }),
     });
-    if (attachedListing?.id === listing.id) {
-      setAttachedListing({ ...listing, status: 'sold', isPublicForSale: false });
+    if (updated?.id !== listing.id || updated.status !== 'sold' || updated.isPublicForSale !== false) {
+      throw new Error('The server did not confirm the sale status');
     }
-    if (activePartnerId) {
-      await loadThreadMessages(activePartnerId);
-    }
-    apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
+    listingMutationVersion.current++;
+    attachmentVersions.current.set(listing.id, listingMutationVersion.current);
+    const sold = (value: MessageListingAttachment): MessageListingAttachment => (
+      value.id === listing.id ? { ...value, status: 'sold', isPublicForSale: false } : value
+    );
+    setAttachedListing((current) => current ? sold(current) : current);
+    setMessages((current) => current.map((message) => message.rabbitSummary
+      ? { ...message, rabbitSummary: sold(message.rabbitSummary) } : message));
+    setMyRabbits((current) => current.map((rabbit) => rabbit.id === listing.id ? updated : rabbit));
+    // Refresh from the current thread, not whichever conversation started the request.
+    if (activePartnerRef.current) void loadThreadMessages(activePartnerRef.current, true).catch(() => {});
+    else void loadThreadsAndInquiries(true);
   }
 
   function handleOpenTransferFromChat(listing: MessageListingAttachment) {
@@ -1236,15 +1305,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           ) : (
                             <>
                               <button
-                                onClick={() =>
-                                  setEditingPost({
-                                    id: post.id,
-                                    postType: post.postType,
-                                    title: post.title,
-                                    body: post.body,
-                                    breedTag: post.breedTag,
-                                  })
-                                }
+                                type="button"
+                                aria-label="Edit post"
+                                onClick={(event) => openEditPost(post, event.currentTarget)}
                                 className="p-1.5 rounded-lg text-stone-400 hover:text-[#1B4332] hover:bg-stone-100 cursor-pointer"
                                 title="Edit post"
                               >
@@ -1318,7 +1381,12 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                       {/* Like & Comment Action Bar */}
                       <div className="pt-2 border-t border-stone-100 flex items-center gap-4 text-xs">
                         <button
-                          onClick={() => handleLike(post.id)}
+                          type="button"
+                          aria-label={`Like post, ${post.likesCount} ${post.likesCount === 1 ? 'like' : 'likes'}`}
+                          aria-pressed={Boolean(post.likedByMe)}
+                          aria-disabled={Boolean(reactionSaving[post.id])}
+                          aria-describedby={reactionErrors[post.id] ? `reaction-error-${post.id}` : undefined}
+                          onClick={() => void handleLike(post.id)}
                           className={`inline-flex items-center gap-1.5 font-semibold cursor-pointer ${
                             post.likedByMe ? 'text-rose-600' : 'text-stone-500 hover:text-rose-600'
                           }`}
@@ -1336,6 +1404,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           {post.commentsCount} {post.commentsCount === 1 ? 'Comment' : 'Comments'}
                         </button>
                       </div>
+
+                      {reactionSaving[post.id] && <p role="status" className="text-xs text-stone-600">Updating reaction…</p>}
+                      {reactionErrors[post.id] && <p id={`reaction-error-${post.id}`} role="alert" className="text-xs text-amber-900">{reactionErrors[post.id]}</p>}
 
                       {/* Comments Thread */}
                       {showComments && (
@@ -1721,13 +1792,11 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                                   >
                                     <ArrowRightLeft className="w-3 h-3" /> Sell &amp; Transfer
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMarkListingSoldFromChat(pinnedChatListing)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
-                                  >
-                                    <CheckCircle2 className="w-3 h-3" /> Mark Sold
-                                  </button>
+                                  <ChatListingSaleAction
+                                    key={pinnedChatListing.id}
+                                    listingName={[pinnedChatListing.prefix, pinnedChatListing.name].filter(Boolean).join(' ') || 'Unnamed animal'}
+                                    onConfirm={() => handleMarkListingSoldFromChat(pinnedChatListing)}
+                                  />
                                 </>
                               )}
                               <Link
@@ -1766,7 +1835,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                       </div>
                     )}
 
-                    <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[380px]">
+                    <ConversationMessageViewport key={activePartnerId} messageIds={messages.map((message) => message.id)} label={`Messages with ${activePartner.rabbitryName}`}>
                       {messages.length === 0 ? (
                         <div className="text-center text-xs text-stone-400 py-8">
                           Start the conversation with {activePartner.rabbitryName}!
@@ -1775,9 +1844,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                         messages.map((m) => {
                           const isMe = m.senderUserId === user?.id;
                           return (
-                            <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
+                            <div key={m.id} data-conversation-message-id={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                               <div
-                                className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm space-y-2 ${
+                                className={`min-w-0 max-w-[82%] px-3.5 py-2.5 rounded-2xl text-sm space-y-2 ${
                                   isMe
                                     ? 'bg-[#1B4332] text-white rounded-br-sm'
                                     : 'bg-stone-100 text-[#1C241E] rounded-bl-sm'
@@ -1831,7 +1900,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                                     </div>
                                   </div>
                                 )}
-                                <div className="whitespace-pre-wrap">{m.body}</div>
+                                <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.body}</div>
                                 <div className={`text-[10px] ${isMe ? 'text-[#B7E4C7]' : 'text-stone-400'}`}>
                                   {timeAgo(m.createdAt)}
                                 </div>
@@ -1840,7 +1909,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                           );
                         })
                       )}
-                    </div>
+                    </ConversationMessageViewport>
 
                     {communicationBlocked ? (
                       <p className="border-t border-stone-200 p-3 text-sm text-stone-600">You can view past messages, but sending is unavailable in this conversation.</p>
@@ -2043,17 +2112,22 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
 
       {/* EDIT POST MODAL */}
       {editingPost && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-3">
+        <dialog ref={editDialog} aria-labelledby="community-edit-post-title" onCancel={(event) => {
+          event.preventDefault();
+          requestEditClose();
+        }} className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl backdrop:bg-black/50 sm:p-6">
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Edit Post</h3>
-              <button onClick={() => setEditingPost(null)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <h3 id="community-edit-post-title" className="font-bold text-base">Edit Post</h3>
+              <button type="button" aria-label="Close post editor" disabled={editSaving} onClick={requestEditClose} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveEditPost} className="space-y-3">
+            <form onSubmit={handleSaveEditPost} aria-busy={editSaving} className="space-y-3">
+              <fieldset disabled={editSaving || confirmDiscardEdit} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
                 <select
+                  aria-label="Post type"
                   value={editingPost.postType}
                   onChange={(e) => setEditingPost({ ...editingPost, postType: e.target.value as CommunityPostType })}
                   className="px-3 py-2 rounded-xl border border-stone-300 text-xs bg-white font-semibold"
@@ -2063,6 +2137,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                   ))}
                 </select>
                 <select
+                  aria-label="Breed"
                   value={editingPost.breedTag}
                   onChange={(e) => setEditingPost({ ...editingPost, breedTag: e.target.value })}
                   className="px-3 py-2 rounded-xl border border-stone-300 text-xs bg-white font-semibold"
@@ -2072,6 +2147,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                 </select>
               </div>
               <input
+                aria-label="Headline (optional)"
                 placeholder="Headline (optional)"
                 value={editingPost.title}
                 onChange={(e) => setEditingPost({ ...editingPost, title: e.target.value })}
@@ -2080,17 +2156,31 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
               <textarea
                 rows={4}
                 required
+                aria-label="Post text"
                 value={editingPost.body}
                 onChange={(e) => setEditingPost({ ...editingPost, body: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
-              <div className="flex justify-end gap-2 pt-1">
-                <button type="button" onClick={() => setEditingPost(null)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">Save Post</button>
-              </div>
+              </fieldset>
+              {editError && <p role="alert" className="text-sm text-amber-900">{editError}</p>}
+              {editSaving && <p role="status" className="text-sm text-stone-600">Saving post…</p>}
+              {confirmDiscardEdit ? (
+                <div className="space-y-2 rounded-xl border border-amber-200 p-3">
+                  <p role="status" className="text-sm">Discard unsaved changes to this post?</p>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button type="button" className="workspace-button" onClick={() => setConfirmDiscardEdit(false)}>Keep editing</button>
+                    <button type="button" className="workspace-button" onClick={closeEditPost}>Discard changes</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-end gap-2 pt-1">
+                  <button type="button" disabled={editSaving} onClick={requestEditClose} className="workspace-button">Cancel</button>
+                  <button type="submit" disabled={editSaving} className="workspace-button">{editSaving ? 'Saving…' : 'Save Post'}</button>
+                </div>
+              )}
             </form>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* SELL & TRANSFER PEDIGREE RIGHT FROM MARKETPLACE CHAT */}

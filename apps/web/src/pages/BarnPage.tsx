@@ -563,7 +563,7 @@ export function BarnPage() {
                     return (
                       <div
                         key={c.id}
-                        className={`bg-white rounded-2xl border p-4 space-y-3 ${
+                        className={`min-w-0 bg-white rounded-2xl border p-4 space-y-3 ${
                           c.status === 'quarantine'
                             ? 'border-amber-300 bg-amber-50/30'
                             : isEmpty
@@ -572,14 +572,14 @@ export function BarnPage() {
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-extrabold text-base text-[#1C241E]">{c.code}</span>
+                          <div className="min-w-0">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="min-w-0 [overflow-wrap:anywhere] font-mono font-extrabold text-base text-[#1C241E]">{c.code}</span>
                               <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                                 {CAGE_TYPE_LABELS[c.cageType]}
                               </span>
                             </div>
-                            <div className="text-[11px] text-stone-500 mt-0.5">
+                            <div className="text-[11px] text-stone-500 mt-0.5 [overflow-wrap:anywhere]">
                               {c.dimensions || 'Standard'} •{' '}
                               {c.lastSanitizedAt ? (
                                 <span className={needsClean ? 'text-amber-700 font-semibold' : ''}>
@@ -595,7 +595,7 @@ export function BarnPage() {
                               {' · '}Every {c.sanitationIntervalDays ?? DEFAULT_SANITATION_INTERVAL_DAYS} days
                             </p>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
                             <button onClick={() => openEditCage(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit cage">
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -619,18 +619,18 @@ export function BarnPage() {
                               <Link
                                 key={o.id}
                                 to={`/rabbits/${o.id}`}
-                                className="flex items-center justify-between p-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-xs"
+                                className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 p-2 rounded-xl bg-[#EDF6F0] hover:bg-[#D8F3DC] text-xs"
                               >
-                                <span className="font-bold text-[#1B4332]">
+                                <span className="min-w-0 [overflow-wrap:anywhere] font-bold text-[#1B4332]">
                                   {o.sex === 'buck' ? '♂️' : o.sex === 'doe' ? '♀️' : '🐇'} {o.name}
                                 </span>
-                                <span className="font-mono text-[11px] text-[#2D6A4F]">{o.tattoo || o.breed}</span>
+                                <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-[11px] text-[#2D6A4F]">{o.tattoo || o.breed}</span>
                               </Link>
                             ))}
                           </div>
                         )}
 
-                        {c.notes && <p className="text-[11px] text-stone-500">{c.notes}</p>}
+                        {c.notes && <p className="text-[11px] text-stone-500 [overflow-wrap:anywhere]">{c.notes}</p>}
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <label className="flex items-center gap-2 text-xs">
@@ -740,8 +740,8 @@ export function BarnPage() {
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-1.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">
                             {item.category}
                           </span>
@@ -751,9 +751,9 @@ export function BarnPage() {
                             </span>
                           )}
                         </div>
-                        <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1">{item.name}</h3>
+                        <h3 id={`inventory-${item.id}-name`} className="font-bold text-sm text-[#1C241E] mt-1 [overflow-wrap:anywhere]">{item.name}</h3>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
                         <button onClick={() => openEditInv(item)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit item">
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -806,7 +806,7 @@ export function BarnPage() {
                       <summary className="cursor-pointer text-xs font-semibold">Recent adjustment history</summary>
                       <ol className="mt-2 space-y-2 text-xs">
                         {history.map((entry) => (
-                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2">
+                          <li key={entry.id} className="border-l-2 border-stone-200 pl-2 [overflow-wrap:anywhere]">
                             <span className="font-semibold">{entry.delta > 0 ? '+' : ''}{entry.delta.toLocaleString(undefined, { maximumFractionDigits: 6 })} {entry.unit} · {entry.reason}</span>
                             <br />
                             <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: settings?.timeZone || undefined })}</time>

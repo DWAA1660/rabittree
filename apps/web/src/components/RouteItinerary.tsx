@@ -43,7 +43,7 @@ export function RouteItinerary({ stops, departure, notes }: {
   const heading = useId();
   if (!stops.length) return null;
   return (
-    <section aria-labelledby={heading} className="px-4 py-3 space-y-2 bg-white text-stone-800">
+    <section aria-labelledby={heading} className="min-w-0 px-4 py-3 space-y-2 bg-white text-stone-800 [overflow-wrap:anywhere]">
       <h3 id={heading} className="text-sm font-bold">Text itinerary</h3>
       <p className="text-xs">Departs {departure}. Distances are straight-line estimates, not driving miles.</p>
       <ol className="list-decimal pl-5 space-y-1.5 text-xs">

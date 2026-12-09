@@ -3,17 +3,20 @@ import {
   ALL_CAGE_SECTIONS, CARDS_PER_SHEET, UNASSIGNED_CAGE_SECTION, buildCageSections,
   cageCardSelectionForQuery, cageCardSheets, filterCageCards, sectionOf,
 } from '../lib/cageCardSelection';
+import { CAGE_CARD_PAPER, readCageCardPresets, writeCageCardPresets, type CageCardPaper, type CageCardPreset, type CageCardStyle } from '../lib/cageCardDesigner';
 import { usePrintPage } from '../lib/printPage';
 import { publicUrl } from '../lib/publicUrl';
 import { CameraSession } from '../lib/cameraSession';
 import { cameraMessage, cameraProblem, decodeCageQrPhoto } from '../lib/cageQr';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Camera, ImagePlus, Printer, QrCode, Search, X } from 'lucide-react';
 import { formatWeight, type BarnCage, type Rabbit } from '@rabbittree/shared';
-import { apiFetch } from '../lib/api';
+import { ApiError, apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+
+type LookupChoice = Pick<Rabbit, 'id' | 'prefix' | 'name' | 'species' | 'cage' | 'status' | 'tattoo'>;
 
 type QrDetector = { detect(video: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
 type QrDetectorConstructor = new (options: { formats: string[] }) => QrDetector;
@@ -22,14 +25,34 @@ function getQrDetector(): QrDetectorConstructor | undefined {
   return (window as Window & { BarcodeDetector?: QrDetectorConstructor }).BarcodeDetector;
 }
 
+type CageQr = { state: 'ready'; dataUrl: string } | { state: 'failed' | 'loading' };
+
+async function prepareCageQr(id: string): Promise<CageQr> {
+  try {
+    const dataUrl = await QRCode.toDataURL(publicUrl(`/rabbits/${id}`), { width: 140, margin: 1 });
+    return { state: 'ready', dataUrl };
+  } catch {
+    return { state: 'failed' };
+  }
+}
+
 export function CageCardsPage() {
   const { openPrint, printing, printError, printStatus } = usePrintPage('RabbitTree cage cards');
-  const { settings } = useAuth();
+  const { settings, user } = useAuth();
   const navigate = useNavigate();
   const { search } = useLocation();
   const [rabbits, setRabbits] = useState<Rabbit[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [qrMap, setQrMap] = useState<Record<string, string>>({});
+  const [qrMap, setQrMap] = useState<Record<string, CageQr>>({});
+  const qrGeneration = useRef(0);
+  const qrCache = useRef(new Map<string, CageQr>());
+  const qrPending = useRef(new Map<string, Promise<void>>());
+  type PrintBatch = { key: string; generation: number; ids: string[] };
+  const printBatchRef = useRef<PrintBatch | null>(null);
+  const [printBatch, setPrintBatch] = useState<PrintBatch | null>(null);
+  const missingQrDialog = useRef<HTMLDialogElement>(null);
+  const printButton = useRef<HTMLButtonElement>(null);
+  const missingTitleId = React.useId();
   const [herdError, setHerdError] = useState('');
   const [cardsLoading, setCardsLoading] = useState(true);
   const [cardsRevision, setCardsRevision] = useState(0);
@@ -41,8 +64,81 @@ export function CageCardsPage() {
   const [previewPage, setPreviewPage] = useState(0);
   const [showGenotype, setShowGenotype] = useState(true);
   const [showParents, setShowParents] = useState(true);
+  const [cardStyle, setCardStyle] = useState<CageCardStyle>('color');
+  const [paper, setPaper] = useState<CageCardPaper>('letter');
+  const [presets, setPresets] = useState<CageCardPreset[]>([]);
+  const [presetName, setPresetName] = useState('');
+  const [selectedPreset, setSelectedPreset] = useState('');
+  const [presetStatus, setPresetStatus] = useState('');
+  const [presetError, setPresetError] = useState('');
+
+  useEffect(() => {
+    setPresets(user?.id ? readCageCardPresets(user.id) : []);
+    setPresetName('');
+    setSelectedPreset('');
+    setPresetStatus('');
+    setPresetError('');
+    setShowParents(true);
+    setShowGenotype(true);
+    setCardStyle('color');
+  }, [user?.id]);
+
+  function savePreset() {
+    if (!user?.id) return;
+    const name = presetName.trim();
+    setPresetStatus('');
+    setPresetError('');
+    if (!name) {
+      setPresetError('Enter a preset name.');
+      return;
+    }
+    const existing = presets.find(item => item.name.toLowerCase() === name.toLowerCase());
+    if (!existing && presets.length >= 20) {
+      setPresetError('This device already has 20 presets. Remove one before saving a new preset.');
+      return;
+    }
+    const preset = { name, style: cardStyle, showParents, showGenotype };
+    try {
+      const next = [...presets.filter(item => item !== existing), preset];
+      writeCageCardPresets(user.id, next);
+      setPresets(next);
+      setSelectedPreset(name);
+      setPresetStatus(existing ? 'Cage-card preset updated.' : 'Cage-card preset saved.');
+    } catch {
+      setPresetError('Could not save the preset on this device. Keep this page open and try again.');
+    }
+  }
+
+  function applyPreset() {
+    const preset = presets.find(item => item.name === selectedPreset);
+    if (!preset) return;
+    setCardStyle(preset.style);
+    setShowParents(preset.showParents);
+    setShowGenotype(preset.showGenotype);
+    setPresetName(preset.name);
+    setPresetError('');
+    setPresetStatus('Cage-card preset applied. Animal selection did not change.');
+  }
+
+  function removePreset() {
+    if (!user?.id || !selectedPreset) return;
+    setPresetStatus('');
+    setPresetError('');
+    try {
+      const next = presets.filter(item => item.name !== selectedPreset);
+      writeCageCardPresets(user.id, next);
+      setPresets(next);
+      if (presetName === selectedPreset) setPresetName('');
+      setSelectedPreset('');
+      setPresetStatus('Cage-card preset removed.');
+    } catch {
+      setPresetError('Could not remove the preset on this device.');
+    }
+  }
   const [lookupCode, setLookupCode] = useState('');
   const [lookupError, setLookupError] = useState('');
+  const [lookupChoices, setLookupChoices] = useState<LookupChoice[]>([]);
+  const lookupRevision = useRef(0);
 
   // Camera QR Scanner state
   const [cameraState, setCameraState] = useState<'closed' | 'opening' | 'scanning'>('closed');
@@ -62,29 +158,46 @@ export function CageCardsPage() {
 
   useEffect(() => {
     let active = true;
+    qrGeneration.current++;
+    qrCache.current.clear();
+    qrPending.current.clear();
+    setQrMap({});
     setCardsLoading(true);
     setHerdError('');
-    apiFetch<Rabbit[]>('/rabbits').then(async (list) => {
+    apiFetch<Rabbit[]>('/rabbits').then((list) => {
       if (!active) return;
       const printable = list.filter((r) => r.origin !== 'external' && ['active', 'junior', 'for_sale'].includes(r.status));
       setRabbits(printable);
 
-      const entries = await Promise.all(
-        printable.map(async (r) => {
-          const url = publicUrl(`/rabbits/${r.id}`);
-          const dataUrl = await QRCode.toDataURL(url, { width: 140, margin: 1 });
-          return [r.id, dataUrl] as const;
-        })
-      );
-      if (active) setQrMap(Object.fromEntries(entries));
     }).catch(() => {
-      if (active) setHerdError('Could not prepare the herd and its QR cards.');
+      if (active) setHerdError('Could not load the herd for cage cards.');
     }).finally(() => {
       if (active) setCardsLoading(false);
     });
 
-    return () => { active = false; };
+    return () => { active = false; qrGeneration.current++; };
   }, [cardsRevision]);
+
+  const ensureCageQr = useCallback((id: string, retry = false): Promise<void> => {
+    const active = qrPending.current.get(id);
+    if (active) return active;
+    const previous = qrCache.current.get(id);
+    if (previous && (!retry || previous.state !== 'failed')) return Promise.resolve();
+    const generation = qrGeneration.current;
+    setQrMap((current) => ({ ...current, [id]: { state: 'loading' } }));
+    const pending = Promise.resolve().then(() => prepareCageQr(id)).then((result) => {
+      if (generation !== qrGeneration.current) return;
+      qrPending.current.delete(id);
+      qrCache.current.set(id, result);
+      setQrMap((current) => ({ ...current, [id]: result }));
+    });
+    qrPending.current.set(id, pending);
+    return pending;
+  }, []);
+
+  function retryCageQr(id: string) {
+    if (qrMap[id]?.state === 'failed' && !cardsLoading && !herdError) return ensureCageQr(id, true);
+  }
 
   useEffect(() => {
     setSelectedIds(cageCardSelectionForQuery(rabbits, search));
@@ -134,20 +247,33 @@ export function CageCardsPage() {
   }
 
   const lookupAndOpen = useCallback(async (code: string, isCurrent: () => boolean = () => true): Promise<boolean> => {
+    const revision = ++lookupRevision.current;
+    const stillCurrent = () => isCurrent() && revision === lookupRevision.current;
     setLookupError('');
+    setLookupChoices([]);
     try {
-      const rabbit = await apiFetch<Rabbit>(`/rabbits/lookup?code=${encodeURIComponent(code.trim())}`);
-      if (!isCurrent()) return false;
+      const rabbit = await apiFetch<Rabbit>(`/rabbits/lookup?code=${encodeURIComponent(code.trim())}`, { offlineCache: false });
+      if (!stillCurrent()) return false;
       stopCamera();
       navigate(`/rabbits/${rabbit.id}`);
       return true;
-    } catch (err: any) {
-      if (isCurrent()) setLookupError(err.message || 'Not found');
+    } catch (error) {
+      if (!stillCurrent()) return false;
+      const body = error instanceof ApiError ? error.responseBody : null;
+      if (error instanceof ApiError && error.status === 409 && error.code === 'AMBIGUOUS_TATTOO' &&
+          body && typeof body === 'object' && 'matches' in body && Array.isArray(body.matches) && body.matches.length > 1) {
+        setLookupChoices(body.matches as LookupChoice[]);
+        stopCamera();
+        return true;
+      }
+      setLookupError(error instanceof Error ? error.message : 'Not found');
       return false;
     }
   }, [navigate, stopCamera]);
 
   async function startCamera() {
+    lookupRevision.current++;
+    setLookupChoices([]);
     setLookupError('');
     const DeviceDetector = getQrDetector();
     if (!DeviceDetector) {
@@ -182,6 +308,8 @@ export function CageCardsPage() {
 
   async function scanPhoto(file: File) {
     stopCamera();
+    lookupRevision.current++;
+    setLookupChoices([]);
     setLookupError('');
     setReadingPhoto(true);
     const revision = ++photoRevision.current;
@@ -257,10 +385,51 @@ export function CageCardsPage() {
   const cageSections = buildCageSections(cages ?? []);
   const visibleCards = filterCageCards(rabbits, { query: cardFilter, section, species: speciesFilter }, cageSections.byCage);
   const sectionCards = section ? rabbits.filter(r => sectionOf(r, cageSections.byCage) === section) : [];
-  const cardsToPrint = rabbits.filter((r) => selectedIds.has(r.id));
+  const cardsToPrint = useMemo(() => rabbits.filter((rabbit) => selectedIds.has(rabbit.id)), [rabbits, selectedIds]);
   const hiddenSelectionCount = cardsToPrint.length - visibleCards.filter(r => selectedIds.has(r.id)).length;
-  const sheets = cageCardSheets(cardsToPrint);
+  const sheets = useMemo(() => cageCardSheets(cardsToPrint), [cardsToPrint]);
   const activeSheet = Math.min(previewPage, Math.max(0, sheets.length - 1));
+  const missingQr = cardsToPrint.filter((rabbit) => qrMap[rabbit.id]?.state === 'failed');
+  const selectedKey = cardsToPrint.map((rabbit) => rabbit.id).join('\n');
+  const printBlocked = printing || cardsLoading || Boolean(herdError) || cardsToPrint.length === 0;
+
+  useEffect(() => {
+    if (cardsLoading || herdError) return;
+    for (const rabbit of sheets[activeSheet] ?? []) void ensureCageQr(rabbit.id);
+  }, [activeSheet, cardsLoading, ensureCageQr, herdError, sheets]);
+
+  // Open the system print UI only after React committed every QR to the document.
+  useEffect(() => {
+    if (!printBatch) return;
+    if (printBatch.generation !== qrGeneration.current || printBatch.key !== selectedKey || printBlocked) {
+      printBatchRef.current = null;
+      setPrintBatch(null);
+      return;
+    }
+    if (printBatch.ids.some((id) => !qrMap[id] || qrMap[id].state === 'loading')) return;
+    printBatchRef.current = null;
+    setPrintBatch(null);
+    if (missingQr.length) {
+      if (!missingQrDialog.current?.open) missingQrDialog.current?.showModal();
+    } else {
+      void openPrint();
+    }
+  }, [missingQr.length, openPrint, printBatch, printBlocked, qrMap, selectedKey]);
+
+  function reviewPrint() {
+    if (printBlocked || printBatchRef.current) return;
+    const batch = { key: selectedKey, generation: qrGeneration.current, ids: cardsToPrint.map((rabbit) => rabbit.id) };
+    printBatchRef.current = batch;
+    setPrintBatch(batch);
+    void (async () => {
+      // Yield before each group so large selections do not monopolize the main thread.
+      for (let offset = 0; offset < batch.ids.length; offset += 8) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        if (printBatchRef.current !== batch || batch.generation !== qrGeneration.current) return;
+        await Promise.all(batch.ids.slice(offset, offset + 8).map((id) => ensureCageQr(id)));
+      }
+    })();
+  }
 
   function selectCards(cards: Rabbit[]) {
     setSelectedIds(new Set(cards.map(r => r.id)));
@@ -277,14 +446,32 @@ export function CageCardsPage() {
           </p>
         </div>
         <button
-          onClick={() => void openPrint()}
-          disabled={printing || cardsLoading || Boolean(herdError) || cardsToPrint.length === 0}
+          ref={printButton}
+          onClick={reviewPrint}
+          disabled={printBlocked || Boolean(printBatch)}
           className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
         >
-          <Printer className="w-4 h-4" /> Print {cardsToPrint.length} Cage Card{cardsToPrint.length === 1 ? '' : 's'}
+          <Printer className="w-4 h-4" /> {printBatch ? 'Preparing print…' : `Print ${cardsToPrint.length} Cage Card${cardsToPrint.length === 1 ? '' : 's'}`}
         </button>
       </div>
 
+      {printBatch && <p role="status" className="no-print text-sm text-stone-700">Preparing QR codes for the selected cage cards.</p>}
+      <dialog ref={missingQrDialog} aria-labelledby={missingTitleId}
+        onClose={() => printButton.current?.focus()}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
+        <h2 id={missingTitleId} className="font-bold text-lg text-[#1C241E]">Print without some QR codes?</h2>
+        <p className="mt-2 text-sm text-stone-700">The following cards will print without a scannable QR code. Cancel to retry or change your selection.</p>
+        <ul className="mt-2 max-h-48 list-disc overflow-auto pl-5 text-sm text-stone-700">
+          {missingQr.map((rabbit) => <li className="break-words" key={rabbit.id}>{rabbit.name}{rabbit.tattoo ? ` (${rabbit.tattoo})` : ''}</li>)}
+        </ul>
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <button type="button" autoFocus className="workspace-button min-h-11" onClick={() => missingQrDialog.current?.close()}>Cancel</button>
+          <button type="button" className="workspace-button min-h-11" disabled={printBlocked || !missingQr.length}
+            onClick={() => { missingQrDialog.current?.close(); if (!printBlocked && missingQr.length) void openPrint(); }}>
+            Print anyway without missing QR codes
+          </button>
+        </div>
+      </dialog>
       {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
       {printStatus && <p role="status" className="no-print text-sm text-stone-600">{printStatus}</p>}
 
@@ -310,7 +497,12 @@ export function CageCardsPage() {
               <input
                 aria-label="Ear tattoo or QR link"
                 value={lookupCode}
-                onChange={(e) => setLookupCode(e.target.value)}
+                onChange={(e) => {
+                  lookupRevision.current++;
+                  setLookupCode(e.target.value);
+                  setLookupError('');
+                  setLookupChoices([]);
+                }}
                 placeholder="Type ear tattoo (e.g. MB01) or paste QR link..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-300 text-sm"
               />
@@ -354,6 +546,20 @@ export function CageCardsPage() {
         </p>
         {readingPhoto && <p role="status" className="sr-only">Reading QR photo.</p>}
         {lookupError && <div role="alert" className="text-xs text-red-600 font-medium">{lookupError}</div>}
+
+        {lookupChoices.length > 1 && (
+          <section aria-label="Matching animals" className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <p role="status" className="text-sm font-semibold">More than one animal has that tattoo. Choose the one you want to open.</p>
+            <ul className="mt-2 space-y-2">
+              {lookupChoices.map((choice) => <li key={choice.id}>
+                <button type="button" className="workspace-button text-left"
+                  onClick={() => { setLookupChoices([]); navigate(`/rabbits/${choice.id}`); }}>
+                  {[choice.prefix, choice.name].filter(Boolean).join(' ') || 'Unnamed animal'} · {choice.species === 'cavy' ? 'Cavy' : 'Rabbit'} · {choice.cage || 'No cage'} · {choice.status.replaceAll('_', ' ')}
+                </button>
+              </li>)}
+            </ul>
+          </section>
+        )}
 
         {cameraState === 'scanning' && (
           <div className="relative rounded-xl overflow-hidden bg-black max-w-sm">
@@ -417,6 +623,14 @@ export function CageCardsPage() {
           {hiddenSelectionCount > 0 && ` · ${hiddenSelectionCount} selected outside these filters`}
         </p>
         <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-stone-700">
+          <label>
+            Label style
+            <select className="ml-2 rounded-xl border border-stone-300 bg-white p-2"
+              value={cardStyle} onChange={(event) => setCardStyle(event.currentTarget.value as CageCardStyle)}>
+              <option value="color">Color banner</option>
+              <option value="ink-saver">Ink saver</option>
+            </select>
+          </label>
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
@@ -436,6 +650,33 @@ export function CageCardsPage() {
             Include Genotype
           </label>
         </div>
+
+        {user && <fieldset className="space-y-2 rounded-xl border border-stone-200 p-3">
+          <legend className="px-1 text-sm font-semibold">Layout presets</legend>
+          <p className="text-xs text-stone-600">Presets on this device save your label style and visible fields, not animals.</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs font-semibold">
+              Preset name
+              <input className="block max-w-full rounded-xl border border-stone-300 p-2 text-sm"
+                value={presetName} maxLength={50} onChange={(event) => setPresetName(event.currentTarget.value)} />
+            </label>
+            <button type="button" className="workspace-button" onClick={savePreset}>
+              {presetName.trim() && presets.some(item => item.name.toLowerCase() === presetName.trim().toLowerCase()) ? 'Update preset' : 'Save preset'}
+            </button>
+            <label className="text-xs font-semibold">
+              Saved presets
+              <select className="block max-w-full rounded-xl border border-stone-300 bg-white p-2 text-sm"
+                value={selectedPreset} onChange={(event) => setSelectedPreset(event.currentTarget.value)}>
+                <option value="">Choose a preset</option>
+                {presets.map(preset => <option key={preset.name}>{preset.name}</option>)}
+              </select>
+            </label>
+            <button type="button" className="workspace-button" disabled={!selectedPreset} onClick={applyPreset}>Apply preset</button>
+            <button type="button" className="workspace-button" disabled={!selectedPreset} onClick={removePreset}>Remove preset</button>
+          </div>
+          {presetError && <p role="alert" className="text-sm text-red-800">{presetError}</p>}
+          <p role="status" className="text-xs">{presetStatus}</p>
+        </fieldset>}
 
         <div className="flex flex-wrap gap-1.5">
           {visibleCards.map((r) => (
@@ -459,11 +700,21 @@ export function CageCardsPage() {
 
       <section aria-labelledby="cage-card-preview" className="no-print space-y-2">
         <h2 id="cage-card-preview" className="font-bold text-[#1C241E]">Print preview</h2>
+        <label className="text-sm font-semibold">
+          Paper size
+          <select className="ml-2 rounded-xl border border-stone-300 bg-white p-2"
+            value={paper} onChange={(event) => { setPaper(event.currentTarget.value as CageCardPaper); setPreviewPage(0); }}>
+            <option value="letter">Letter</option>
+            <option value="a4">A4</option>
+          </select>
+        </label>
+        <p className="text-xs text-stone-600">
+          {CAGE_CARD_PAPER[paper].name} · {CAGE_CARD_PAPER[paper].dimensions} · up to {CARDS_PER_SHEET} cards per sheet.
+          Match this paper size in your printer’s dialog.
+        </p>
         {sheets.length === 0 ? <p className="text-sm text-stone-600">Select animals to preview their cards.</p> : (
           <>
-            <p className="text-xs text-stone-600">
-              Up to {CARDS_PER_SHEET} cards per sheet in print, in two columns. Confirm paper size and margins in the system print preview.
-            </p>
+
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="workspace-button" disabled={activeSheet === 0}
                 onClick={() => setPreviewPage(activeSheet - 1)}>Previous sheet</button>
@@ -475,25 +726,25 @@ export function CageCardsPage() {
         )}
       </section>
 
-      <div>
+      <div className="cage-card-paper" data-paper={paper} data-card-style={cardStyle}>
         {sheets.map((sheet, index) => (
           <div key={index} className={`cage-card-sheet ${index !== activeSheet ? 'cage-card-preview-hidden' : ''}`} data-print-sheet={index + 1}>
-            <div className="cage-card-grid grid sm:grid-cols-2 gap-4">
+            <div className="cage-card-grid grid grid-cols-2 gap-2 sm:gap-4">
               {sheet.map((r) => (
                 <div
                   key={r.id}
                   className="print-break-inside-avoid bg-white rounded-2xl border-2 border-[#1B4332] overflow-hidden shadow-xs"
                 >
                   <div
-                    className={`px-4 py-2.5 flex items-center justify-between text-white ${
-                      r.sex === 'buck' ? 'bg-blue-900' : r.sex === 'doe' ? 'bg-rose-900' : 'bg-[#1B4332]'
+                    className={`cage-card-banner px-2 sm:px-4 py-2.5 flex flex-wrap items-center justify-between ${
+                      cardStyle === 'ink-saver' ? 'bg-white text-stone-900 border-b border-stone-300' : r.sex === 'buck' ? 'text-white bg-blue-900' : r.sex === 'doe' ? 'text-white bg-rose-900' : 'text-white bg-[#1B4332]'
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="text-[10px] uppercase tracking-widest opacity-80">
                         {settings?.name || 'RabbitTree'}
                       </div>
-                      <div className="font-bold text-base truncate">
+                      <div className="font-bold text-base break-words">
                         {r.prefix ? `${r.prefix} ` : ''}{r.name}
                       </div>
                     </div>
@@ -503,7 +754,7 @@ export function CageCardsPage() {
                     </div>
                   </div>
 
-                  <div className="p-4 flex gap-3 items-start justify-between">
+                  <div className="cage-card-content break-words p-2 sm:p-4 flex flex-wrap gap-2 sm:gap-3 items-start justify-between">
                     <div className="space-y-1.5 text-xs flex-1 min-w-0">
                       <div className="flex flex-wrap gap-2">
                         <span className="font-bold uppercase px-2 py-0.5 rounded bg-stone-100 text-stone-800">
@@ -523,7 +774,7 @@ export function CageCardsPage() {
                         {formatWeight(r.weightGrams, settings?.weightUnit)}
                       </div>
                       {showParents && (
-                        <div className="text-stone-600 truncate">
+                        <div className="text-stone-600 break-words">
                           <strong>Sire:</strong> {r.sireName || '—'} • <strong>Dam:</strong> {r.damName || '—'}
                         </div>
                       )}
@@ -534,12 +785,23 @@ export function CageCardsPage() {
                       )}
                     </div>
 
-                    {qrMap[r.id] && (
-                      <div className="shrink-0 text-center">
-                        <img src={qrMap[r.id]} alt={`QR ${r.name}`} className="w-24 h-24 border border-stone-200 rounded-lg" />
-                        <div className="text-[9px] text-stone-500 mt-0.5">Scan for Profile</div>
-                      </div>
-                    )}
+                    {(() => {
+                      const qr = qrMap[r.id];
+                      return qr?.state === 'ready' ? (
+                        <div className="shrink-0 text-center">
+                          <img src={qr.dataUrl} alt={`QR ${r.name}`} className="w-24 h-24 border border-stone-200 rounded-lg" />
+                          <div className="text-[9px] text-stone-500 mt-0.5">Scan for Profile</div>
+                        </div>
+                      ) : (
+                        <div className="w-24 shrink-0 rounded-lg border border-stone-200 p-2 text-center text-xs">
+                          <p role={qr?.state === 'failed' ? 'status' : undefined}>
+                            {qr?.state === 'failed' ? `QR unavailable for ${r.name}` : qr?.state === 'loading' ? 'Preparing QR…' : 'QR not prepared'}
+                          </p>
+                          {qr?.state === 'failed' && <button type="button" className="no-print mt-2 min-h-10 font-semibold underline"
+                            onClick={() => void retryCageQr(r.id)}>Retry QR for {r.name}</button>}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               ))}
