@@ -26,6 +26,12 @@ import { apiFetch, isOfflineQueued, type OfflineQueuedResult } from '../lib/api'
 import { useAuth } from '../context/AuthContext';
 
 type LoadState = 'loading' | 'ready' | 'error';
+type CageDeletionImpact = {
+  code: string;
+  section: string;
+  occupants: Array<{ id: string; name: string; tattoo: string; status: string }>;
+  revision: string;
+};
 
 const CAGE_TYPE_LABELS: Record<CageType, string> = {
   breeder_doe: 'Breeder Doe',
@@ -86,6 +92,20 @@ export function BarnPage() {
   const [cleaningError, setCleaningError] = useState('');
   const [cleaningStatus, setCleaningStatus] = useState('');
   const [cageError, setCageError] = useState('');
+  const [cageDelete, setCageDelete] = useState<{ id: string; code: string; impact?: CageDeletionImpact; loading: boolean; error: string } | null>(null);
+  const [deletingCage, setDeletingCage] = useState(false);
+  const [cageRemovalNotice, setCageRemovalNotice] = useState('');
+  const cageDeleteBusy = useRef(false);
+  const cageDeleteSequence = useRef(0);
+  const cageDeleteDialog = useRef<HTMLDialogElement>(null);
+  const cageDeleteTrigger = useRef<HTMLButtonElement | null>(null);
+  const cageDeleteTitle = useId();
+  const cageDeleteOpen = cageDelete !== null;
+  useEffect(() => {
+    const dialog = cageDeleteDialog.current;
+    if (cageDeleteOpen && dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, [cageDeleteOpen]);
   const today = localDateKey(undefined, settings?.timeZone ?? undefined);
 
   // Cage modal
@@ -221,10 +241,50 @@ export function BarnPage() {
     }
   }
 
-  async function deleteCage(cageId: string) {
-    if (!confirm('Delete this cage?')) return;
-    await apiFetch(`/barn/cages/${cageId}`, { method: 'DELETE' });
-    void loadCages();
+  async function reviewCageDeletion(id: string, code: string) {
+    if (cageDeleteBusy.current) return;
+    const sequence = ++cageDeleteSequence.current;
+    setCageRemovalNotice('');
+    setCageDelete({ id, code, loading: true, error: '' });
+    try {
+      const impact = await apiFetch<CageDeletionImpact>(`/barn/cages/${id}/deletion-impact`, { cache: 'no-store', offlineCache: false });
+      if (sequence === cageDeleteSequence.current) setCageDelete({ id, code, impact, loading: false, error: '' });
+    } catch (error) {
+      if (sequence === cageDeleteSequence.current) setCageDelete({
+        id, code, loading: false, error: error instanceof Error ? error.message : 'Could not check this cage.',
+      });
+    }
+  }
+
+  function closeCageDeletion() {
+    if (cageDeleteBusy.current) return;
+    cageDeleteSequence.current++;
+    cageDeleteDialog.current?.close();
+    cageDeleteTrigger.current?.focus();
+    setCageDelete(null);
+  }
+
+  async function confirmCageDeletion() {
+    if (!cageDelete?.impact || cageDeleteBusy.current) return;
+    const { id, code, impact } = cageDelete;
+    cageDeleteBusy.current = true;
+    setDeletingCage(true);
+    try {
+      // This destructive action depends on a live preview; never queue it offline.
+      const signal = new AbortController().signal;
+      await apiFetch(`/barn/cages/${id}?preview=${encodeURIComponent(impact.revision)}`, { method: 'DELETE', signal });
+      setCageDelete(null);
+      setSelectedCages((previous) => previous.filter((selected) => selected !== id));
+      setCageRemovalNotice(`Removed cage ${code} from the map. Animal records were not changed.`);
+      await loadCages();
+    } catch (error) {
+      setCageDelete({
+        id, code, loading: false, error: error instanceof Error ? error.message : 'Could not delete this cage. Review it again before retrying.',
+      });
+    } finally {
+      cageDeleteBusy.current = false;
+      setDeletingCage(false);
+    }
   }
 
   function openEditInv(item: InventoryItem) {
@@ -425,6 +485,7 @@ export function BarnPage() {
       {/* TAB 1: CAGES */}
       {tab === 'cages' && (
         <div className="space-y-6">
+          {cageRemovalNotice && <p role="status" className="text-sm text-stone-700">{cageRemovalNotice}</p>}
           {cagesLoad === 'error' && <p role="alert" className="text-sm text-red-700">Could not load cages.{' '}
             <button type="button" className="font-semibold underline" onClick={() => void loadCages()}>Retry cages</button>
           </p>}
@@ -538,7 +599,10 @@ export function BarnPage() {
                             <button onClick={() => openEditCage(c)} className="p-1 text-stone-400 hover:text-[#1B4332] cursor-pointer" title="Edit cage">
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
-                            <button onClick={() => deleteCage(c.id)} className="p-1 text-stone-300 hover:text-red-500 cursor-pointer" title="Delete cage">
+                            <button type="button" onClick={(event) => {
+                              cageDeleteTrigger.current = event.currentTarget;
+                              void reviewCageDeletion(c.id, c.code);
+                            }} aria-label={`Review deletion for cage ${c.code}`} className="p-1 text-stone-300 hover:text-red-500 cursor-pointer" title="Delete cage">
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
@@ -595,6 +659,36 @@ export function BarnPage() {
               })
           )}
         </div>
+      )}
+
+      {cageDelete && (
+        <dialog ref={cageDeleteDialog} aria-labelledby={cageDeleteTitle}
+          onCancel={(event) => { event.preventDefault(); closeCageDeletion(); }}
+          className="m-auto w-[min(90vw,32rem)] max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl backdrop:bg-black/40">
+          <div className="space-y-3">
+            <h2 id={cageDeleteTitle} className="text-lg font-bold">Remove cage {cageDelete.impact?.code || cageDelete.code} from the map?</h2>
+            {cageDelete.loading && <p role="status">Checking current cage assignments…</p>}
+            {cageDelete.error && <p role="alert" className="text-sm text-red-700">{cageDelete.error}</p>}
+            {cageDelete.impact && <>
+              <p className="text-sm">Only the cage map entry will be deleted. Animals are not deleted or moved, and their recorded cage codes stay unchanged.</p>
+              {cageDelete.impact.occupants.length > 0 ? <>
+                <p className="text-sm font-semibold">Animals assigned to this cage code</p>
+                <ul className="list-disc pl-5 text-sm">
+                  {cageDelete.impact.occupants.map((animal) => <li key={animal.id}>
+                    {animal.name}{animal.tattoo ? ` · #${animal.tattoo}` : ''} · {animal.status.replaceAll('_', ' ')}
+                  </li>)}
+                </ul>
+              </> : <p className="text-sm">No animals have this cage code.</p>}
+            </>}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="workspace-button" autoFocus disabled={deletingCage} onClick={closeCageDeletion}>Keep cage</button>
+              {!cageDelete.impact && !cageDelete.loading && <button type="button" className="workspace-button"
+                onClick={() => void reviewCageDeletion(cageDelete.id, cageDelete.code)}>Review current assignments</button>}
+              {cageDelete.impact && <button type="button" className="workspace-button text-red-700" disabled={deletingCage}
+                onClick={() => void confirmCageDeletion()}>{deletingCage ? 'Removing…' : 'Permanently remove cage'}</button>}
+            </div>
+          </div>
+        </dialog>
       )}
 
       {/* TAB 2: INVENTORY */}

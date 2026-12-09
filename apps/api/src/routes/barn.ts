@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { DEFAULT_SANITATION_INTERVAL_DAYS, isSanitationDate, isSanitationInterval, type BarnCage, type InventoryItem, type InventoryAdjustment } from '@rabbittree/shared';
 import type { DB } from '../db.js';
@@ -189,12 +190,45 @@ export function createBarnRouter(db: DB): Router {
     res.json(mapCage(db.prepare('SELECT * FROM barn_cages WHERE id = ?').get(existing.id)));
   });
 
+  function cageDeletionImpact(uid: string, id: string) {
+    const cage = db.prepare('SELECT id, code, section FROM barn_cages WHERE id = ? AND user_id = ?').get(id, uid) as
+      { id: string; code: string; section: string } | undefined;
+    if (!cage) return null;
+    const normalize = (name: string) => name.trim().toLowerCase();
+    const occupants = (db.prepare(`
+      SELECT id, name, tattoo, status, cage FROM rabbits
+      WHERE user_id = ? AND origin != 'external' AND cage != '' ORDER BY id
+    `).all(uid) as Array<{ id: string; name: string; tattoo: string; status: string; cage: string }>)
+      .filter((rabbit) => normalize(rabbit.cage) === normalize(cage.code));
+    return {
+      code: cage.code,
+      section: cage.section,
+      occupants: occupants.map(({ id, name, tattoo, status }) => ({ id, name, tattoo, status })),
+      revision: createHash('sha256').update(JSON.stringify([cage, occupants])).digest('hex'),
+    };
+  }
+
+  router.get('/barn/cages/:id/deletion-impact', (req: AuthRequest, res) => {
+    const impact = cageDeletionImpact(req.userId!, String(req.params.id));
+    if (!impact) { res.status(404).json({ error: 'Cage not found' }); return; }
+    res.set('Cache-Control', 'no-store').json(impact);
+  });
+
   router.delete('/barn/cages/:id', (req: AuthRequest, res) => {
-    const info = db.prepare('DELETE FROM barn_cages WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
-    if (info.changes === 0) {
-      res.status(404).json({ error: 'Cage not found' });
-      return;
-    }
+    const uid = req.userId!;
+    const id = String(req.params.id);
+    const status = db.transaction(() => {
+      const current = cageDeletionImpact(uid, id);
+      if (!current) return 404;
+      // Legacy clients may remove only an empty cage; any assignment must be reviewed.
+      if (req.query.preview === undefined ? current.occupants.length > 0 : req.query.preview !== current.revision) {
+        return 409;
+      }
+      db.prepare('DELETE FROM barn_cages WHERE id = ? AND user_id = ?').run(id, uid);
+      return 200;
+    })();
+    if (status === 404) { res.status(404).json({ error: 'Cage not found' }); return; }
+    if (status === 409) { res.status(409).json({ error: 'Cage assignments changed or were not reviewed. Refresh the deletion preview before trying again.' }); return; }
     res.json({ ok: true });
   });
 
