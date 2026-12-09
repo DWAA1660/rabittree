@@ -154,12 +154,34 @@ export function TasksPage() {
   const [savingChain, setSavingChain] = useState(false);
   const chainInFlight = useRef(false);
   const chainFieldId = React.useId();
+  const chainHeadingId = React.useId();
+  const chainDialog = useRef<HTMLDialogElement>(null);
+  const chainName = useRef<HTMLInputElement>(null);
+  const chainTrigger = useRef<HTMLButtonElement>(null);
+  const chainEditorOpen = editingChain !== null;
+
+  useEffect(() => {
+    if (!chainEditorOpen) return;
+    const dialog = chainDialog.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      chainName.current?.focus();
+    }
+    return () => dialog?.close();
+  }, [chainEditorOpen]);
+
+  function openChain(trigger: HTMLButtonElement, draft: NonNullable<typeof editingChain>) {
+    chainTrigger.current = trigger;
+    setEditingChain(draft);
+  }
 
   function closeChain() {
     if (chainInFlight.current) return;
+    chainDialog.current?.close();
     setEditingChain(null);
     setChainErrors({});
     setChainError('');
+    chainTrigger.current?.focus();
   }
 
   async function loadTasks() {
@@ -555,8 +577,8 @@ export function TasksPage() {
         <div className="space-y-4">
           <div className="flex justify-end">
             <button
-              onClick={() =>
-                setEditingChain({
+              onClick={(event) =>
+                openChain(event.currentTarget, {
                   id: null,
                   name: '',
                   description: '',
@@ -588,8 +610,8 @@ export function TasksPage() {
                       </span>
                     )}
                     <button
-                      onClick={() =>
-                        setEditingChain({
+                      onClick={(event) =>
+                        openChain(event.currentTarget, {
                           id: chain.id,
                           name: chain.name,
                           description: chain.description,
@@ -668,70 +690,70 @@ export function TasksPage() {
 
       {/* Edit / Create Breed Chain Modal */}
       {editingChain && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">{editingChain.id ? 'Edit Breed Chain' : 'New Breed Chain'}</h3>
-              <button type="button" aria-label="Close breed chain" disabled={savingChain} onClick={closeChain} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
-            </div>
-            <form onSubmit={saveChain} className="space-y-3">
-              <fieldset disabled={savingChain} className="space-y-3">
-                <input required aria-label="Template name" placeholder="Template Name *" value={editingChain.name} onChange={(e) => setEditingChain({ ...editingChain, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                <input placeholder="Description" value={editingChain.description} onChange={(e) => setEditingChain({ ...editingChain, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
-                <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
-                  <input type="checkbox" checked={editingChain.isDefault} onChange={(e) => setEditingChain({ ...editingChain, isDefault: e.target.checked })} className="accent-[#1B4332]" />
-                  Use as Default Breed Chain
-                </label>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold text-stone-600">
-                    <span>Scheduled Steps (days after breeding)</span>
-                    <button type="button" onClick={() => setEditingChain({ ...editingChain, steps: [...editingChain.steps, { dayOffset: 35, title: '', category: 'litter', notes: '' }] })} className="text-[#1B4332] hover:underline cursor-pointer">+ Add Step</button>
-                  </div>
-                  {editingChain.steps.map((st, idx) => {
-                    const label = 'Step ' + (idx + 1);
-                    const errorId = chainFieldId + '-' + idx;
-                    const updateStep = (patch: Partial<BreedChainStep>) => {
-                      setEditingChain({ ...editingChain, steps: editingChain.steps.map((step, i) => i === idx ? { ...step, ...patch } : step) });
-                      if (Object.keys(chainErrors).length > 0) setChainErrors({});
-                    };
-                    return (
-                      <div key={idx} className="rounded-lg border border-stone-200 p-2">
-                        <p className="text-xs font-semibold text-stone-600 mb-1">{label}</p>
-                        <div className="flex flex-wrap items-end gap-2">
-                          <label className="flex flex-col text-xs">Day offset
-                            <input type="number" min="0" aria-label={label + ' day offset'} aria-describedby={chainErrors[idx] ? errorId : undefined}
-                              value={st.dayOffset} onChange={e => updateStep({ dayOffset: Number(e.target.value) })}
-                              className="w-20 px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
-                          </label>
-                          <label className="flex flex-1 min-w-28 flex-col text-xs">Title
-                            <input aria-label={label + ' title'} aria-invalid={Boolean(chainErrors[idx])} aria-describedby={chainErrors[idx] ? errorId : undefined}
-                              placeholder="Step title" value={st.title} onChange={e => updateStep({ title: e.target.value })}
-                              className="w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
-                          </label>
-                          <label className="flex flex-col text-xs">Category
-                            <input aria-label={label + ' category'} maxLength={40} value={st.category}
-                              onChange={e => updateStep({ category: e.target.value })}
-                              className="w-28 px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
-                          </label>
-                          <button type="button" aria-label={'Remove ' + label.toLowerCase()} onClick={() => {
-                            setEditingChain({ ...editingChain, steps: editingChain.steps.filter((_, i) => i !== idx) });
-                            setChainErrors({});
-                          }} className="p-1.5 text-stone-500 hover:text-red-600 cursor-pointer"><X className="w-4 h-4" aria-hidden="true" /></button>
-                        </div>
-                        {chainErrors[idx] && <p id={errorId} className="mt-1 text-xs text-red-800">{chainErrors[idx]}</p>}
-                      </div>
-                    );
-                  })}
-                </div>
-                {chainError && <p role="alert" className="text-sm text-red-800">{chainError}</p>}
-                <div className="flex justify-end gap-2 pt-2">
-                  <button type="button" onClick={closeChain} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
-                  <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingChain ? 'Saving chain…' : 'Save Chain'}</button>
-                </div>
-              </fieldset>
-            </form>
+        <dialog ref={chainDialog} aria-labelledby={chainHeadingId}
+          onCancel={event => { event.preventDefault(); closeChain(); }}
+          className="m-auto w-[calc(100%-1rem)] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-white p-4 sm:p-6 shadow-xl space-y-3 backdrop:bg-black/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id={chainHeadingId} className="min-w-0 font-bold text-base">{editingChain.id ? 'Edit Breed Chain' : 'New Breed Chain'}</h3>
+            <button type="button" aria-label="Close breed chain" disabled={savingChain} onClick={closeChain} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer"><X className="w-5 h-5" /></button>
           </div>
-        </div>
+          <form onSubmit={saveChain} className="space-y-3">
+            <fieldset disabled={savingChain} className="min-w-0 space-y-3">
+              <input ref={chainName} required aria-label="Template name" placeholder="Template Name *" value={editingChain.name} onChange={(e) => setEditingChain({ ...editingChain, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <input placeholder="Description" value={editingChain.description} onChange={(e) => setEditingChain({ ...editingChain, description: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+              <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
+                <input type="checkbox" checked={editingChain.isDefault} onChange={(e) => setEditingChain({ ...editingChain, isDefault: e.target.checked })} className="accent-[#1B4332]" />
+                Use as Default Breed Chain
+              </label>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-stone-600">
+                  <span>Scheduled Steps (days after breeding)</span>
+                  <button type="button" onClick={() => setEditingChain({ ...editingChain, steps: [...editingChain.steps, { dayOffset: 35, title: '', category: 'litter', notes: '' }] })} className="text-[#1B4332] hover:underline cursor-pointer">+ Add Step</button>
+                </div>
+                {editingChain.steps.map((st, idx) => {
+                  const label = 'Step ' + (idx + 1);
+                  const errorId = chainFieldId + '-' + idx;
+                  const updateStep = (patch: Partial<BreedChainStep>) => {
+                    setEditingChain({ ...editingChain, steps: editingChain.steps.map((step, i) => i === idx ? { ...step, ...patch } : step) });
+                    if (Object.keys(chainErrors).length > 0) setChainErrors({});
+                  };
+                  return (
+                    <div key={idx} className="rounded-lg border border-stone-200 p-2">
+                      <p className="text-xs font-semibold text-stone-600 mb-1">{label}</p>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="flex min-w-0 max-w-full flex-col text-xs">Day offset
+                          <input type="number" min="0" aria-label={label + ' day offset'} aria-describedby={chainErrors[idx] ? errorId : undefined}
+                            value={st.dayOffset} onChange={e => updateStep({ dayOffset: Number(e.target.value) })}
+                            className="w-20 max-w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
+                        </label>
+                        <label className="flex flex-1 min-w-0 basis-28 flex-col text-xs">Title
+                          <input aria-label={label + ' title'} aria-invalid={Boolean(chainErrors[idx])} aria-describedby={chainErrors[idx] ? errorId : undefined}
+                            placeholder="Step title" value={st.title} onChange={e => updateStep({ title: e.target.value })}
+                            className="w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
+                        </label>
+                        <label className="flex min-w-0 max-w-full flex-col text-xs">Category
+                          <input aria-label={label + ' category'} maxLength={40} value={st.category}
+                            onChange={e => updateStep({ category: e.target.value })}
+                            className="w-28 max-w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs" />
+                        </label>
+                        <button type="button" aria-label={'Remove ' + label.toLowerCase()} onClick={() => {
+                          setEditingChain({ ...editingChain, steps: editingChain.steps.filter((_, i) => i !== idx) });
+                          setChainErrors({});
+                        }} className="p-1.5 text-stone-500 hover:text-red-600 cursor-pointer"><X className="w-4 h-4" aria-hidden="true" /></button>
+                      </div>
+                      {chainErrors[idx] && <p id={errorId} className="mt-1 text-xs text-red-800">{chainErrors[idx]}</p>}
+                    </div>
+                  );
+                })}
+              </div>
+              {chainError && <p role="alert" className="text-sm text-red-800">{chainError}</p>}
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <button type="button" onClick={closeChain} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">{savingChain ? 'Saving chain…' : 'Save Chain'}</button>
+              </div>
+            </fieldset>
+          </form>
+        </dialog>
       )}
 
       {removingTask && (
