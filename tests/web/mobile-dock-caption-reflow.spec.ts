@@ -20,8 +20,12 @@ test('Quick navigation captions fit without hiding keyboard and touch targets', 
       await page.evaluate(value => { document.documentElement.style.fontSize = value + '%'; }, scale);
       if (width >= 1024) {
         await expect(nav).toBeHidden();
+        await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--workspace-mobile-nav-height'))).toBe('');
         continue;
       }
+      await expect.poll(() => nav.evaluate(root =>
+        parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockEnd) >= root.getBoundingClientRect().height
+      )).toBe(true);
       const data = await nav.evaluate(root => {
         const navBounds = root.getBoundingClientRect();
         const cleared = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockEnd) >= navBounds.height;
@@ -50,6 +54,32 @@ test('Quick navigation captions fit without hiding keyboard and touch targets', 
     }
   }
   await page.setViewportSize({ width: 320, height: 640 });
+  // Exercise a wider fallback font and spacing without resizing the viewport.
+  // The browser must scroll a real Tab target at the document end above the dock.
+  await page.addStyleTag({ content: '.workspace-mobile-nav-caption { font-family: monospace; letter-spacing: .24em; }' });
+  await expect.poll(() => nav.evaluate(root => {
+    const height = root.getBoundingClientRect().height;
+    const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockEnd);
+    return height > 100 && padding >= height;
+  })).toBe(true);
+  await page.locator('main').evaluate(main => {
+    for (const label of ['Dock fixture previous action', 'Dock fixture final action']) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      main.append(button);
+    }
+  });
+  await page.getByRole('button', { name: 'Dock fixture previous action' }).focus();
+  await page.keyboard.press('Tab');
+  const final = page.getByRole('button', { name: 'Dock fixture final action' });
+  await expect(final).toBeFocused();
+  await expect.poll(() => final.evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    const dock = document.querySelector('.workspace-mobile-nav')!.getBoundingClientRect();
+    const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return rect.bottom <= dock.top && button.contains(center);
+  })).toBe(true);
   const overview = nav.getByRole('link', { name: 'Overview', exact: true });
   const herd = nav.getByRole('link', { name: 'Herd', exact: true });
   await overview.focus();

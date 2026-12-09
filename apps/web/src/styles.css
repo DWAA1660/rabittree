@@ -187,11 +187,11 @@ body { background: var(--paper); color: var(--ink); }
 @media (width < 1024px) {
   /* Treat the sticky header and Quick navigation as outside the scrollable focus area. */
   html:has(.workspace-mobile-nav) {
-    /* Leave room for the icon and up to two caption lines at 200% text. */
-    --workspace-mobile-nav-clearance: max(80px, calc(50px + 1.51rem));
-    scroll-padding-block: calc(72px + env(safe-area-inset-top, 0px)) calc(var(--workspace-mobile-nav-clearance) + env(safe-area-inset-bottom, 0px));
+    /* The measured border box already includes the bottom safe area. */
+    --workspace-mobile-nav-clearance: calc(var(--workspace-mobile-nav-height, calc(72px + env(safe-area-inset-bottom, 0px))) + 8px);
+    scroll-padding-block: calc(72px + env(safe-area-inset-top, 0px)) var(--workspace-mobile-nav-clearance);
   }
-  .workspace-content { padding-bottom: calc(max(88px, var(--workspace-mobile-nav-clearance, 80px)) + env(safe-area-inset-bottom, 0px)); }
+  .workspace-content { padding-bottom: max(88px, var(--workspace-mobile-nav-clearance, 88px)); }
 }
 @media (min-width: 1024px) {
   .workspace-sidebar { display: flex; }

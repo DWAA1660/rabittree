@@ -92,6 +92,7 @@ export function Layout() {
   const { settings, user, logout } = useAuth();
   const { pathname } = useLocation();
   const mainContent = useRef<HTMLElement>(null);
+  const mobileNav = useRef<HTMLElement>(null);
   const previousPath = useRef<string | null>(null);
   const toolsMenu = useRef<HTMLDialogElement>(null);
   const qrDialog = useRef<HTMLDialogElement>(null);
@@ -162,6 +163,32 @@ export function Layout() {
     }, 1200);
     return finish;
   }, [pathname, currentLabel]);
+
+  useLayoutEffect(() => {
+    const dock = mobileNav.current;
+    if (!dock) return;
+    const style = document.documentElement.style;
+    const property = '--workspace-mobile-nav-height';
+    let lastHeight = 0;
+    const measure = () => {
+      const height = Math.ceil(dock.getBoundingClientRect().height);
+      if (height === lastHeight) return;
+      lastHeight = height;
+      if (height > 0) style.setProperty(property, `${height}px`);
+      else style.removeProperty(property);
+    };
+    measure();
+    // Only scroll padding and content clearance consume this value. The dock
+    // itself never does, so measuring cannot feed back into its dimensions.
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(dock, { box: 'border-box' });
+    if (!observer) window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      if (!observer) window.removeEventListener('resize', measure);
+      style.removeProperty(property);
+    };
+  }, []);
 
   useEffect(() => () => { document.title = 'RabbitTree'; }, []);
 
@@ -311,7 +338,7 @@ export function Layout() {
         </main>
       </div>
 
-      <nav className="workspace-mobile-nav no-print" aria-label="Quick navigation">
+      <nav ref={mobileNav} className="workspace-mobile-nav no-print" aria-label="Quick navigation">
         {NAV_ITEMS.filter(({ to }) => MOBILE_PATHS.includes(to)).map(({ to, label, icon: Icon }) => (
           <NavLink key={to} to={to} end={to === '/'}><span className="workspace-mobile-nav-icon" aria-hidden="true"><Icon size={20} strokeWidth={1.8} /></span><span className="workspace-mobile-nav-caption">{label}</span></NavLink>
         ))}
