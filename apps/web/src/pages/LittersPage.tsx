@@ -112,8 +112,7 @@ export function LittersPage() {
       setSaving(false);
     }
     closeBreedingForm();
-    const queued = isOfflineQueued(res);
-    const confirmation = queued
+    const confirmation = isOfflineQueued(res)
       ? '' // The outbox tracks queued creations through confirmation.
       : `Litter ${res.litter.code} created with ${res.generatedTasksCount} automated Breed Chain task${res.generatedTasksCount === 1 ? '' : 's'}!`;
     setBanner(confirmation);
