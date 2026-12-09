@@ -23,7 +23,7 @@ export default defineConfig({
     { name: 'small-phone', use: { viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true } },
   ],
   webServer: {
-    command: 'node apps/api/dist/index.js',
+    command: 'node tests/fixtures/playwright-server.mjs',
     url: `http://127.0.0.1:${port}/api/v1/healthcheck`,
     env: {
       PORT: String(port), DATABASE_PATH: join(temporary, 'fixture.sqlite'),

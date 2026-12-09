@@ -17,10 +17,12 @@ test('workspace navigation focuses and titles the destination without stealing f
   const settingHeading = page.getByRole('heading', { name: 'Workspace Settings', exact: true });
   await expect(settingHeading).toBeFocused();
   await expect(page).toHaveTitle('Workspace Settings | RabbitTree');
-  const field = page.locator('main input:not([type="hidden"]):not([type="file"])').first();
+  const field = page.getByRole('textbox', { name: 'Rabbitry / Caviary Name', exact: true });
+  const originalName = await field.inputValue();
   await field.fill('Edited focus fixture');
   await expect(field).toBeFocused();
   await expect(page).toHaveTitle('Workspace Settings | RabbitTree');
+  await field.fill(originalName);
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Rabbitry overview' })).toBeFocused();
   await expect(page).toHaveTitle('Rabbitry overview | RabbitTree');
