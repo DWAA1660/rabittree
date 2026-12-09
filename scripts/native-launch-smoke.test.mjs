@@ -57,6 +57,32 @@ test('Android crashes or blank WebViews fail, but clean up the fixture app', asy
   assert.equal(calls.at(-1), 'adb uninstall com.rabbittree.app');
 });
 
+test('Android failure reports only sanitized observations from fresh attempts', async () => {
+  const dump = 'adb shell uiautomator dump /data/local/tmp/rabbittree-launch-smoke.xml';
+  const read = 'adb shell cat /data/local/tmp/rabbittree-launch-smoke.xml';
+  const clean = 'adb shell rm -f /data/local/tmp/rabbittree-launch-smoke.xml';
+  const privateValue = 'never-log-this-fixture-value';
+  const { run, calls } = mock({ ...android,
+    [dump]: [new Error(privateValue), ...Array(7).fill('dumped')],
+    [read]: [
+      new Error(privateValue), '', '<node package="com.android.systemui"/>',
+      '<node package="fixture.other.app" text="' + privateValue + '"/>',
+      '<node package="com.rabbittree.app"/>',
+      '<node package="com.rabbittree.app" class="android.webkit.WebView"/>',
+      '<node package="com.rabbittree.app" class="android.webkit.WebView"/>',
+    ],
+  });
+  await assert.rejects(androidSmoke('emulator-5554', 'build.apk', run, async () => {}), (error) => {
+    assert.match(error.message, /dumpFailed=1, readFailed=1, noHierarchy=1, systemUi=1, otherSurface=1, appWithoutWebView=1, webViewWithoutHeading=2/);
+    assert.ok(!error.message.includes(privateValue) && !error.message.includes('fixture.other.app'));
+    return true;
+  });
+  assert.equal(calls.filter((key) => key === dump).length, 8);
+  assert.equal(calls.filter((key) => key === read).length, 7);
+  assert.ok(calls.flatMap((key, i) => key === dump ? [calls[i - 1]] : []).every((key) => key === clean));
+  assert.deepEqual(calls.slice(-2), [clean, 'adb uninstall com.rabbittree.app']);
+});
+
 const uuid = '00000000-0000-0000-0000-000000000001';
 const inventory = 'xcrun listapps ' + uuid;
 const launch = 'xcrun launch ' + uuid + ' com.rabbittree.app';
