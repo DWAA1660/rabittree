@@ -239,7 +239,7 @@ body { background: var(--paper); color: var(--ink); }
 .overview-task-check:disabled { opacity: .5; }
 .overview-row-title { font-size: .86rem; font-weight: 730; line-height: 1.3; overflow-wrap: anywhere; }
 .overview-row-detail { margin-top: 3px; font-size: .73rem; color: var(--muted); }
-.overview-record-link { display: inline-block; font-size: .73rem; font-weight: 650; margin-top: 3px; color: #345f45; }
+.overview-record-link { display: inline-block; max-width: 100%; overflow-wrap: anywhere; font-size: .73rem; font-weight: 650; margin-top: 3px; color: #345f45; }
 .overview-tag { font-size: .68rem; font-weight: 720; white-space: nowrap; border-radius: 6px; padding: 3px 6px; color: #43584a; background: #edf1eb; }
 .overview-tag.overdue { color: #983e3e; background: #f9e8e4; }
 .overview-tag.due-today { color: #72521f; background: #f6edd5; }
