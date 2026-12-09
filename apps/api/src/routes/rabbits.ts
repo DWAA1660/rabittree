@@ -129,21 +129,34 @@ export function createRabbitsRouter(db: DB): Router {
     // Extract id if a full URL was scanned (e.g. https://.../rabbits/rab_xxx)
     const idMatch = code.match(/rabbits\/(rab_[a-zA-Z0-9]+)/);
     const lookupKey = idMatch ? idMatch[1] : code;
-
-    const row = db.prepare(`
+    const select = `
       SELECT r.*, s.name as sire_name, d.name as dam_name
       FROM rabbits r
       LEFT JOIN rabbits s ON s.id = r.sire_id
       LEFT JOIN rabbits d ON d.id = r.dam_id
-      WHERE r.user_id = ? AND (r.id = ? OR LOWER(r.tattoo) = LOWER(?) OR r.share_token = ?)
-      LIMIT 1
-    `).get(req.userId, lookupKey, lookupKey, lookupKey);
-
-    if (!row) {
+      WHERE r.user_id = ? AND
+    `;
+    const exact = db.prepare(`${select} (r.id = ? OR r.share_token = ?)
+      ORDER BY CASE WHEN r.id = ? THEN 0 ELSE 1 END LIMIT 1`)
+      .get(req.userId, lookupKey, lookupKey, lookupKey);
+    if (exact) {
+      res.json(mapRabbit(exact));
+      return;
+    }
+    const rows = idMatch ? [] : db.prepare(`${select} LOWER(TRIM(r.tattoo)) = LOWER(?)
+      ORDER BY r.species, r.name, r.id`).all(req.userId, lookupKey);
+    if (rows.length > 1) {
+      const matches = rows.map(mapRabbit).map(({ id, name, prefix, species, cage, status, tattoo }) => ({
+        id, name, prefix, species, cage, status, tattoo,
+      }));
+      res.status(409).json({ error: 'More than one animal has that tattoo', code: 'AMBIGUOUS_TATTOO', matches });
+      return;
+    }
+    if (!rows.length) {
       res.status(404).json({ error: 'No rabbit matched that QR code or tattoo' });
       return;
     }
-    res.json(mapRabbit(row));
+    res.json(mapRabbit(rows[0]));
   });
 
   // Test-Mating simulator (projected pedigree, Wright COI %, Punnett color predictions)

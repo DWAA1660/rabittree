@@ -49,9 +49,11 @@ const backupLabels: Record<string, string> = {
   contacts: 'Contacts', transactions: 'Transactions',
 };
 
+const locationSettings = ['location', 'locationLat', 'locationLon'] as const;
+
 const editableSettings = [
   'name', 'speciesMode', 'prefix', 'ownerName', 'arbaNumber', 'email', 'phone',
-  'location', 'locationLat', 'locationLon', 'slug', 'maxRouteMeetMiles', 'website',
+  ...locationSettings, 'slug', 'maxRouteMeetMiles', 'website',
   'bio', 'weightUnit', 'currency', 'timeZone', 'certificateLayoutStyle',
   'certificateThemeId', 'publicProfileEnabled',
 ] as const satisfies readonly (keyof RabbitrySettings)[];
@@ -99,8 +101,12 @@ export function SettingsPage() {
     if (!settings) return;
     setForm((current) => {
       if (!previous || !current || previous.id !== settings.id || current.id !== settings.id) return settings;
-      const edits = editableSettings.filter((key) => !sameEditableValue(previous[key], current[key]));
-      return Object.assign({ ...settings }, Object.fromEntries(edits.map((key) => [key, current[key]])));
+      const edits = new Set(editableSettings.filter((key) => !sameEditableValue(previous[key], current[key])));
+      // A typed town must not inherit coordinates from a different committed town.
+      if (locationSettings.some((key) => edits.has(key))) {
+        for (const key of locationSettings) edits.add(key);
+      }
+      return Object.assign({ ...settings }, Object.fromEntries([...edits].map((key) => [key, current[key]])));
     });
   }, [settings]);
 
@@ -125,6 +131,7 @@ export function SettingsPage() {
   }, [dirty]);
 
   function discardSettingsEdits() {
+    if (savingSettings) return;
     setForm(settings);
     setLocationVerified(Boolean(settings?.location && settings.locationLat != null && settings.locationLon != null));
     setSaved(false);
@@ -631,7 +638,8 @@ export function SettingsPage() {
         {dirty && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
             <p role="status">You have unsaved profile settings.</p>
-            <button type="button" className="workspace-button min-h-10" onClick={discardSettingsEdits}>Discard edits</button>
+            <button type="button" className="workspace-button min-h-10" disabled={savingSettings}
+              onClick={discardSettingsEdits}>Discard edits</button>
           </div>
         )}
         <div className="pt-2 flex items-center justify-between">
@@ -662,12 +670,15 @@ export function SettingsPage() {
         aria-labelledby="settings-unsaved-title" aria-describedby="settings-unsaved-message"
         className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl p-5 shadow-xl backdrop:bg-black/50">
         <h2 id="settings-unsaved-title" className="font-bold text-lg">Leave Settings without saving?</h2>
-        <p id="settings-unsaved-message" className="mt-2 text-sm text-stone-700">Changes to the profile form will be lost unless you stay and save.</p>
+        <p id="settings-unsaved-message" className="mt-2 text-sm text-stone-700">
+          {savingSettings ? 'A profile save is in progress. Stay in Settings while it finishes.'
+            : 'Changes to the profile form will be lost unless you stay and save.'}
+        </p>
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button type="button" autoFocus className="workspace-button min-h-11"
             onClick={() => { if (blocker.state === 'blocked') blocker.reset(); }}>Stay in Settings</button>
-          <button type="button" className="workspace-button min-h-11"
-            onClick={() => { if (blocker.state === 'blocked') { discardSettingsEdits(); blocker.proceed(); } }}>Discard edits and leave</button>
+          <button type="button" className="workspace-button min-h-11" disabled={savingSettings}
+            onClick={() => { if (!savingSettings && blocker.state === 'blocked') { discardSettingsEdits(); blocker.proceed(); } }}>Discard edits and leave</button>
         </div>
       </dialog>
 
