@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 test('Herd pages a large account without loading parent choices and keeps staged selection through search', async ({ page, request }, info) => {
-  const email = `herd-paging-${info.project.name}@example.test`;
+  const runId = randomUUID();
+  const email = `herd-paging-${info.project.name}-${runId}@example.test`;
   const password = 'fixture-only-password';
   const registered = await request.post('/api/v1/auth/register', { data: {
-    email, password, ownerName: 'Herd Paging', rabbitryName: 'Herd Paging QA', seedDemo: false,
+    email, password, ownerName: 'Herd Paging', rabbitryName: `Herd ${runId}`, seedDemo: false,
   } });
   expect(registered.status()).toBe(201);
   await page.goto('/auth?mode=login');

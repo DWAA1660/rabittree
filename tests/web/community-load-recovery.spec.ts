@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
 
 async function login(page: Page, request: APIRequestContext, key: string) {
-  const email = `audit-community-${key}@example.test`;
+  // Isolate registrations by test execution: all workers share the fixture database.
+  const runId = randomUUID();
+  const email = `audit-community-${key}-${runId.slice(0, 12)}@example.test`;
+  const rabbitryName = `CR ${runId}`;
   const password = 'fixture-only-password';
   const created = await request.post('/api/v1/auth/register', {
-    data: { email, password, ownerName: 'Community fixture', rabbitryName: 'Community test rabbitry', seedDemo: false },
+    data: { email, password, ownerName: 'Community fixture', rabbitryName, seedDemo: false },
   });
   expect(created.status()).toBe(201);
   await page.goto('/auth?mode=login');

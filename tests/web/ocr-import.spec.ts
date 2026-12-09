@@ -93,9 +93,9 @@ test('cancel terminates the OCR worker, drops a late result and retries the reta
     Object.defineProperty(window, 'Worker', { value: FixtureWorker });
   });
   await openImporter(page, request, `worker-${info.project.name}`);
-  const parsed: string[] = [];
+  const parsed: Array<{ rawText: string; imageSize: { width: number; height: number } }> = [];
   page.on('request', (req) => {
-    if (req.url().endsWith('/pedigrees/ocr-parse')) parsed.push(req.postDataJSON().rawText);
+    if (req.url().endsWith('/pedigrees/ocr-parse')) parsed.push(req.postDataJSON());
   });
   await page.locator(pickerInput).setInputFiles({
     name: 'pedigree.svg', mimeType: 'image/svg+xml',
@@ -105,6 +105,13 @@ test('cancel terminates the OCR worker, drops a late result and retries the reta
     const fixture = (window as unknown as { ocrFixture: { started: number; terminated: number } }).ocrFixture;
     return { started: fixture.started, terminated: fixture.terminated };
   });
+  await expect(page.getByRole('img', { name: 'Source pedigree image' })).toBeVisible();
+  expect(await fixtureState()).toEqual({ started: 0, terminated: 0 });
+  await page.getByRole('button', { name: 'Rotate preview right' }).click();
+  const top = page.getByRole('spinbutton', { name: 'Crop top (%)' });
+  await top.fill('40');
+  await page.getByRole('combobox', { name: 'OCR Scan Filter:' }).selectOption('bw');
+  await page.getByRole('button', { name: 'Scan source image' }).click();
   await expect.poll(fixtureState).toEqual({ started: 1, terminated: 0 });
   await page.getByRole('button', { name: 'Cancel scan' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Scan canceled.' })).toBeVisible();
@@ -112,11 +119,20 @@ test('cancel terminates the OCR worker, drops a late result and retries the reta
   await expect(page.getByRole('img', { name: 'Source pedigree image' })).toBeVisible();
   await page.evaluate(() => (window as unknown as { ocrFixture: { deliverLate: () => void } }).ocrFixture.deliverLate());
   await page.getByRole('combobox', { name: 'OCR Scan Filter:' }).selectOption('original');
+  await page.getByRole('button', { name: 'Scan source image' }).click();
   await expect(page.getByRole('heading', { name: /Live Preview Before Importing/ })).toBeVisible();
   await expect.poll(fixtureState).toEqual({ started: 2, terminated: 2 });
   expect(parsed).toHaveLength(1);
-  expect(parsed[0]).toContain('Retried Rabbit');
-  expect(parsed[0]).not.toContain('Stale Worker');
+  expect(parsed[0].rawText).toContain('Retried Rabbit');
+  expect(parsed[0].rawText).not.toContain('Stale Worker');
+  expect(parsed[0].imageSize.width / parsed[0].imageSize.height).toBeCloseTo(250 / 180, 1);
+  const reset = page.getByRole('button', { name: 'Reset crop' });
+  await reset.focus();
+  await page.keyboard.press('Enter');
+  await expect(top).toHaveValue('0');
+  await page.getByRole('button', { name: 'Scan source image' }).click();
+  await expect.poll(() => parsed.length).toBe(2);
+  expect(parsed[1].imageSize.width / parsed[1].imageSize.height).toBeCloseTo(250 / 300, 1);
 });
 
 test('recovers edited PDF drafts across interruption, isolates workspaces, and explicitly discards', async ({ page, request }, info) => {
@@ -226,6 +242,7 @@ test('routes OCR flags to the exact fields, and imports after only flagged field
     name: 'review-fixture.svg', mimeType: 'image/svg+xml',
     buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="250"><rect width="300" height="250" fill="white"/></svg>'),
   });
+  await page.getByRole('button', { name: 'Scan source image' }).click();
   const review = page.getByRole('region', { name: 'Pedigree fields to review' });
   await expect(review.getByRole('button')).toHaveCount(3);
   await expect(review.getByRole('button', { name: /Subject/ })).toHaveCount(0);
