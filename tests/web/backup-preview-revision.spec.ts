@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('a change in another tab requires reviewing a new backup preview before restoring', async ({ page, request, context }, info) => {
+test('a concurrent workspace change requires reviewing a new backup preview before restoring', async ({ page, request, context }, info) => {
   const registration = await request.post('/api/v1/auth/register', { data: {
     email: `restore-revision-${info.project.name}@example.test`, password: 'fixture-only-password',
     ownerName: 'Backup fixture', rabbitryName: `Backup fixture ${info.project.name}`, seedDemo: false,
@@ -23,23 +23,12 @@ test('a change in another tab requires reviewing a new backup preview before res
   });
   await expect(page.getByRole('heading', { name: 'Preview: fixture-backup.json' })).toBeVisible();
 
-  const otherTab = await context.newPage();
-  try {
-    // Keep this same-origin second tab on a public resource so its app bootstrap
-    // does not rotate the shared fixture token before the concurrent write.
-    await otherTab.goto('/api/v1/healthcheck');
-    // Simulate saving a note about this same record in a second authenticated tab.
-    const result = await otherTab.evaluate(async ({ id, token }) => {
-      const response = await fetch(`/api/v1/rabbits/${id}`, {
-        method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes: 'Edited after review' }),
-      });
-      return response.status;
-    }, { id, token });
-    expect(result).toBe(200);
-  } finally {
-    await otherTab.close();
-  }
+  // A separate authenticated client changes the same workspace while the
+  // browser is still reviewing that snapshot. This avoids changing browser focus.
+  const edited = await request.put(`/api/v1/rabbits/${id}`, {
+    headers, data: { notes: 'Edited after review' },
+  });
+  expect(edited.status()).toBe(200);
 
   const [staleResponse] = await Promise.all([
     page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/import/json' && response.request().method() === 'POST'),
