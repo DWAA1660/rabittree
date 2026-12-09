@@ -664,8 +664,8 @@ export function BarnPage() {
       {cageDelete && (
         <dialog ref={cageDeleteDialog} aria-labelledby={cageDeleteTitle}
           onCancel={(event) => { event.preventDefault(); closeCageDeletion(); }}
-          className="m-auto w-[min(90vw,32rem)] max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl backdrop:bg-black/40">
-          <div className="space-y-3">
+          className="m-auto w-[min(90vw,32rem)] max-h-[85vh] overflow-y-auto rounded-2xl bg-white p-3 sm:p-5 shadow-xl backdrop:bg-black/40">
+          <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
             <h2 id={cageDeleteTitle} className="text-lg font-bold">Remove cage {cageDelete.impact?.code || cageDelete.code} from the map?</h2>
             {cageDelete.loading && <p role="status">Checking current cage assignments…</p>}
             {cageDelete.error && <p role="alert" className="text-sm text-red-700">{cageDelete.error}</p>}
