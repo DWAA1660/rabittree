@@ -573,15 +573,15 @@ export function TasksPage() {
               <Plus className="w-4 h-4" /> New Breed Chain
             </button>
           </div>
-          <div className="grid md:grid-cols-2 gap-4">
+          <div className="grid min-w-0 gap-4 md:grid-cols-2">
             {chains.map((chain) => (
-              <div key={chain.id} className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
+              <div key={chain.id} className="min-w-0 bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 basis-36 [overflow-wrap:anywhere]">
                     <h3 className="font-bold text-base text-[#1C241E]">{chain.name}</h3>
                     <p className="text-xs text-stone-500">{chain.description}</p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                     {chain.isDefault && (
                       <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
                         Default
@@ -613,9 +613,9 @@ export function TasksPage() {
                 </div>
                 <div className="space-y-1.5">
                   {chain.steps.map((s, idx) => (
-                    <div key={idx} className="flex items-center gap-3 text-xs p-2 rounded-lg bg-stone-50">
-                      <span className="font-mono font-bold text-[#1B4332] w-14 shrink-0">Day +{s.dayOffset}</span>
-                      <span className="font-medium text-stone-800">{s.title}</span>
+                    <div key={idx} className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs p-2 rounded-lg bg-stone-50">
+                      <span className="max-w-full shrink-0 font-mono font-bold text-[#1B4332] [overflow-wrap:anywhere]">Day +{s.dayOffset}</span>
+                      <span className="min-w-0 flex-1 basis-24 font-medium text-stone-800 [overflow-wrap:anywhere]">{s.title}</span>
                     </div>
                   ))}
                 </div>
