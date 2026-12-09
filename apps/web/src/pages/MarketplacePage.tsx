@@ -1,3 +1,4 @@
+import { discardSellerListingDraft, readSellerListingDraft, writeSellerListingDraft, type SellerListingDraft } from '../lib/sellerListingDraft';
 import { saveMarketplaceSearch } from '../lib/savedMarketplaceSearches';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
@@ -40,11 +41,15 @@ import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
 import { MarketplaceMessageModal, type MarketplaceMessageTarget } from '../components/MarketplaceMessageModal';
 
+type ComparableListing = MarketplaceListing & { closestComparisonMiles?: number | null };
+
 interface MarketplaceResponse {
-  listings: MarketplaceListing[];
+  listings: ComparableListing[];
   breeds: Array<{ breed: string; count: number }>;
 }
 
+type SellerPhoto = { id: string; photoUrl: string };
+type SellerPhotoWork = { id: string; name: string; file?: File; state: 'waiting' | 'uploading' | 'failed' };
 type BuyerMatch = { city: string; maxMiles: number };
 type HerdCache = { userId: string; version: number; rabbits: Rabbit[]; failed: boolean };
 
@@ -169,46 +174,121 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [listSellerLon, setListSellerLon] = useState<number | null>(null);
   const [listNotes, setListNotes] = useState('');
   const [listError, setListError] = useState('');
-  const [listPhotos, setListPhotos] = useState<Array<{ id: string; photoUrl: string }>>([]);
+  const [listPhotos, setListPhotos] = useState<SellerPhoto[]>([]);
+  const [photoWork, setPhotoWork] = useState<SellerPhotoWork[]>([]);
+  const [photoPhase, setPhotoPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [photoReload, setPhotoReload] = useState(0);
+  const [photoError, setPhotoError] = useState('');
   const [uploadingSalePhotos, setUploadingSalePhotos] = useState(false);
+  const photoBusy = useRef(false);
+  const [savingListing, setSavingListing] = useState(false);
+  const listingBusy = useRef(false);
+  const [draftOwner, setDraftOwner] = useState<string>();
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [restoredDraft, setRestoredDraft] = useState(false);
+  const [draftStorageError, setDraftStorageError] = useState(false);
+  const listingScope = useRef('');
+  listingScope.current = showListModal && userId && draftOwner === userId ? `${userId}:${listRabbitId}` : '';
   const [cardPhotoIdx, setCardPhotoIdx] = useState<Record<string, number>>({});
 
   useEffect(() => {
-    if (!showListModal || !listRabbitId) {
-      setListPhotos([]);
-      return;
-    }
-    apiFetch<Array<{ id: string; photoUrl: string }>>(`/rabbits/${listRabbitId}/photos`)
-      .then(setListPhotos)
-      .catch(() => setListPhotos([]));
-  }, [showListModal, listRabbitId]);
+    if (showListModal && draftOwner !== userId) setShowListModal(false);
+  }, [draftOwner, userId, showListModal]);
 
-  async function handleUploadSalePhotos(files: FileList | null) {
-    if (!files || !listRabbitId) return;
-    const remaining = Math.max(0, 10 - listPhotos.length);
-    const toUpload = Array.from(files).slice(0, remaining);
-    if (toUpload.length === 0) return;
+  useEffect(() => {
+    if (!showListModal || !listRabbitId || userId !== draftOwner) return;
+    const controller = new AbortController();
+    setListPhotos([]);
+    setPhotoError('');
+    setPhotoPhase('loading');
+    void apiFetch<SellerPhoto[]>(`/rabbits/${listRabbitId}/photos`, { signal: controller.signal, offlineCache: false })
+      .then((next) => {
+        if (!controller.signal.aborted) { setListPhotos(next); setPhotoPhase('ready'); }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPhotoPhase('error');
+      });
+    return () => controller.abort();
+  }, [showListModal, listRabbitId, draftOwner, userId, photoReload]);
+
+  useEffect(() => {
+    if (!showListModal || !userId || userId !== draftOwner || !draftDirty) return;
+    setDraftStorageError(!writeSellerListingDraft(userId, {
+      rabbitId: listRabbitId, priceDollars: listPriceDollars, routeMiles: listRouteMeetMiles,
+      sellerCity: listSellerCity, sellerCityVerified: listSellerCityVerified,
+      sellerLat: listSellerLat, sellerLon: listSellerLon, notes: listNotes,
+      photoNames: photoWork.map(({ name }) => name),
+    }));
+  }, [showListModal, userId, draftOwner, draftDirty, listRabbitId, listPriceDollars, listRouteMeetMiles,
+    listSellerCity, listSellerCityVerified, listSellerLat, listSellerLon, listNotes, photoWork]);
+
+  async function uploadSelectedSalePhotos(items: SellerPhotoWork[]) {
+    if (photoBusy.current || listingBusy.current || !listingScope.current || !items.length) return;
+    const scope = listingScope.current;
+    const id = listRabbitId;
+    photoBusy.current = true;
     setUploadingSalePhotos(true);
+    setPhotoError('');
     try {
-      for (const file of toUpload) {
-        const fd = new FormData();
-        fd.append('photo', file);
-        fd.append('tag', 'general');
-        await apiFetch(`/rabbits/${listRabbitId}/photos`, { method: 'POST', body: fd });
+      for (const item of items) {
+        if (!item.file || listingScope.current !== scope) continue;
+        setPhotoWork((previous) => previous.map((work) => work.id === item.id ? { ...work, state: 'uploading' } : work));
+        try {
+          const fd = new FormData();
+          fd.append('photo', item.file);
+          fd.append('tag', 'general');
+          const photo = await apiFetch<SellerPhoto>(`/rabbits/${id}/photos`, { method: 'POST', body: fd });
+          if (!photo?.id || !photo.photoUrl) throw new Error('Upload was not confirmed');
+          if (listingScope.current !== scope) return;
+          setListPhotos((previous) => [...previous.filter((entry) => entry.id !== photo.id), photo]);
+          setPhotoWork((previous) => previous.filter((work) => work.id !== item.id));
+          refreshListings();
+        } catch {
+          if (listingScope.current !== scope) return;
+          setPhotoWork((previous) => previous.map((work) => work.id === item.id ? { ...work, state: 'failed' } : work));
+        }
       }
-      const refreshed = await apiFetch<Array<{ id: string; photoUrl: string }>>(`/rabbits/${listRabbitId}/photos`);
-      setListPhotos(refreshed);
-      refreshListings();
     } finally {
+      photoBusy.current = false;
       setUploadingSalePhotos(false);
     }
   }
 
+  function handleUploadSalePhotos(files: FileList | null) {
+    if (!files || !listRabbitId || photoBusy.current || listingBusy.current || photoPhase !== 'ready') return;
+    const next = [...photoWork];
+    const toUpload: SellerPhotoWork[] = [];
+    let dropped = false;
+    for (const file of Array.from(files)) {
+      const existing = next.findIndex((item) => !item.file && item.name === file.name);
+      const target = { id: existing >= 0 ? next[existing].id : crypto.randomUUID(), name: file.name, file, state: 'waiting' as const };
+      if (existing >= 0) next[existing] = target;
+      else if (listPhotos.length + next.length < 10) next.push(target);
+      else { dropped = true; continue; }
+      toUpload.push(target);
+    }
+    setDraftDirty(true);
+    setPhotoWork(next);
+    void uploadSelectedSalePhotos(toUpload);
+    if (dropped) setPhotoError('Only ten photos can be uploaded or pending. Remove a pending selection to add more.');
+  }
+
   async function handleDeleteSalePhoto(photoId: string) {
-    if (!listRabbitId) return;
-    await apiFetch(`/rabbits/${listRabbitId}/photos/${photoId}`, { method: 'DELETE' });
-    setListPhotos((prev) => prev.filter((p) => p.id !== photoId));
-    refreshListings();
+    if (!listRabbitId || photoBusy.current || listingBusy.current) return;
+    const scope = listingScope.current;
+    photoBusy.current = true;
+    setUploadingSalePhotos(true);
+    setPhotoError('');
+    try {
+      await apiFetch(`/rabbits/${listRabbitId}/photos/${photoId}`, { method: 'DELETE' });
+      if (listingScope.current === scope) setListPhotos((prev) => prev.filter((p) => p.id !== photoId));
+      refreshListings();
+    } catch {
+      if (listingScope.current === scope) setPhotoError('Could not remove that uploaded photo.');
+    } finally {
+      photoBusy.current = false;
+      setUploadingSalePhotos(false);
+    }
   }
 
   const params = new URLSearchParams();
@@ -335,8 +415,45 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     setListSellerCityVerified(Boolean(settings?.location && settings?.locationLat !== null && settings?.locationLat !== undefined));
   }
 
+  function restoreListingDraft(draft: SellerListingDraft) {
+    setListRabbitId(draft.rabbitId);
+    setListPriceDollars(draft.priceDollars);
+    setListRouteMeetMiles(draft.routeMiles);
+    setListSellerCity(draft.sellerCity);
+    setListSellerCityVerified(draft.sellerCityVerified);
+    setListSellerLat(draft.sellerLat);
+    setListSellerLon(draft.sellerLon);
+    setListNotes(draft.notes);
+    setPhotoWork(draft.photoNames.map((name) => ({ id: crypto.randomUUID(), name, state: 'waiting' })));
+    setRestoredDraft(true);
+    setDraftDirty(true);
+    setShowListModal(true);
+  }
+
+  function startListingEditor(restoreId?: string) {
+    if (!userId) return false;
+    setDraftOwner(userId);
+    setDraftStorageError(false);
+    setRestoredDraft(false);
+    setDraftDirty(false);
+    setPhotoWork([]);
+    setPhotoPhase('loading');
+    setListError('');
+    const draft = readSellerListingDraft(userId);
+    if (draft && (!restoreId || draft.rabbitId === restoreId)) {
+      restoreListingDraft(draft);
+      return true;
+    }
+    return false;
+  }
+
+  function closeListingEditor() {
+    if (!photoBusy.current && !listingBusy.current) setShowListModal(false);
+  }
+
   function openNewListingModal() {
     setHerdRequestedFor(userId);
+    if (startListingEditor()) return;
     const first = myRabbits[0];
     setListError('');
     setListRabbitId(first?.id || '');
@@ -350,6 +467,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   function openEditListing(r: MarketplaceListing) {
     setHerdRequestedFor(userId);
+    if (startListingEditor(r.id)) return;
     setListError('');
     setListRabbitId(r.id);
     setListPriceDollars(r.priceCents ? String(r.priceCents / 100) : '');
@@ -361,7 +479,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   async function handleSaveListing(e: React.FormEvent) {
     e.preventDefault();
-    if (!myRabbits.some((rabbit) => rabbit.id === listRabbitId)) return;
+    if (!myRabbits.some((rabbit) => rabbit.id === listRabbitId) || photoBusy.current || listingBusy.current || photoWork.length || photoPhase !== 'ready') return;
     if (!listSellerCity.trim() || (!listSellerCityVerified && (listSellerLat === null || listSellerLon === null))) {
       setListError('Please search and select your nearest city/town from the dropdown before listing this animal for sale.');
       return;
@@ -370,39 +488,53 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
     const parsedMiles = listRouteMeetMiles.trim() === '' ? null : Math.max(0, Math.min(2000, Math.round(Number(listRouteMeetMiles))));
 
-    // If seller set or verified their pickup town here, update rabbitry settings so route matching uses exact coordinates
-    if (
-      settings &&
-      (listSellerCity.trim() !== (settings.location || '') ||
-        listSellerLat !== (settings.locationLat ?? null) ||
-        listSellerLon !== (settings.locationLon ?? null))
-    ) {
-      const updatedSettings = await apiFetch<RabbitrySettings>('/settings', {
+    listingBusy.current = true;
+    setSavingListing(true);
+    try {
+      // If seller set or verified their pickup town here, update rabbitry settings so route matching uses exact coordinates
+      if (
+        settings &&
+        (listSellerCity.trim() !== (settings.location || '') ||
+          listSellerLat !== (settings.locationLat ?? null) ||
+          listSellerLon !== (settings.locationLon ?? null))
+      ) {
+        const updatedSettings = await apiFetch<RabbitrySettings>('/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            location: listSellerCity.trim(),
+            locationLat: listSellerLat,
+            locationLon: listSellerLon,
+          }),
+        });
+        setSettings(updatedSettings);
+      }
+
+      const confirmed = await apiFetch<Rabbit>(`/rabbits/${listRabbitId}`, {
         method: 'PUT',
+        signal: new AbortController().signal,
         body: JSON.stringify({
-          location: listSellerCity.trim(),
-          locationLat: listSellerLat,
-          locationLon: listSellerLon,
+          status: 'for_sale',
+          isPublicForSale: true,
+          priceCents: listPriceDollars ? Math.round(Number(listPriceDollars) * 100) : null,
+          routeMeetMiles: parsedMiles,
+          notes: listNotes,
         }),
       });
-      setSettings(updatedSettings);
-    }
+      if (confirmed?.id !== listRabbitId || confirmed.status !== 'for_sale' || !confirmed.isPublicForSale) throw new Error('The listing was not confirmed.');
+      if (userId) discardSellerListingDraft(userId);
+      setDraftDirty(false);
+      setShowListModal(false);
+      setListRabbitId('');
+      setListPriceDollars('');
+      setListNotes('');
+      refreshListingState();
 
-    await apiFetch(`/rabbits/${listRabbitId}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        status: 'for_sale',
-        isPublicForSale: true,
-        priceCents: listPriceDollars ? Math.round(Number(listPriceDollars) * 100) : null,
-        routeMeetMiles: parsedMiles,
-        notes: listNotes,
-      }),
-    });
-    setShowListModal(false);
-    setListRabbitId('');
-    setListPriceDollars('');
-    setListNotes('');
-    refreshListingState();
+    } catch (error) {
+      setListError(error instanceof Error ? error.message : 'Could not publish the listing. Your draft was kept.');
+    } finally {
+      listingBusy.current = false;
+      setSavingListing(false);
+    }
   }
 
   async function markSoldOrUnlist(id: string, nextStatus: 'sold' | 'active') {
@@ -680,6 +812,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             </label>
             <select
               aria-label="Sort listings"
+              aria-describedby="marketplace-distance-explanation"
               value={sort}
               onChange={(e) => {
                 setClosestFirst(e.target.value === 'closest');
@@ -687,7 +820,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               }}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
-              {hasActiveBuyerFilter && <option value="closest">Closest to Me</option>}
+              <option value="closest" disabled={!hasActiveBuyerFilter}>Closest to Me</option>
               <option value="newest">Newest Listed</option>
               <option value="routes_desc">{hasActiveBuyerFilter ? 'Most Matching Routes' : 'Most Seller Route Options'}</option>
               <option value="price_asc">Price: Low to High</option>
@@ -793,6 +926,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               </div>
             </div>
           )}
+          <p id="marketplace-distance-explanation" className="text-xs text-stone-600">
+            {!hasActiveBuyerFilter ? 'Choose a verified pickup town to compare distances. No device location is required.'
+              : sort === 'closest' ? 'Nearest first by comparable pickup or route distance. Listings with unknown distance appear last.'
+              : 'Closest to Me compares available pickup and route distances for your selected town.'}
+          </p>
           {searchStatus !== 'loading' && visibleListings.length > 0 && (
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {visibleListings.map((r, index) => {
@@ -925,6 +1063,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                               </span>
                             )}
                           </div>
+                        )}
+
+                        {resultBuyerMatch && r.closestComparisonMiles == null && (
+                          <p className="text-xs text-stone-600">Distance unknown: no comparable pickup or route distance is available.</p>
                         )}
 
                         {/* Available Delivery Routes Badge & Seller Meet Distance */}
@@ -1078,17 +1220,19 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
           <div className="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-base text-[#1C241E]">List Rabbit on For-Sale Marketplace</h2>
-              <button onClick={() => setShowListModal(false)} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
+              <button type="button" aria-label="Close listing editor" disabled={uploadingSalePhotos || savingListing} onClick={closeListingEditor} className="p-1 rounded-lg hover:bg-stone-100 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveListing} className="space-y-3">
+            <form onSubmit={handleSaveListing} onChange={() => setDraftDirty(true)} className="space-y-3">
+              {restoredDraft && <p role="status" className="text-sm text-emerald-800">Unfinished listing restored. It was not published.</p>}
+              {draftStorageError && <p role="alert" className="text-sm text-amber-900">This device could not save the listing draft.</p>}
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1" htmlFor="marketplace-herd-select">Select Rabbit from Your Herd</label>
                 <select
                   id="marketplace-herd-select"
                   required
-                  disabled={!currentHerd || currentHerd.failed || myRabbits.length === 0}
+                  disabled={!currentHerd || currentHerd.failed || myRabbits.length === 0 || uploadingSalePhotos || savingListing || photoWork.length > 0}
                   value={listRabbitId}
                   onChange={(e) => {
                     const id = e.target.value;
@@ -1179,7 +1323,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       <button
                         key={p.miles}
                         type="button"
-                        onClick={() => setListRouteMeetMiles(String(p.miles))}
+                        onClick={() => { setListRouteMeetMiles(String(p.miles)); setDraftDirty(true); }}
                         className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
                           Number(listRouteMeetMiles) === p.miles
                             ? 'bg-[#1B4332] text-white'
@@ -1205,6 +1349,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     placeholder="Type and select your nearest city (e.g. Cody, WY)"
                     onChange={(res) => {
                       setListError('');
+                      setDraftDirty(true);
                       setListSellerCity(res.value);
                       setListSellerCityVerified(res.verified);
                       setListSellerLat(res.lat ?? null);
@@ -1212,7 +1357,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                     }}
                   />
                   {listError && (
-                    <div className="mt-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    <div role="alert" className="mt-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
                       {listError}
                     </div>
                   )}
@@ -1226,20 +1371,41 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                       <Camera className="w-3.5 h-3.5 text-[#1B4332]" />
                       Listing Photos ({listPhotos.length} / 10)
                     </span>
-                    {listPhotos.length < 10 && (
+                    {photoPhase === 'ready' && listPhotos.length < 10 && (
                       <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-[11px] font-bold cursor-pointer">
                         <Plus className="w-3 h-3" /> {uploadingSalePhotos ? 'Uploading...' : 'Add Photos'}
                         <input
                           type="file"
                           accept="image/*"
                           multiple
-                          disabled={uploadingSalePhotos}
-                          className="hidden"
-                          onChange={(e) => handleUploadSalePhotos(e.target.files)}
+                          aria-label="Add listing photos"
+                          disabled={uploadingSalePhotos || savingListing}
+                          className="sr-only"
+                          onChange={(e) => {
+                            handleUploadSalePhotos(e.target.files);
+                            e.currentTarget.value = '';
+                          }}
                         />
                       </label>
                     )}
                   </div>
+                  {photoPhase === 'loading' && <p role="status">Loading uploaded photos…</p>}
+                  {photoPhase === 'error' && <p role="alert">Could not load the uploaded photos. <button type="button" className="underline" onClick={() => setPhotoReload((version) => version + 1)}>Retry photo loading</button></p>}
+                  {photoError && <p role="alert">{photoError}</p>}
+                  {photoWork.length > 0 && <ul aria-label="Pending listing photos" className="space-y-2">
+                    {photoWork.map((item) => (
+                      <li key={item.id} className="rounded border border-stone-200 bg-white p-2 text-xs">
+                        <span className="break-all font-semibold">{item.name}</span>{' '}
+                        <span role="status">{item.state === 'uploading' ? 'Uploading…' : item.state === 'failed' ? 'Upload not confirmed' : item.file ? 'Waiting to upload' : 'Choose this file again'}</span>
+                        {!uploadingSalePhotos && !savingListing && (
+                          <div className="mt-1 flex flex-wrap gap-2">
+                            {item.file && item.state === 'failed' && <button type="button" className="workspace-button" onClick={() => void uploadSelectedSalePhotos([item])}>Retry {item.name}</button>}
+                            <button type="button" className="workspace-button" onClick={() => setPhotoWork((previous) => previous.filter((work) => work.id !== item.id))}>Remove pending {item.name}</button>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>}
                   {listPhotos.length > 0 ? (
                     <div className="grid grid-cols-5 gap-1.5">
                       {listPhotos.map((p) => (
@@ -1247,7 +1413,8 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                           <img src={apiUrl(p.photoUrl)} alt="" className="w-full h-full object-cover" />
                           <button
                             type="button"
-                            onClick={() => handleDeleteSalePhoto(p.id)}
+                            disabled={uploadingSalePhotos || savingListing}
+                            onClick={() => void handleDeleteSalePhoto(p.id)}
                             className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/65 text-white flex items-center justify-center cursor-pointer"
                             title="Remove photo"
                           >
@@ -1279,12 +1446,19 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                 />
               </div>
               <div className="flex justify-end gap-2 pt-1">
-                <button type="button" onClick={() => setShowListModal(false)} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">
-                  Cancel
+                <button type="button" disabled={uploadingSalePhotos || savingListing} onClick={closeListingEditor} className="px-4 py-2 rounded-xl border border-stone-300 text-xs cursor-pointer">
+                  Keep draft and close
                 </button>
-                <button type="submit" disabled={!currentHerd || !myRabbits.some((r) => r.id === listRabbitId)}
+                {draftDirty && <button type="button" disabled={uploadingSalePhotos || savingListing} className="workspace-button" onClick={() => {
+                  if (userId && discardSellerListingDraft(userId)) {
+                    setDraftDirty(false);
+                    setShowListModal(false);
+                  } else setDraftStorageError(true);
+                }}>Discard draft</button>}
+                <button type="submit" disabled={!currentHerd || !myRabbits.some((r) => r.id === listRabbitId) ||
+                  photoPhase !== 'ready' || photoWork.length > 0 || uploadingSalePhotos || savingListing}
                   className="px-4 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer disabled:opacity-50">
-                  Publish Sale Listing
+                  {savingListing ? 'Publishing…' : 'Publish Sale Listing'}
                 </button>
               </div>
             </form>

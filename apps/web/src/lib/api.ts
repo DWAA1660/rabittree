@@ -1,5 +1,6 @@
 import { offlineWriteLabel } from '@rabbittree/shared';
 import { exportFile, type FileExportResult } from './fileExport';
+import { captureOfflineConflictBaseline, isOfflineConflictRead, type ConflictValue } from './offlineConflict';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'rabbittree_token';
@@ -12,13 +13,17 @@ export function isOfflineQueued(result: unknown): result is OfflineQueuedResult 
 
 let account: { id: string; token: string } | null = null;
 const activeWrites = new Set<string>();
+const conflictReads = new Map<string, unknown>();
 let savedWrites: OfflineQueuedWrite[] = [];
 
 export function setOfflineAccount(id: string | null): void {
   const token = getToken();
   const previous = account?.id;
   account = id && token ? { id, token } : null;
-  if (previous !== account?.id) savedWrites = [];
+  if (previous !== account?.id) {
+    savedWrites = [];
+    conflictReads.clear();
+  }
   notifyQueueListeners();
 }
 
@@ -38,6 +43,7 @@ export interface OfflineQueuedWrite {
   queuedAt: string;
   failure?: string;
   conflict?: boolean;
+  baseline?: Record<string, ConflictValue>;
   label: string;
   attempted?: boolean;
 }
@@ -194,7 +200,7 @@ function updateQueuedWrite(id: string, update: (item: OfflineQueuedWrite) => Off
 function acknowledgeWrite(item: OfflineQueuedWrite, key: string, showReceipt: boolean): void {
   if (showReceipt && key === accountKey()) {
     // Never retain the payload of acknowledged writes in the user-facing history.
-    savedWrites = [{ ...item, path: '', body: null }, ...savedWrites].slice(0, 10);
+    savedWrites = [{ ...item, path: '', body: null, baseline: undefined }, ...savedWrites].slice(0, 10);
   }
   updateQueuedWrite(item.id, () => null, key);
 }
@@ -204,6 +210,9 @@ export function discardOfflineWrite(id: string): void {
 }
 
 export function retryOfflineWrite(id: string): Promise<OfflineSyncResult> {
+  if (getOfflineQueue().some((item) => item.id === id && item.conflict)) {
+    return Promise.resolve({ synced: 0, remaining: getOfflineQueueCount() });
+  }
   if (activeWrites.has(id)) return flushOfflineQueue();
   updateQueuedWrite(id, (item) => {
     const { failure: _failure, conflict: _conflict, ...write } = item;
@@ -317,7 +326,9 @@ export async function apiFetch<T = any>(
     const existing = getOfflineQueue(queueKey).find((item) => item.path === path && item.method === method && item.body === body);
     if (existing) return { offlineQueued: true, id: existing.id } as T;
     const sending = navigator.onLine;
-    write = { id: crypto.randomUUID(), path, method, body, label, queuedAt: new Date().toISOString(), ...(sending ? { attempted: true } : {}) };
+    const baseline = captureOfflineConflictBaseline({ path, method, body }, conflictReads);
+    write = { id: crypto.randomUUID(), path, method, body, label, queuedAt: new Date().toISOString(),
+      ...(sending ? { attempted: true } : {}), ...(baseline ? { baseline } : {}) };
     if (sending) activeWrites.add(write.id);
     try {
       saveOfflineWrite(queueKey, write);
@@ -335,6 +346,16 @@ export async function apiFetch<T = any>(
     if (write && queueKey) {
       if (res.headers.get('Idempotency-Key') !== write.id) throw new ApiResponseError();
       acknowledgeWrite(write, queueKey, false);
+    }
+
+    const basePath = path.split('?')[0];
+    if (method === 'GET' && token && account?.token === token && getToken() === token && isOfflineConflictRead(basePath)) {
+      conflictReads.delete(basePath);
+      conflictReads.set(basePath, data);
+      if (conflictReads.size > 24) {
+        const oldest = conflictReads.keys().next().value;
+        if (oldest) conflictReads.delete(oldest);
+      }
     }
 
     // Cache GET responses for seamless barn offline viewing

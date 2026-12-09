@@ -78,5 +78,7 @@ test('ledger text, exact totals and row actions remain usable across narrow and 
   }
   await page.setViewportSize({ width: 320, height: 568 });
   await row.getByRole('button', { name: 'Edit transaction' }).click();
-  await expect(page.getByRole('form', { name: 'Ledger entry' }).getByPlaceholder(/Description/)).toHaveValue(description);
+  const form = page.getByRole('form', { name: 'Ledger entry' });
+  await expect(form.getByPlaceholder(/Description/)).toHaveValue(description);
+  await expect(form.getByLabel('Amount (USD)', { exact: true })).toHaveValue('123456.78');
 });

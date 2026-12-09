@@ -467,12 +467,12 @@ function AccountRabbitsPage({ accountId }: { accountId: string }) {
 
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
           {r.tattoo && (
-            <span className="font-mono bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded">
+            <span className="min-w-0 max-w-full [overflow-wrap:anywhere] font-mono bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded">
               #{r.tattoo}
             </span>
           )}
           {r.cage && (
-            <span className="bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded">Cage {r.cage}</span>
+            <span className="min-w-0 max-w-full [overflow-wrap:anywhere] bg-stone-100 text-stone-600 px-1.5 py-0.5 rounded">Cage {r.cage}</span>
           )}
           {r.weightGrams ? (
             <span className="text-stone-600">{formatWeight(r.weightGrams, settings?.weightUnit)}</span>

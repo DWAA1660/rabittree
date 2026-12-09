@@ -540,13 +540,17 @@ export function LitterDetailPage() {
   const ageMap = new Map<number, Record<string, number>>();
   for (const k of kits) {
     for (const w of k.weights || []) {
-      const day = w.ageDays ?? 0;
+      if (w.ageDays == null) continue;
+      const day = w.ageDays;
       const point = ageMap.get(day) ?? { day };
-      point[k.name || k.id] = Math.round(w.weightGrams);
+      point[k.id] = w.weightGrams;
       ageMap.set(day, point);
     }
   }
   const growthChartData = Array.from(ageMap.values()).sort((a, b) => a.day - b.day);
+  const kitMeasurements = kits.flatMap((kit) => (kit.weights || []).map((weight) => ({ kit, weight })))
+    .sort((a, b) => b.weight.recordedAt.localeCompare(a.weight.recordedAt) ||
+      a.kit.name.localeCompare(b.kit.name) || a.weight.id.localeCompare(b.weight.id));
 
   return (
     <div className="space-y-6">
@@ -635,9 +639,9 @@ export function LitterDetailPage() {
       {/* Litter Summary Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold text-[#1C241E]">Litter {litter.code}</h1>
+          <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="min-w-0 max-w-full text-2xl font-bold text-[#1C241E]">Litter {litter.code}</h1>
               <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#D8F3DC] text-[#1B4332]">
                 {litter.status}
               </span>
@@ -800,22 +804,23 @@ export function LitterDetailPage() {
       </div>
 
       {/* Kit Growth Curve Chart */}
-      {growthChartData.length > 0 && (
-        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5">
-          <h2 className="font-bold text-base text-[#1C241E] mb-3">Kit Growth Curve (grams by age in days)</h2>
-          <div className="h-64">
+      {kitMeasurements.length > 0 && (
+        <div className="min-w-0 bg-white rounded-2xl border border-[#E5E2D8] p-5">
+          <h2 className="font-bold text-base text-[#1C241E] mb-3">Kit Growth Curve</h2>
+          {growthChartData.length > 0 ? <div className="h-64" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={growthChartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
                 <XAxis dataKey="day" tick={{ fontSize: 11 }} unit="d" />
-                <YAxis tick={{ fontSize: 11 }} unit="g" />
-                <Tooltip />
+                <YAxis width={64} tick={{ fontSize: 11 }} tickFormatter={(grams) => formatWeight(Number(grams), settings?.weightUnit)} />
+                <Tooltip formatter={(grams) => formatWeight(Number(grams), settings?.weightUnit)} labelFormatter={(day) => `Day ${day}`} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 {kits.map((k, idx) => (
                   <Line
                     key={k.id}
                     type="monotone"
-                    dataKey={k.name || k.id}
+                    dataKey={k.id}
+                    name={[k.name, k.tattoo].filter(Boolean).join(' · ') || 'Unnamed kit'}
                     stroke={CHART_COLORS[idx % CHART_COLORS.length]}
                     strokeWidth={2}
                     dot={{ r: 3 }}
@@ -823,6 +828,26 @@ export function LitterDetailPage() {
                 ))}
               </LineChart>
             </ResponsiveContainer>
+          </div> : <p className="text-sm text-stone-600">Ages are unavailable for these measurements. The recorded weights are listed below.</p>}
+          <div role="region" aria-label="Scroll kit growth measurements" tabIndex={0}
+            className="mt-3 overflow-x-auto rounded-lg focus-visible:outline-2 focus-visible:outline-[#1B4332]">
+            <table className="w-full min-w-80 text-left text-sm">
+              <caption className="pb-2 text-left font-semibold">Kit growth measurements</caption>
+              <thead className="border-b border-stone-200 text-xs">
+                <tr><th scope="col" className="p-2">Kit</th><th scope="col" className="p-2">Date recorded</th>
+                  <th scope="col" className="p-2">Age</th><th scope="col" className="p-2">Weight</th></tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {kitMeasurements.map(({ kit, weight }) => (
+                  <tr key={weight.id}>
+                    <th scope="row" className="p-2">{[kit.name, kit.tattoo].filter(Boolean).join(' · ') || 'Unnamed kit'}</th>
+                    <td className="p-2"><time dateTime={weight.recordedAt}>{weight.recordedAt}</time></td>
+                    <td className="p-2">{weight.ageDays == null ? 'Unknown' : `${weight.ageDays} d`}</td>
+                    <td className="p-2">{formatWeight(weight.weightGrams, settings?.weightUnit)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

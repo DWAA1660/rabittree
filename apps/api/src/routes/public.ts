@@ -200,8 +200,14 @@ export function createPublicRouter(db: DB): Router {
         buyerFilter && localPickupDistanceMiles !== null && localPickupDistanceMiles <= buyerFilter.maxMiles
       );
 
+      const comparisons = availableRoutes.map((route) => route.buyerDistanceMiles)
+        .filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+      if (isLocalPickupEligible && localPickupDistanceMiles !== null) comparisons.push(localPickupDistanceMiles);
+      const closestComparisonMiles = buyerFilter && comparisons.length ? Math.min(...comparisons) : null;
+
       return {
         ...rabbit,
+        closestComparisonMiles,
         breed: marketplaceBreedLabels.get(marketplaceBreedKey(rabbit.breed)) ?? rabbit.breed,
         rabbitryName: row.rabbitry_name || 'RabbitTree Member',
         rabbitrySlug: row.rabbitry_slug || '',
@@ -277,15 +283,11 @@ export function createPublicRouter(db: DB): Router {
     } else if (sort === 'routes_desc') {
       listings.sort((a, b) => b.availableRoutesCount - a.availableRoutesCount);
     } else if (sort === 'closest' && buyerFilter) {
-      const bestBuyerDist = (l: (typeof listings)[number]) => {
-        const localDist = l.isLocalPickupEligible && l.localPickupDistanceMiles !== null ? l.localPickupDistanceMiles : Infinity;
-        const routeDist =
-          l.availableRoutes[0]?.buyerDistanceMiles !== undefined && l.availableRoutes[0]?.buyerDistanceMiles !== null
-            ? l.availableRoutes[0].buyerDistanceMiles
-            : Infinity;
-        return Math.min(localDist, routeDist);
-      };
-      listings.sort((a, b) => bestBuyerDist(a) - bestBuyerDist(b));
+      listings.sort((a, b) => {
+        if (a.closestComparisonMiles === null) return b.closestComparisonMiles === null ? 0 : 1;
+        if (b.closestComparisonMiles === null) return -1;
+        return a.closestComparisonMiles - b.closestComparisonMiles;
+      });
     }
 
     const breeds = Array.from(breedCountsMap.values())

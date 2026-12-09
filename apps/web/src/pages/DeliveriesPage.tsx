@@ -52,12 +52,14 @@ import {
   type RouteStop,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl } from '../lib/api';
+import { HandoffRemovalAction } from '../components/HandoffRemovalAction';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { FlightDateRangePicker, FlightDateTimePicker } from '../components/FlightDateRangePicker';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { RouteLoopMap } from '../components/RouteLoopMap';
 import { deliveryItinerary, RouteItinerary } from '../components/RouteItinerary';
+import { RouteAnnouncementComposer } from '../components/RouteAnnouncementComposer';
 
 const PICKUP_TYPE_META = {
   barn_pickup: { description: 'The buyer collects the animal from your barn.', location: 'Barn pickup address', icon: Home, color: 'sage' },
@@ -86,6 +88,7 @@ function newPickupForm() {
   return {
     pickupType: 'barn_pickup' as PickupType,
     routeId: '',
+    reservationId: '',
     rabbitId: '',
     contactId: '',
     contactName: '',
@@ -349,8 +352,6 @@ export function DeliveriesPage() {
   // Route Hub Modal (Announcements + Rider Reservations + Individual Messages)
   const [hubData, setHubData] = useState<RouteHubPayload | null>(null);
   const [hubTab, setHubTab] = useState<'announcements' | 'riders'>('announcements');
-  const [announcementText, setAnnouncementText] = useState('');
-  const [announcementStatus, setAnnouncementStatus] = useState('');
   const [activeChatUserId, setActiveChatUserId] = useState<string | null>(null);
   const [activeChatName, setActiveChatName] = useState('');
   const [chatMessages, setChatMessages] = useState<DirectMessage[]>([]);
@@ -455,7 +456,7 @@ export function DeliveriesPage() {
     rabbitId?: string;
     contactName?: string;
     routeId?: string;
-    pickup?: { location: string; date: string; time: string };
+    pickup?: { location: string; date: string; time: string; reservationId?: string };
   } = {}) {
     const rabbit = rabbits.find((item) => item.id === rabbitId);
     setAllowHandoffCredit(false);
@@ -469,6 +470,7 @@ export function DeliveriesPage() {
       rabbitId: rabbit?.id || '',
       contactName,
       routeId: linkedRoute?.id || '',
+      reservationId: pickup?.reservationId || '',
       pickupType: pickup ? 'incoming_pickup' : linkedRoute ? 'route_delivery' : 'barn_pickup',
       scheduledDate: pickup?.date || linkedRoute?.departureDate || initialForm.scheduledDate,
       location: pickup?.location || '',
@@ -540,6 +542,7 @@ export function DeliveriesPage() {
     setPickupForm({
       pickupType: p.pickupType,
       routeId: p.routeId || '',
+      reservationId: '',
       rabbitId: p.rabbitId || '',
       contactId: p.contactId || '',
       contactName: p.contactName,
@@ -749,6 +752,7 @@ export function DeliveriesPage() {
     const payload = {
       pickupType: pickupForm.pickupType,
       routeId: pickupForm.routeId || null,
+      reservationId: pickupForm.reservationId || null,
       rabbitId: pickupForm.rabbitId || null,
       contactId: pickupForm.contactId || null,
       contactName: pickupForm.contactName,
@@ -892,7 +896,6 @@ export function DeliveriesPage() {
   }
 
   async function openRouteHub(routeId: string, view: 'announcements' | 'riders' = 'announcements') {
-    setAnnouncementStatus('');
     setActiveChatUserId(null);
     const data = await apiFetch<RouteHubPayload>(`/deliveries/routes/${routeId}/hub`).catch((err: unknown) => {
       setPageError(err instanceof Error ? err.message : 'Could not open this route.');
@@ -1054,20 +1057,6 @@ export function DeliveriesPage() {
     }
   }
 
-  async function handlePostAnnouncement(e: React.FormEvent) {
-    e.preventDefault();
-    if (!hubData || !announcementText.trim()) return;
-    const res = await apiFetch<{ announcement: RouteAnnouncement; notifiedRidersCount: number }>(
-      `/deliveries/routes/${hubData.route.id}/announcements`,
-      { method: 'POST', body: JSON.stringify({ body: announcementText.trim() }) }
-    );
-    setAnnouncementText('');
-    setAnnouncementStatus(
-      `Broadcast sent to ${res.notifiedRidersCount} reserved rider${res.notifiedRidersCount === 1 ? '' : 's'}!`
-    );
-    openRouteHub(hubData.route.id);
-  }
-
   async function updatePickup(id: string, patch: Record<string, unknown>) {
     setUpdatingPickup(id);
     setPageError('');
@@ -1078,16 +1067,6 @@ export function DeliveriesPage() {
       setPageError(err instanceof Error ? err.message : 'Could not update this handoff.');
     } finally {
       setUpdatingPickup(null);
-    }
-  }
-
-  async function deletePickup(id: string) {
-    if (!confirm('Delete this handoff?')) return;
-    try {
-      await apiFetch(`/deliveries/pickups/${id}`, { method: 'DELETE' });
-      await loadAll();
-    } catch (err) {
-      setPageError(err instanceof Error ? err.message : 'Could not delete this handoff.');
     }
   }
 
@@ -1395,13 +1374,10 @@ export function DeliveriesPage() {
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => deletePickup(p.id)}
-                        className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 cursor-pointer"
-                        aria-label="Delete handoff" title="Delete handoff"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <HandoffRemovalAction pickupId={p.id} onRemoved={(cancelled) => {
+                        if (cancelled) setHandoffFilter('history');
+                        void loadAll();
+                      }} />
                     </div>
                   </div>
                 </div>
@@ -2608,34 +2584,25 @@ export function DeliveriesPage() {
 
             <div className="p-4 sm:p-6 space-y-5">
               {hubError && <p role="alert" className="transport-error">{hubError}</p>}
+              {/* Keep the composer mounted while switching between the hub tabs. */}
+              {hubData.isDriver && (
+                <div hidden={hubTab !== 'announcements'}>
+                  <RouteAnnouncementComposer
+                    key={hubData.route.id}
+                    routeId={hubData.route.id}
+                    routeTitle={hubData.route.title}
+                    reservations={hubData.reservations}
+                    onPublished={(announcement) => setHubData((current) => (
+                      current?.route.id === announcement.routeId && !current.announcements.some((item) => item.id === announcement.id)
+                        ? { ...current, announcements: [announcement, ...current.announcements] }
+                        : current
+                    ))}
+                  />
+                </div>
+              )}
               {/* Broadcast Announcements Tab */}
               {hubTab === 'announcements' && (
                 <div className="space-y-4">
-                  {hubData.isDriver && (
-                    <form onSubmit={handlePostAnnouncement} className="p-4 rounded-2xl bg-[#EDF6F0] border border-[#B7E4C7] space-y-2.5">
-                      <div className="font-bold text-xs text-[#1B4332]">
-                        Post Broadcast Announcement (notifies all reserved riders on this route)
-                      </div>
-                      <textarea
-                        rows={2}
-                        required
-                        value={announcementText}
-                        onChange={(e) => setAnnouncementText(e.target.value)}
-                        placeholder="e.g. Leaving on schedule! Running 10 mins ahead for Fort Collins stop — parked by north gas pumps..."
-                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm"
-                      />
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-emerald-800">{announcementStatus}</span>
-                        <button
-                          type="submit"
-                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer"
-                        >
-                          <Megaphone className="w-3.5 h-3.5" /> Send to All Riders
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
                   {hubData.announcements.length === 0 ? (
                     <div className="text-center py-8 text-sm text-stone-500">
                       No road announcements posted yet. Updates on ETAs, traffic, or parking spots will appear here.
@@ -2859,6 +2826,7 @@ export function DeliveriesPage() {
                                     openNewPickup({
                                       contactName: route.driverRabbitryName || route.driverOwnerName,
                                       pickup: {
+                                        reservationId: r.id,
                                         location: stop?.meetingSpot || r.stopCity,
                                         date: returnDate || date || route.departureDate,
                                         time: returnDate ? '' : [time, stop?.timeZone].filter(Boolean).join(' '),
@@ -2958,7 +2926,11 @@ export function DeliveriesPage() {
                   return (
                     <label key={type} className="transport-choice">
                       <input type="radio" name="handoff-type" value={type} checked={pickupForm.pickupType === type}
-                        onChange={() => setPickupForm({ ...pickupForm, pickupType: type })} />
+                        onChange={() => setPickupForm((draft) => ({
+                          ...draft,
+                          pickupType: type,
+                          reservationId: type === 'incoming_pickup' ? draft.reservationId : '',
+                        }))} />
                       <span className={`overview-icon ${color}`}><Icon size={16} /></span>
                       <span><strong>{HANDOFF_LABELS[type]}</strong><small>{description}</small></span>
                     </label>
