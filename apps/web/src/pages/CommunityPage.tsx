@@ -176,6 +176,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
 
   // Comments input per post
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentSaving, setCommentSaving] = useState<Record<string, boolean>>({});
+  const [commentErrors, setCommentErrors] = useState<Record<string, string>>({});
+  const pendingComments = useRef(new Set<string>());
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
   const [editingPost, setEditingPost] = useState<{
     id: string;
@@ -442,23 +445,37 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     );
   }
 
-  async function handleAddComment(e: React.FormEvent, postId: string) {
+  async function handleAddComment(e: React.FormEvent<HTMLFormElement>, postId: string) {
     e.preventDefault();
-    const text = (commentDrafts[postId] || '').trim();
-    if (!text) return;
-    const comment = await apiFetch<any>(`/community/posts/${postId}/comments`, {
-      method: 'POST',
-      body: JSON.stringify({ body: text }),
-    });
-    setCommentDrafts((d) => ({ ...d, [postId]: '' }));
-    setExpandedComments((ex) => ({ ...ex, [postId]: true }));
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === postId
-          ? { ...p, commentsCount: p.commentsCount + 1, comments: [...p.comments, comment] }
-          : p
-      )
-    );
+    const draft = commentDrafts[postId] || '';
+    const text = draft.trim();
+    if (!text || pendingComments.current.has(postId)) return;
+    const form = e.currentTarget;
+    const input = form.querySelector('input');
+    pendingComments.current.add(postId);
+    setCommentSaving((current) => ({ ...current, [postId]: true }));
+    setCommentErrors((current) => ({ ...current, [postId]: '' }));
+    try {
+      const comment = await apiFetch<CommunityPost['comments'][number]>(`/community/posts/${postId}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ body: text }),
+      });
+      setCommentDrafts((current) => current[postId] === draft ? { ...current, [postId]: '' } : current);
+      setExpandedComments((current) => ({ ...current, [postId]: true }));
+      setPosts((previous) => previous.map((post) => (
+        post.id === postId && !post.comments.some((existing) => existing.id === comment.id)
+          ? { ...post, commentsCount: post.commentsCount + 1, comments: [...post.comments, comment] }
+          : post
+      )));
+    } catch {
+      setCommentErrors((current) => ({ ...current, [postId]: 'Could not post the comment. Your text was kept. Try again.' }));
+      if (input?.isConnected && (document.activeElement === document.body || form.contains(document.activeElement))) {
+        input.focus();
+      }
+    } finally {
+      pendingComments.current.delete(postId);
+      setCommentSaving((current) => ({ ...current, [postId]: false }));
+    }
   }
 
   async function handleDeletePost(postId: string) {
@@ -1284,7 +1301,7 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                             </div>
                           ))}
 
-                          <form onSubmit={(e) => handleAddComment(e, post.id)} className="flex items-center gap-2 pt-1">
+                          <form onSubmit={(e) => handleAddComment(e, post.id)} aria-busy={Boolean(commentSaving[post.id])} className="flex items-center gap-2 pt-1">
                             <Avatar url={settings?.avatarUrl} name={settings?.name || 'RT'} size="xs" />
                             <input
                               value={commentDrafts[post.id] || ''}
@@ -1292,15 +1309,21 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                                 setCommentDrafts((d) => ({ ...d, [post.id]: e.target.value }))
                               }
                               placeholder="Write a comment..."
+                              aria-label="Write a comment"
+                              readOnly={Boolean(commentSaving[post.id])}
+                              aria-describedby={commentErrors[post.id] ? `comment-error-${post.id}` : undefined}
                               className="flex-1 px-3 py-1.5 rounded-xl border border-stone-200 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
                             />
                             <button
                               type="submit"
-                              className="px-3 py-1.5 rounded-xl bg-stone-800 text-white text-xs font-semibold cursor-pointer"
+                              disabled={Boolean(commentSaving[post.id])}
+                              className="px-3 py-1.5 rounded-xl bg-stone-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
-                              Reply
+                              {commentSaving[post.id] ? 'Posting…' : 'Reply'}
                             </button>
                           </form>
+                          {commentSaving[post.id] && <p role="status" className="text-xs text-stone-600">Posting comment…</p>}
+                          {commentErrors[post.id] && <p id={`comment-error-${post.id}`} role="alert" className="text-xs text-amber-900">{commentErrors[post.id]}</p>}
                         </div>
                       )}
                     </article>
