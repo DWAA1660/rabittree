@@ -40,8 +40,10 @@ import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
 import { MarketplaceMessageModal, type MarketplaceMessageTarget } from '../components/MarketplaceMessageModal';
 
+type ComparableListing = MarketplaceListing & { closestComparisonMiles?: number | null };
+
 interface MarketplaceResponse {
-  listings: MarketplaceListing[];
+  listings: ComparableListing[];
   breeds: Array<{ breed: string; count: number }>;
 }
 
@@ -680,6 +682,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
             </label>
             <select
               aria-label="Sort listings"
+              aria-describedby="marketplace-distance-explanation"
               value={sort}
               onChange={(e) => {
                 setClosestFirst(e.target.value === 'closest');
@@ -687,7 +690,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               }}
               className="px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
             >
-              {hasActiveBuyerFilter && <option value="closest">Closest to Me</option>}
+              <option value="closest" disabled={!hasActiveBuyerFilter}>Closest to Me</option>
               <option value="newest">Newest Listed</option>
               <option value="routes_desc">{hasActiveBuyerFilter ? 'Most Matching Routes' : 'Most Seller Route Options'}</option>
               <option value="price_asc">Price: Low to High</option>
@@ -793,6 +796,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               </div>
             </div>
           )}
+          <p id="marketplace-distance-explanation" className="text-xs text-stone-600">
+            {!hasActiveBuyerFilter ? 'Choose a verified pickup town to compare distances. No device location is required.'
+              : sort === 'closest' ? 'Nearest first by comparable pickup or route distance. Listings with unknown distance appear last.'
+              : 'Closest to Me compares available pickup and route distances for your selected town.'}
+          </p>
           {searchStatus !== 'loading' && visibleListings.length > 0 && (
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {visibleListings.map((r, index) => {
@@ -925,6 +933,10 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                               </span>
                             )}
                           </div>
+                        )}
+
+                        {resultBuyerMatch && r.closestComparisonMiles == null && (
+                          <p className="text-xs text-stone-600">Distance unknown: no comparable pickup or route distance is available.</p>
                         )}
 
                         {/* Available Delivery Routes Badge & Seller Meet Distance */}
