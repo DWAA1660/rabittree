@@ -586,10 +586,45 @@ export function createShowsRouter(db: DB): Router {
     res.json({ ok: true });
   });
 
+  function upcomingShowRemoval(id: string, uid: string) {
+    return db.prepare(`
+      SELECT u.id, u.title, u.publicly_listed AS publiclyListed, u.cancelled,
+        (SELECT COUNT(*) FROM show_rsvps WHERE show_id = u.id) AS rsvpCount,
+        (SELECT COUNT(*) FROM show_entries WHERE show_id = u.id) AS entryCount
+      FROM upcoming_shows u WHERE u.id = ? AND u.user_id = ?
+    `).get(id, uid) as { id: string; title: string; publiclyListed: number; cancelled: number; rsvpCount: number; entryCount: number } | undefined;
+  }
+
+  router.get('/shows/upcoming/:id/removal-preview', (req: AuthRequest, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const show = upcomingShowRemoval(String(req.params.id), req.userId!);
+    if (!show) { res.status(404).json({ error: 'Upcoming show not found' }); return; }
+    res.json({
+      ...show, publiclyListed: Boolean(show.publiclyListed), cancelled: Boolean(show.cancelled),
+      canDelete: !show.publiclyListed && !show.rsvpCount && !show.entryCount && !show.cancelled,
+    });
+  });
+
+  router.post('/shows/upcoming/:id/cancel', (req: AuthRequest, res) => {
+    const result = db.prepare('UPDATE upcoming_shows SET cancelled = 1 WHERE id = ? AND user_id = ?')
+      .run(req.params.id, req.userId);
+    if (!result.changes) { res.status(404).json({ error: 'Upcoming show not found' }); return; }
+    res.json({ cancelled: true });
+  });
+
   router.delete('/shows/upcoming/:id', (req: AuthRequest, res) => {
-    const info = db.prepare('DELETE FROM upcoming_shows WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
-    if (info.changes === 0) {
-      res.status(404).json({ error: 'Upcoming show not found' });
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    const outcome = db.transaction(() => {
+      const show = upcomingShowRemoval(id, uid);
+      if (!show) return 404;
+      if (show.publiclyListed || show.rsvpCount || show.entryCount || show.cancelled) return 409;
+      db.prepare('DELETE FROM upcoming_shows WHERE id = ? AND user_id = ?').run(id, uid);
+      return 200;
+    })();
+    if (outcome === 404) { res.status(404).json({ error: 'Upcoming show not found' }); return; }
+    if (outcome === 409) {
+      res.status(409).json({ error: 'An advertised, cancelled, or attended show must remain in history. Record a cancellation instead.' });
       return;
     }
     res.json({ ok: true });
