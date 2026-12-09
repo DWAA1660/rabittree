@@ -1,7 +1,7 @@
 import { exportFile } from '../lib/fileExport';
 import { localDateKey } from '@rabbittree/shared';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { DollarSign, Download, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
@@ -84,6 +84,9 @@ function PanelStatus({ label, panel }: {
 
 export function FinancesPage() {
   const { settings } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedStart = searchParams.get('start') || '';
+  const dashboardStart = searchParams.get('dashboard') === 'month' && /^\d{4}-(0[1-9]|1[0-2])-01$/.test(requestedStart) ? requestedStart : '';
   const { hash } = useLocation();
   const [tab, setTab] = useState<'ledger' | 'roi' | 'contacts'>('ledger');
   const [profitabilityPeriod, setProfitabilityPeriod] = useState<ProfitabilityPeriod>({ start: '', end: '' });
@@ -113,7 +116,21 @@ export function FinancesPage() {
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
 
-  const [ledgerFilters, setLedgerFilters] = useState<LedgerFilters>(NO_LEDGER_FILTERS);
+  const [ledgerFilters, setLedgerFilters] = useState<LedgerFilters>(() => ({ ...NO_LEDGER_FILTERS, start: dashboardStart }));
+  useEffect(() => {
+    if (dashboardStart) setLedgerFilters({ ...NO_LEDGER_FILTERS, start: dashboardStart });
+  }, [dashboardStart]);
+  function clearLedgerFilters() {
+    setLedgerFilters(NO_LEDGER_FILTERS);
+    setExportError('');
+    setExportStatus('');
+    if (dashboardStart) setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete('dashboard');
+      next.delete('start');
+      return next;
+    }, { replace: true });
+  }
   const [exportError, setExportError] = useState('');
   const [exportStatus, setExportStatus] = useState('');
   const dateRangeInvalid = Boolean(ledgerFilters.start && ledgerFilters.end && ledgerFilters.start > ledgerFilters.end);
@@ -327,6 +344,11 @@ export function FinancesPage() {
         </div>
       )}
 
+      {dashboardStart && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <span>Dashboard filter: net income for transactions from {dashboardStart} onward.</span>
+        <button type="button" onClick={clearLedgerFilters} className="workspace-button">Clear dashboard finance filter</button>
+      </div>}
+
       {/* Tabs */}
       <div className="flex flex-wrap gap-1.5">
         <button
@@ -479,7 +501,7 @@ export function FinancesPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 id="finance-ledger-filters" className="font-semibold text-[#1C241E]">Filter ledger</h2>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => { setLedgerFilters(NO_LEDGER_FILTERS); setExportError(''); setExportStatus(''); }} className="workspace-button">Clear filters</button>
+                  <button type="button" onClick={clearLedgerFilters} className="workspace-button">Clear filters</button>
                   <button type="button" onClick={() => void exportLedger()} disabled={!visibleTransactions.length || dateRangeInvalid}
                     className="workspace-button inline-flex items-center gap-1.5 disabled:opacity-50">
                     <Download aria-hidden="true" className="size-4" /> Export filtered CSV
