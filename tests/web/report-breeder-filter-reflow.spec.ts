@@ -30,33 +30,45 @@ test('report breeder filters wrap at enlarged text and still filter through the 
   const buck = page.getByRole('link', { name: 'Fixture Buck', exact: true });
   await expect(doe).toBeVisible();
   await expect(buck).toBeVisible();
+  const measure = () => all.evaluate((first) => {
+    const strip = first.parentElement!;
+    const card = strip.parentElement!.getBoundingClientRect();
+    const bar = strip.getBoundingClientRect();
+    const controls = [...strip.querySelectorAll('button')];
+    const bounded = controls.every(control => {
+      const box = control.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(control);
+      return box.left >= bar.left - 1 && box.right <= Math.min(bar.right, card.right, innerWidth) + 1 &&
+        [...text.getClientRects()].every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1);
+    });
+    const main = first.closest('main')!;
+    return {
+      bounded, client: main.clientWidth, scroll: main.scrollWidth, bar: [bar.left,bar.right], card: [card.left,card.right],
+      controls: controls.map(control => { const b=control.getBoundingClientRect(); return [control.textContent,b.left,b.right]; }),
+      overflow: [...main.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > main.getBoundingClientRect().right + 1 && !el.closest('.overflow-x-auto')).slice(0,20).map(el => [el.tagName,el.className.toString(),el.getBoundingClientRect().right])
+    };
+  });
+  const checkFits = async (context: string) => {
+    const result = await measure();
+    expect(result.bounded && result.scroll <= result.client + 1, context + ': ' + JSON.stringify(result)).toBe(true);
+  };
   for (const scale of [100, 200]) {
     await page.evaluate(value => { document.documentElement.style.fontSize = value + '%'; }, scale);
     for (const [width, height] of viewports) {
       await page.setViewportSize({ width, height });
-      const fits = await all.evaluate((first) => {
-        const strip = first.parentElement!;
-        const card = strip.parentElement!.getBoundingClientRect();
-        const bar = strip.getBoundingClientRect();
-        const controls = [...strip.querySelectorAll('button')];
-        const bounded = controls.every(control => {
-          const box = control.getBoundingClientRect();
-          const text = document.createRange();
-          text.selectNodeContents(control);
-          return box.left >= bar.left - 1 && box.right <= Math.min(bar.right, card.right, innerWidth) + 1 &&
-            [...text.getClientRects()].every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1);
-        });
-        const main = first.closest('main')!;
-        return {
-          bounded, client: main.clientWidth, scroll: main.scrollWidth, bar: [bar.left,bar.right], card: [card.left,card.right],
-          controls: controls.map(control => { const b=control.getBoundingClientRect(); return [control.textContent,b.left,b.right]; }),
-          overflow: [...main.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > main.getBoundingClientRect().right + 1 && !el.closest('.overflow-x-auto')).slice(0,20).map(el => [el.tagName,el.className.toString(),el.getBoundingClientRect().right])
-        };
-      });
-      expect(fits.bounded && fits.scroll <= fits.client + 1, JSON.stringify(fits)).toBe(true);
+      await checkFits(width + '×' + height + ' with ' + scale + '% text');
     }
   }
   await page.setViewportSize({ width: 320, height: 640 });
+  // A wider fallback font and user-set spacing must not turn the heading
+  // beside the filter into a minimum-width constraint for the workspace.
+  const group = page.getByRole('group', { name: 'Filter breeder leaderboard' });
+  await group.evaluate(strip => {
+    strip.parentElement!.style.fontFamily = 'monospace';
+    strip.parentElement!.style.letterSpacing = '.12em';
+  });
+  await checkFits('320px with 200% text and wider letter spacing');
   await expect(page.getByRole('group', { name: 'Filter breeder leaderboard' })).toBeVisible();
   await expect(all).toHaveAttribute('aria-pressed', 'true');
   await all.focus();
