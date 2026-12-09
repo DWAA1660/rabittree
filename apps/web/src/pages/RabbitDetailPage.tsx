@@ -1,6 +1,6 @@
 import { localDateKey } from '@rabbittree/shared';
 import { publicUrl } from '../lib/publicUrl';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
@@ -52,7 +52,7 @@ import {
   type Species,
   type WeightLog,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { useTattooConfirmation } from '../components/TattooConfirmation';
 import { useAuth } from '../context/AuthContext';
 import { PedigreeCertificate } from '../components/PedigreeCertificate';
@@ -75,11 +75,19 @@ interface RabbitDetailPayload {
 
 export function RabbitDetailPage() {
   const { id } = useParams();
+  return <RabbitProfile key={id} id={id} />;
+}
+
+function RabbitProfile({ id }: { id?: string }) {
   const navigate = useNavigate();
   const { settings } = useAuth();
   const { saveWithTattooConfirmation, tattooConfirmationDialog } = useTattooConfirmation();
   const [tattooSaveError, setTattooSaveError] = useState('');
   const [data, setData] = useState<RabbitDetailPayload | null>(null);
+  const [profileState, setProfileState] = useState<'loading' | 'ready' | 'missing' | 'unavailable'>('loading');
+  const [relatedError, setRelatedError] = useState(false);
+  const [herdUnavailable, setHerdUnavailable] = useState(false);
+  const requestRef = useRef<AbortController | null>(null);
   const [pedigree, setPedigree] = useState<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string } | null>(null);
   const [generations, setGenerations] = useState(4);
   const [tab, setTab] = useState<'overview' | 'pedigree' | 'photos' | 'weights' | 'litters' | 'records'>('overview');
@@ -122,28 +130,49 @@ export function RabbitDetailPage() {
   });
 
   async function load() {
-    if (!id) return;
-    const [detail, ped, allList] = await Promise.all([
-      apiFetch<RabbitDetailPayload>(`/rabbits/${id}`),
-      apiFetch<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string }>(
-        `/rabbits/${id}/pedigree?generations=${generations}`
-      ),
-      apiFetch<Rabbit[]>('/rabbits?includeExternal=true'),
-    ]);
-    setData(detail);
-    setPelletTargetOz(
-      detail.rabbit.dailyPelletOz !== null && detail.rabbit.dailyPelletOz !== undefined
-        ? String(detail.rabbit.dailyPelletOz)
-        : ''
-    );
-    setPedigree(ped);
-    setAllRabbits(allList);
-    const qrUrl = publicUrl(`/rabbits/${detail.rabbit.id}`);
-    QRCode.toDataURL(qrUrl, { width: 160, margin: 1 }).then(setQrDataUrl);
+    requestRef.current?.abort();
+    if (!id) {
+      setProfileState('missing');
+      return;
+    }
+    const request = new AbortController();
+    requestRef.current = request;
+    const options = { signal: request.signal, offlineCache: false };
+    const path = `/rabbits/${encodeURIComponent(id)}`;
+    setProfileState('loading');
+    try {
+      const [detail, ped, allList] = await Promise.all([
+        apiFetch<RabbitDetailPayload>(path, options),
+        apiFetch<{ tree: PedigreeNode; analysis: PedigreeAnalysis; shareToken: string }>(
+          `${path}/pedigree?generations=${generations}`, options
+        ).catch(() => null),
+        apiFetch<Rabbit[]>('/rabbits?includeExternal=true', options).catch(() => null),
+      ]);
+      if (request.signal.aborted) return;
+      setData(detail);
+      setPelletTargetOz(detail.rabbit.dailyPelletOz == null ? '' : String(detail.rabbit.dailyPelletOz));
+      setPedigree(ped);
+      setAllRabbits(allList ?? []);
+      setRelatedError(!ped || !allList);
+      setHerdUnavailable(!allList);
+      setProfileState('ready');
+      void QRCode.toDataURL(publicUrl(`/rabbits/${detail.rabbit.id}`), { width: 160, margin: 1 })
+        .then((qr) => { if (!request.signal.aborted) setQrDataUrl(qr); })
+        .catch(() => { if (!request.signal.aborted) setQrDataUrl(''); });
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (error instanceof ApiError && error.status === 404) {
+        setData(null);
+        setProfileState('missing');
+      } else {
+        setProfileState('unavailable');
+      }
+    }
   }
 
   useEffect(() => {
-    load();
+    void load();
+    return () => requestRef.current?.abort();
   }, [id, generations]);
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -382,7 +411,17 @@ export function RabbitDetailPage() {
   }
 
   if (!data) {
-    return <div className="py-12 text-center text-stone-500 text-sm">Loading rabbit profile...</div>;
+    return (
+      <section className="space-y-3 py-12 text-center text-stone-700">
+        {profileState === 'loading' && <p role="status">Loading rabbit profile…</p>}
+        {profileState === 'missing' && <h1 className="font-semibold">Rabbit profile not found</h1>}
+        {profileState === 'unavailable' && <>
+          <p role="alert">Could not load this rabbit profile.</p>
+          <button type="button" className="workspace-button" onClick={() => void load()}>Retry rabbit profile</button>
+        </>}
+        <div><Link to="/rabbits" className="text-sm underline">Back to Herd</Link></div>
+      </section>
+    );
   }
 
   const { rabbit, weights, pelletLogs = [], litters, health, shows, offspring, photos = [], financials } = data;
@@ -433,6 +472,12 @@ export function RabbitDetailPage() {
   return (
     <div className="space-y-6">
       {tattooConfirmationDialog}
+      {profileState === 'unavailable' || relatedError ? (
+        <div className="no-print rounded-xl border border-amber-200 p-3">
+          <p role="alert">{profileState === 'unavailable' ? 'Could not refresh this profile. Showing the last loaded record.' : 'Could not load some related profile information.'}</p>
+          <button type="button" className="workspace-button mt-2" onClick={() => void load()}>Retry rabbit profile</button>
+        </div>
+      ) : null}
       <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <Link to="/rabbits" className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-[#1B4332]">
           <ArrowLeft className="w-4 h-4" /> Back to Herd
@@ -440,6 +485,7 @@ export function RabbitDetailPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={openEditRabbitModal}
+            disabled={herdUnavailable || profileState !== 'ready'}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5" /> Edit Rabbit
