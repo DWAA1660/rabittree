@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   Award,
   Camera,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   GitFork,
@@ -39,6 +38,7 @@ import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
 import { AvailableRoutesModal } from '../components/AvailableRoutesModal';
 import { RabbitRoutePinsEditor } from '../components/RabbitRoutePinsEditor';
 import { MarketplaceMessageModal, type MarketplaceMessageTarget } from '../components/MarketplaceMessageModal';
+import { MarketplaceListingActions, type ListingActionResult } from '../components/MarketplaceListingActions';
 
 interface MarketplaceResponse {
   listings: MarketplaceListing[];
@@ -172,6 +172,11 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [listPhotos, setListPhotos] = useState<Array<{ id: string; photoUrl: string }>>([]);
   const [uploadingSalePhotos, setUploadingSalePhotos] = useState(false);
   const [cardPhotoIdx, setCardPhotoIdx] = useState<Record<string, number>>({});
+  const [listingUndo, setListingUndo] = useState<{ userId?: string; id: string; label: string; result: ListingActionResult } | null>(null);
+  const [listingUndoStatus, setListingUndoStatus] = useState<{ userId: string | undefined; text: string } | null>(null);
+  const [listingUndoError, setListingUndoError] = useState('');
+  const [undoInProgress, setUndoInProgress] = useState(false);
+  const undoBusy = useRef(false);
 
   useEffect(() => {
     if (!showListModal || !listRabbitId) {
@@ -405,12 +410,25 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
     refreshListingState();
   }
 
-  async function markSoldOrUnlist(id: string, nextStatus: 'sold' | 'active') {
-    await apiFetch(`/rabbits/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ status: nextStatus, isPublicForSale: false }),
-    });
-    refreshListingState();
+  async function undoListingChange() {
+    if (!listingUndo || listingUndo.userId !== userId || undoBusy.current) return;
+    undoBusy.current = true;
+    setUndoInProgress(true);
+    setListingUndoError('');
+    try {
+      const response = await apiFetch<ListingActionResult>(`/rabbits/${listingUndo.id}/listing-status`, {
+        method: 'POST', body: JSON.stringify({ action: 'undo', undo: listingUndo.result.undo }),
+      });
+      if (!response.discoverable) throw new Error('Restoring the public listing was not confirmed.');
+      setListingUndo(null);
+      setListingUndoStatus({ userId, text: `${listingUndo.label} is back on Marketplace.` });
+      refreshListingState();
+    } catch (error) {
+      setListingUndoError(error instanceof Error ? error.message : 'Could not undo the listing change.');
+    } finally {
+      undoBusy.current = false;
+      setUndoInProgress(false);
+    }
   }
 
   const knownBreeds = new Set(ALL_BREEDS);
@@ -419,6 +437,14 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
   const content = (
     <div className="space-y-6">
+      {listingUndo?.userId === userId && listingUndo && (
+        <div className="rounded-xl border border-stone-200 bg-white p-3 text-sm">
+          <p role="status">{listingUndo.label} is no longer public. Herd status: {listingUndo.result.status}.</p>
+          {listingUndoError && <p role="alert" className="text-amber-900">{listingUndoError}</p>}
+          <button type="button" disabled={undoInProgress} className="workspace-button mt-2" onClick={() => void undoListingChange()}>Undo listing change</button>
+        </div>
+      )}
+      {listingUndoStatus?.userId === userId && listingUndoStatus && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm">{listingUndoStatus.text}</p>}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -1014,13 +1040,12 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                           >
                             <Pencil className="w-3.5 h-3.5" /> Edit
                           </button>
-                          <button
-                            onClick={() => markSoldOrUnlist(r.id, 'sold')}
-                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
-                            title="Mark Sold"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Sold
-                          </button>
+                          <MarketplaceListingActions id={r.id} label={displayName} onChanged={(result) => {
+                            setListingUndo({ userId, id: r.id, label: displayName, result });
+                            setListingUndoStatus(null);
+                            setListingUndoError('');
+                            refreshListingState();
+                          }} />
                         </>
                       ) : user ? inquirySent ? (
                         <Link
