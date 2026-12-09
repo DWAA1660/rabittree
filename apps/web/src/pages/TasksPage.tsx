@@ -1,9 +1,9 @@
 import { localDateKey } from '@rabbittree/shared';
 import React, { useEffect, useRef, useState } from 'react';
-import { Calendar, CheckCircle2, Circle, Copy, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Circle, Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
 import type { BreedChainStep, BreedChainTemplate, Task } from '@rabbittree/shared';
 import { ApiError, apiFetch, discardOfflineWrite, getOfflineQueue, isOfflineQueued } from '../lib/api';
-import { publicCalendarUrl } from '../lib/publicUrl';
+import { CalendarFeedSettings } from '../components/CalendarFeedSettings';
 import { useAuth } from '../context/AuthContext';
 import { CompleteTaskModal, getTaskCompletionKind } from '../components/CompleteTaskModal';
 
@@ -62,7 +62,6 @@ export function TasksPage() {
   const taskRequest = useRef(0);
   const chainRequest = useRef(0);
   const [tab, setTab] = useState<'pending' | 'completed' | 'chains'>('pending');
-  const [copiedIcs, setCopiedIcs] = useState(false);
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyCategory, setHistoryCategory] = useState('');
   const [historyFrom, setHistoryFrom] = useState('');
@@ -339,10 +338,6 @@ export function TasksPage() {
   }).sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '') || a.title.localeCompare(b.title));
   const displayedTasks = tab === 'completed' ? filteredHistory : pending;
 
-  const icsUrl = settings?.calendarToken
-    ? publicCalendarUrl(settings.calendarToken)
-    : '';
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -354,30 +349,7 @@ export function TasksPage() {
         </div>
       </div>
 
-      {/* Calendar Sync Banner */}
-      {icsUrl && (
-        <div className="bg-[#EDF6F0] border border-[#B7E4C7] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <Calendar className="w-5 h-5 text-[#1B4332] shrink-0 mt-0.5" />
-            <div className="text-xs text-[#1B4332]">
-              <div className="font-bold text-sm">External Calendar Sync (.ics Feed)</div>
-              <div className="mt-0.5 text-[#2D6A4F]">
-                Subscribe in Google Calendar, Apple Calendar, or Outlook to keep all palpation, kindling, weaning, and barn chores synced automatically.
-              </div>
-            </div>
-          </div>
-          <button
-            onClick={() => {
-              navigator.clipboard.writeText(icsUrl);
-              setCopiedIcs(true);
-              setTimeout(() => setCopiedIcs(false), 2000);
-            }}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1B4332] text-white text-xs font-semibold cursor-pointer"
-          >
-            <Copy className="w-3.5 h-3.5" /> {copiedIcs ? 'Feed URL Copied!' : 'Copy iCal URL'}
-          </button>
-        </div>
-      )}
+      <CalendarFeedSettings />
 
       {taskNotice && <p role="status" className="text-sm text-stone-700">{taskNotice}</p>}
       {/* Quick Add Task Bar */}
@@ -518,11 +490,11 @@ export function TasksPage() {
                     )}
                   </button>
                   <div className="flex-1 min-w-0">
-                    <div className={`text-sm font-medium ${t.status === 'completed' ? 'line-through text-stone-400' : 'text-[#1C241E]'}`}>
+                    <div className={`text-sm font-medium [overflow-wrap:anywhere] ${t.status === 'completed' ? 'line-through text-stone-400' : 'text-[#1C241E]'}`}>
                       {t.title}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 mt-0.5">
-                      <span className="capitalize">{t.category}</span>
+                      <span className="min-w-0 capitalize [overflow-wrap:anywhere]">{t.category}</span>
                       {t.recurrence !== 'none' && (
                         <span className="inline-flex items-center gap-0.5 text-emerald-700 font-medium">
                           <Repeat className="w-3 h-3" /> {t.recurrence}

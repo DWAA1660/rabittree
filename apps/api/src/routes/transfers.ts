@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   analyzePedigree,
   buildPedigreeTree,
+  localDateKey,
   type PedigreeAnalysis,
   type PedigreeNode,
   type PedigreeTransfer,
@@ -236,6 +237,20 @@ export function createPedigreeTransferRecord(
   return mapTransferRow(created);
 }
 
+function buyerPurchaseLedgerPreview(db: DB, buyerId: string, amountCents: number, at = new Date()) {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return null;
+  const prefs = db.prepare('SELECT currency, time_zone FROM rabbitry_settings WHERE user_id = ?').get(buyerId) as
+    { currency?: string | null; time_zone?: string | null } | undefined;
+  const configuredCurrency = prefs?.currency?.toUpperCase() ?? '';
+  const currency = /^[A-Z]{3}$/.test(configuredCurrency) ? configuredCurrency : 'USD';
+  let date = localDateKey(at, 'UTC');
+  if (prefs?.time_zone) {
+    try { date = localDateKey(at, prefs.time_zone); }
+    catch { /* Legacy invalid zones use UTC. */ }
+  }
+  return { amountCents, currency, date };
+}
+
 export function createTransfersRouter(db: DB): Router {
   const router = Router();
 
@@ -274,6 +289,8 @@ export function createTransfersRouter(db: DB): Router {
       viewerId !== transfer.sellerUserId &&
       (!transfer.recipientUserId || transfer.recipientUserId === viewerId);
 
+    res.set('Cache-Control', 'private, no-store');
+    res.vary('Authorization');
     res.json({
       transfer,
       tree: snapshot?.tree || null,
@@ -281,6 +298,9 @@ export function createTransfersRouter(db: DB): Router {
       photos: snapshot?.photos || [],
       isSeller: viewerId === transfer.sellerUserId,
       canAccept,
+      purchaseLedgerPreview: canAccept && viewerId
+        ? buyerPurchaseLedgerPreview(db, viewerId, Number(transfer.salePriceCents ?? 0))
+        : null,
     });
   });
 
@@ -375,6 +395,21 @@ export function createTransfersRouter(db: DB): Router {
     const buyerStatus = req.body?.status === 'junior' ? 'junior' : 'active';
     const buyerCage = String(req.body?.cage || '').trim();
     const recordPurchaseExpense = Boolean(req.body?.recordPurchaseExpense);
+    const purchaseLedger = recordPurchaseExpense
+      ? buyerPurchaseLedgerPreview(db, uid, Number(row.sale_price_cents ?? 0), new Date(now))
+      : null;
+    const expectedLedger = req.body?.expectedPurchaseLedger;
+    // Older clients omit the preview. New clients confirm the current server values before importing.
+    if (recordPurchaseExpense && expectedLedger !== undefined && (
+      !purchaseLedger || !expectedLedger || expectedLedger.amountCents !== purchaseLedger.amountCents ||
+      expectedLedger.currency !== purchaseLedger.currency || expectedLedger.date !== purchaseLedger.date
+    )) {
+      res.status(409).json({
+        code: 'purchase_ledger_preview_changed',
+        error: 'The purchase ledger preview changed. Review the new amount, currency and date before importing.',
+      });
+      return;
+    }
 
     const insertRabbitStmt = db.prepare(`
       INSERT INTO rabbits (
@@ -486,16 +521,15 @@ export function createTransfersRouter(db: DB): Router {
     }
 
     // Optional purchase expense in buyer's ledger
-    const priceCents = row.sale_price_cents ? Number(row.sale_price_cents) : 0;
-    if (recordPurchaseExpense && priceCents > 0) {
+    if (purchaseLedger) {
       db.prepare(`
         INSERT INTO transactions (id, user_id, type, category, amount_cents, date, rabbit_id, description, created_at)
         VALUES (?, ?, 'expense', 'Rabbit Purchase', ?, ?, ?, ?, ?)
       `).run(
         newId('tx'),
         uid,
-        priceCents,
-        today,
+        purchaseLedger.amountCents,
+        purchaseLedger.date,
         importedRabbitId,
         `Purchased ${row.rabbit_prefix ? `${row.rabbit_prefix} ` : ''}${row.rabbit_name} from ${sellerName}`,
         now
