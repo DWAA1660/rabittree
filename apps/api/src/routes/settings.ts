@@ -458,6 +458,20 @@ export function createSettingsRouter(db: DB): Router {
     res.json(mapSettings(updated));
   });
 
+  // Removing a profile image detaches the current setting; don't remove a file
+  // that may still be referenced by history or a backup.
+  for (const [kind, column] of [['avatar', 'avatar_url'], ['cover', 'cover_url']] as const) {
+    router.delete(`/settings/${kind}`, (req: AuthRequest, res) => {
+      const result = db.prepare(`UPDATE rabbitry_settings SET ${column} = NULL, updated_at = ? WHERE user_id = ?`)
+        .run(new Date().toISOString(), req.userId);
+      if (!result.changes) {
+        res.status(404).json({ error: 'Settings not found' });
+        return;
+      }
+      res.json(mapSettings(db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId)));
+    });
+  }
+
   router.get('/settings', (req: AuthRequest, res) => {
     const row = db.prepare('SELECT * FROM rabbitry_settings WHERE user_id = ?').get(req.userId);
     if (!row) {

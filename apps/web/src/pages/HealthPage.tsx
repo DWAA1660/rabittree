@@ -18,6 +18,16 @@ type ExpenseHistory = {
   after: { amountCents: number; date: string; description: string };
 };
 
+const healthRecordTypes = [
+  ['treatment', 'Treatment'], ['medication', 'Medication'], ['vaccination', 'Vaccination'],
+  ['illness', 'Illness'], ['injury', 'Injury'], ['vet_visit', 'Vet Visit'],
+  ['grooming', 'Grooming / Nails'], ['quarantine', 'Quarantine'],
+] as const;
+const emptyFilters = { query: '', animal: '', type: '', from: '', to: '' };
+type ExpenseHistoryView =
+  | { id: string; status: 'loading' | 'error' }
+  | { id: string; status: 'ready'; history: ExpenseHistory[] };
+
 export function HealthPage() {
   const { settings } = useAuth();
   const [records, setRecords] = useState<LinkedHealthRecord[]>([]);
@@ -31,10 +41,10 @@ export function HealthPage() {
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const deletingRef = useRef(false);
   const [queuedDeletions, setQueuedDeletions] = useState<string[]>([]);
-  const [historyRecord, setHistoryRecord] = useState<string | null>(null);
-  const [expenseHistory, setExpenseHistory] = useState<ExpenseHistory[] | null>(null);
-  const [historyError, setHistoryError] = useState('');
-  const historyRequest = useRef(0);
+  const [historyView, setHistoryView] = useState<ExpenseHistoryView | null>(null);
+  const activeHistory = useRef<{ id: string; controller: AbortController } | null>(null);
+  const [filters, setFilters] = useState(emptyFilters);
+  const filterInputId = React.useId();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -175,22 +185,52 @@ export function HealthPage() {
     }
   }
 
+  useEffect(() => () => { activeHistory.current?.controller.abort(); }, []);
+
+  function closeExpenseHistory() {
+    activeHistory.current?.controller.abort();
+    activeHistory.current = null;
+    setHistoryView(null);
+  }
+
   async function toggleExpenseHistory(id: string) {
-    const request = ++historyRequest.current;
-    setHistoryError('');
-    setExpenseHistory(null);
-    if (historyRecord === id) {
-      setHistoryRecord(null);
+    if (activeHistory.current?.id === id) {
+      closeExpenseHistory();
       return;
     }
-    setHistoryRecord(id);
+    activeHistory.current?.controller.abort();
+    const request = { id, controller: new AbortController() };
+    activeHistory.current = request;
+    setHistoryView({ id, status: 'loading' });
     try {
-      const result = await apiFetch<{ history: ExpenseHistory[] }>(`/health/${id}/expense`);
-      if (historyRequest.current === request) setExpenseHistory(result.history);
+      const result = await apiFetch<{ history: ExpenseHistory[] }>(`/health/${id}/expense`, {
+        signal: request.controller.signal,
+      });
+      if (activeHistory.current === request && !request.controller.signal.aborted) {
+        setHistoryView({ id, status: 'ready', history: result.history });
+      }
     } catch {
-      if (historyRequest.current === request) setHistoryError('Could not load expense history.');
+      if (activeHistory.current === request && !request.controller.signal.aborted) {
+        setHistoryView({ id, status: 'error' });
+      }
     }
   }
+
+  const animals = Array.from(new Map(records.map((record) => [record.rabbitId, record.rabbitName || 'Unnamed animal'])))
+    .sort(([, first], [, second]) => first.localeCompare(second));
+  const query = filters.query.trim().toLocaleLowerCase();
+  const invalidRange = Boolean(filters.from && filters.to && filters.from > filters.to);
+  const activeFilters = Boolean(query || filters.animal || filters.type || filters.from || filters.to);
+  const visibleRecords = records.filter((record) =>
+    !invalidRange && (!filters.animal || record.rabbitId === filters.animal) &&
+    (!filters.type || record.recordType === filters.type) &&
+    (!filters.from || record.date >= filters.from) && (!filters.to || record.date <= filters.to) &&
+    (!query || [record.rabbitName, record.title, record.notes].some((value) => value?.toLocaleLowerCase().includes(query)))
+  );
+  const visibleHistoryId = historyView && visibleRecords.some((record) => record.id === historyView.id) ? historyView.id : null;
+  useEffect(() => {
+    if (historyView && !visibleHistoryId) closeExpenseHistory();
+  }, [historyView, visibleHistoryId]);
 
   const today = localDateKey(undefined, settings?.timeZone ?? undefined);
 
@@ -241,14 +281,7 @@ export function HealthPage() {
                   onChange={(e) => setForm({ ...form, recordType: e.target.value as any })}
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white"
                 >
-                  <option value="treatment">Treatment</option>
-                  <option value="medication">Medication</option>
-                  <option value="vaccination">Vaccination</option>
-                  <option value="illness">Illness</option>
-                  <option value="injury">Injury</option>
-                  <option value="vet_visit">Vet Visit</option>
-                  <option value="grooming">Grooming / Nails</option>
-                  <option value="quarantine">Quarantine</option>
+                  {healthRecordTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </div>
               <div>
@@ -342,7 +375,52 @@ export function HealthPage() {
           </fieldset>
         </form>
 
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+        <section aria-labelledby="health-history-heading" className="min-w-0 lg:col-span-2 bg-white rounded-2xl border border-[#E5E2D8] divide-y divide-stone-100">
+          <div className="space-y-3 p-4">
+            <h2 id="health-history-heading" className="font-bold text-base text-[#1C241E]">Health history</h2>
+            <fieldset className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+              <legend className="mb-2 text-xs font-semibold text-stone-700">Filter health history</legend>
+              <label className="block min-w-0 text-xs font-semibold text-stone-700 sm:col-span-2">
+                Search health history
+                <input type="search" value={filters.query} placeholder="Animal, title, or notes"
+                  onChange={(event) => setFilters({ ...filters, query: event.target.value })}
+                  className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 px-2 text-sm" />
+              </label>
+              <label className="block min-w-0 text-xs font-semibold text-stone-700">
+                Filter by animal
+                <select value={filters.animal} onChange={(event) => setFilters({ ...filters, animal: event.target.value })}
+                  className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2 text-sm">
+                  <option value="">All animals</option>
+                  {animals.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+              <label className="block min-w-0 text-xs font-semibold text-stone-700">
+                Filter by record type
+                <select value={filters.type} onChange={(event) => setFilters({ ...filters, type: event.target.value })}
+                  className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2 text-sm">
+                  <option value="">All types</option>
+                  {healthRecordTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              {(['from', 'to'] as const).map((key) => (
+                <label key={key} className="block min-w-0 text-xs font-semibold text-stone-700">
+                  {key === 'from' ? 'History start date' : 'History end date'}
+                  <input type="date" value={filters[key]} aria-invalid={invalidRange}
+                    aria-describedby={invalidRange ? filterInputId : undefined}
+                    onChange={(event) => setFilters({ ...filters, [key]: event.target.value })}
+                    className="mt-1 min-h-10 w-full min-w-0 rounded-lg border border-stone-300 px-2 text-sm" />
+                </label>
+              ))}
+            </fieldset>
+            {invalidRange && <p id={filterInputId} role="alert" className="text-sm text-red-700">The end date must be on or after the start date.</p>}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+              {!loading && !loadError && records.length > 0 && !invalidRange && (
+                <p role="status">Showing {visibleRecords.length} of {records.length} health records.</p>
+              )}
+              {activeFilters && <button type="button" className="min-h-10 font-semibold text-[#1B4332] underline"
+                onClick={() => setFilters(emptyFilters)}>Clear history filters</button>}
+            </div>
+          </div>
           {loadError && (
             <div role="alert" className="p-4 text-sm text-red-700">
               {loadError}{' '}
@@ -353,7 +431,13 @@ export function HealthPage() {
           {!loading && !loadError && !records.length && (
             <div className="p-10 text-center text-stone-500 text-sm">No medical records logged yet.</div>
           )}
-          {records.map((h) => {
+          {!loading && !loadError && records.length > 0 && visibleRecords.length === 0 && !invalidRange && (
+            <p className="p-5 text-sm text-stone-600">No records match these filters.</p>
+          )}
+          {visibleRecords.map((h) => {
+              const rowHistory = historyView?.id === h.id ? historyView : null;
+              const expanded = Boolean(rowHistory);
+              const historyId = `health-expense-history-${h.id}`;
               const clearDate = h.withdrawalDays ? addDays(h.date, h.withdrawalDays) : null;
               const withdrawalActive = clearDate && clearDate >= today;
               return (
@@ -386,23 +470,26 @@ export function HealthPage() {
                           Linked expense: {formatCurrency(h.expenseAmountCents ?? 0, settings?.currency)}
                         </Link>
                         {' · '}
-                        <button type="button" onClick={() => void toggleExpenseHistory(h.id)} aria-expanded={historyRecord === h.id}
-                          className="min-h-8 font-semibold text-[#1B4332] underline">
-                          {historyRecord === h.id ? 'Hide expense history' : 'Show expense history'}
+                        <button id={`${historyId}-toggle`} type="button" onClick={() => void toggleExpenseHistory(h.id)}
+                          aria-expanded={expanded} aria-controls={historyId}
+                          aria-label={`Expense history for ${h.title}`}
+                          className="min-h-10 font-semibold text-[#1B4332] underline focus-visible:outline-2 focus-visible:outline-offset-2">
+                          {expanded ? 'Hide expense history' : 'Show expense history'}
                         </button>
-                        {historyRecord === h.id && (
-                          historyError ? <p role="alert">{historyError}</p>
-                            : expenseHistory ? (expenseHistory.length ? (
-                              <ol className="space-y-1">
-                                {expenseHistory.map((event, index) => (
-                                  <li key={index}>
-                                    {new Date(event.changedAt).toLocaleString()}: {formatCurrency(event.before.amountCents, settings?.currency)}
-                                    {' → '}{formatCurrency(event.after.amountCents, settings?.currency)}
-                                  </li>
-                                ))}
-                              </ol>
-                            ) : <p>No changes from this health record yet.</p>) : <p role="status">Loading expense history…</p>
-                        )}
+                        <div id={historyId} role="region" aria-labelledby={`${historyId}-toggle`} hidden={!expanded}>
+                          {rowHistory?.status === 'error' && <p role="alert">Could not load expense history. Close and reopen it to retry.</p>}
+                          {rowHistory?.status === 'loading' && <p role="status">Loading expense history…</p>}
+                          {rowHistory?.status === 'ready' && (rowHistory.history.length ? (
+                            <ol className="space-y-1">
+                              {rowHistory.history.map((event, index) => (
+                                <li key={index}>
+                                  {new Date(event.changedAt).toLocaleString()}: {formatCurrency(event.before.amountCents, settings?.currency)}
+                                  {' → '}{formatCurrency(event.after.amountCents, settings?.currency)}
+                                </li>
+                              ))}
+                            </ol>
+                          ) : <p>No changes from this health record yet.</p>)}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -419,7 +506,7 @@ export function HealthPage() {
                 </div>
               );
             })}
-        </div>
+        </section>
       </div>
       <dialog ref={deleteDialog} aria-labelledby="health-delete-title" aria-describedby="health-delete-impact"
         onClose={() => setDeleteTarget(null)}
