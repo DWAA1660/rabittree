@@ -6,7 +6,6 @@ import {
   Award,
   Camera,
   Check,
-  CheckCircle2,
   ExternalLink,
   GitFork,
   Heart,
@@ -47,6 +46,7 @@ import { communityDraftKey, decodeCommunityDraft, decodeMessageDraft, EMPTY_POST
 import { useAuth } from '../context/AuthContext';
 import { triggerNotificationsRefresh } from '../components/NotificationsMenu';
 import { CommunitySafety, type SafetyTarget } from '../components/CommunitySafety';
+import { ChatListingSaleAction } from '../components/ChatListingSaleAction';
 import { SellTransferModal } from '../components/SellTransferModal';
 import { ShowsPage } from './ShowsPage';
 
@@ -265,6 +265,8 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   const { value: threads, phase: threadsPhase, load: requestThreads } = useCommunityResource<MessageThread>();
   const { value: inquiries, setValue: setInquiries, phase: inquiriesPhase, load: requestInquiries } = useCommunityResource<PublicInquiry>();
   const activePartnerId = searchParams.get('message') || '';
+  const listingMutationVersion = useRef(0);
+  const attachmentVersions = useRef(new Map<string, number>());
   const activePartnerRef = useRef(activePartnerId);
   activePartnerRef.current = activePartnerId;
   const listingId = searchParams.get('rabbit') || '';
@@ -325,8 +327,9 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     setAttachedListing(null);
     if (!listingId) return;
     let current = true;
+    const mutationVersion = attachmentVersions.current.get(listingId);
     apiFetch<MessageListingAttachment>(`/community/listing-preview/${encodeURIComponent(listingId)}`)
-      .then((preview) => { if (current) setAttachedListing(preview); })
+      .then((preview) => { if (current && mutationVersion === attachmentVersions.current.get(listingId)) setAttachedListing(preview); })
       .catch(() => { if (current) setListingError('Could not load the attached listing. Reopen the listing or remove the attachment to send.'); });
     return () => { current = false; };
   }, [listingId, activePartnerId]);
@@ -370,10 +373,11 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
     return Promise.all([loadThreads(background), loadInquiries(background)]);
   }
 
-  async function loadThreadMessages(otherUserId: string) {
+  async function loadThreadMessages(otherUserId: string, liveOnly = false) {
     if (!otherUserId) return;
-    const res = await apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${otherUserId}`);
-    if (activePartnerRef.current !== otherUserId) return;
+    const mutationVersion = listingMutationVersion.current;
+    const res = await apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${otherUserId}`, { offlineCache: !liveOnly });
+    if (activePartnerRef.current !== otherUserId || mutationVersion !== listingMutationVersion.current) return;
     setActivePartner(res.partner);
     setMessages(res.messages);
     setCommunicationBlocked(Boolean(res.communicationBlocked));
@@ -387,9 +391,10 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
       if (!navigator.onLine) return;
       void loadThreadsAndInquiries(true);
       if (activePartnerId) {
-        apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${activePartnerId}`)
+        const mutationVersion = listingMutationVersion.current;
+        apiFetch<{ partner: any; messages: DirectMessage[]; communicationBlocked?: boolean }>(`/community/messages/${activePartnerId}`, { offlineCache: false })
           .then((res) => {
-            if (activePartnerRef.current !== activePartnerId) return;
+            if (activePartnerRef.current !== activePartnerId || mutationVersion !== listingMutationVersion.current) return;
             setActivePartner(res.partner);
             setMessages(res.messages);
             setCommunicationBlocked(Boolean(res.communicationBlocked));
@@ -681,17 +686,27 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
   }
 
   async function handleMarkListingSoldFromChat(listing: MessageListingAttachment) {
-    await apiFetch(`/rabbits/${listing.id}`, {
+    // This deliberate state change needs live confirmation, not a future offline replay.
+    const updated = await apiFetch<Rabbit>(`/rabbits/${listing.id}`, {
       method: 'PUT',
+      signal: new AbortController().signal,
       body: JSON.stringify({ status: 'sold', isPublicForSale: false }),
     });
-    if (attachedListing?.id === listing.id) {
-      setAttachedListing({ ...listing, status: 'sold', isPublicForSale: false });
+    if (updated?.id !== listing.id || updated.status !== 'sold' || updated.isPublicForSale !== false) {
+      throw new Error('The server did not confirm the sale status');
     }
-    if (activePartnerId) {
-      await loadThreadMessages(activePartnerId);
-    }
-    apiFetch<Rabbit[]>('/rabbits').then(setMyRabbits).catch(() => {});
+    listingMutationVersion.current++;
+    attachmentVersions.current.set(listing.id, listingMutationVersion.current);
+    const sold = (value: MessageListingAttachment): MessageListingAttachment => (
+      value.id === listing.id ? { ...value, status: 'sold', isPublicForSale: false } : value
+    );
+    setAttachedListing((current) => current ? sold(current) : current);
+    setMessages((current) => current.map((message) => message.rabbitSummary
+      ? { ...message, rabbitSummary: sold(message.rabbitSummary) } : message));
+    setMyRabbits((current) => current.map((rabbit) => rabbit.id === listing.id ? updated : rabbit));
+    // Refresh from the current thread, not whichever conversation started the request.
+    if (activePartnerRef.current) void loadThreadMessages(activePartnerRef.current, true).catch(() => {});
+    else void loadThreadsAndInquiries(true);
   }
 
   function handleOpenTransferFromChat(listing: MessageListingAttachment) {
@@ -1776,13 +1791,11 @@ function CommunityWorkspace({ defaultTab }: { defaultTab: CommunityTab }) {
                                   >
                                     <ArrowRightLeft className="w-3 h-3" /> Sell &amp; Transfer
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMarkListingSoldFromChat(pinnedChatListing)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
-                                  >
-                                    <CheckCircle2 className="w-3 h-3" /> Mark Sold
-                                  </button>
+                                  <ChatListingSaleAction
+                                    key={pinnedChatListing.id}
+                                    listingName={[pinnedChatListing.prefix, pinnedChatListing.name].filter(Boolean).join(' ') || 'Unnamed animal'}
+                                    onConfirm={() => handleMarkListingSoldFromChat(pinnedChatListing)}
+                                  />
                                 </>
                               )}
                               <Link
