@@ -95,6 +95,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # Capacitor generates the native Gradle project during the build.
+          # Key the cache by the inputs checked out before that generation.
+          cache: gradle
+          cache-dependency-path: |
+            package-lock.json
+            scripts/native-build.sh
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '3'
       - name: Verify runner Android SDK
         if: matrix.platform == 'android'
         shell: bash
