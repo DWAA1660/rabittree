@@ -1,10 +1,10 @@
 import { WorkspaceStartPreference } from '../components/WorkspaceStartPreference';
 import { publicCalendarUrl, publicUrl } from '../lib/publicUrl';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
 import {
   DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME, isPedigreeLayoutStyle, isPedigreeThemeId,
-  PEDIGREE_LAYOUT_OPTIONS, PEDIGREE_THEMES, type RabbitrySettings, type SpeciesMode,
+  PEDIGREE_LAYOUT_OPTIONS, PEDIGREE_THEMES, localDateKey, type RabbitrySettings, type SpeciesMode,
 } from '@rabbittree/shared';
 import { apiFetch, apiUrl, downloadWithAuth } from '../lib/api';
 import { nativeExport } from '../lib/fileExport';
@@ -37,6 +37,8 @@ export function SettingsPage() {
   const [locationVerified, setLocationVerified] = useState<boolean>(
     Boolean(settings?.location && settings?.locationLat !== null && settings?.locationLat !== undefined)
   );
+  const coverInput = useRef<HTMLInputElement>(null);
+  const avatarInput = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [restoreMsg, setRestoreMsg] = useState('');
@@ -95,7 +97,7 @@ export function SettingsPage() {
 
   function handleBackupDownload(withPhotos: boolean) {
     const kind = withPhotos ? 'portable' : 'records';
-    return handleExport(`/export/json${withPhotos ? '?media=true' : ''}`, `rabbittree-${kind}-${new Date().toISOString().slice(0, 10)}.json`);
+    return handleExport(`/export/json${withPhotos ? '?media=true' : ''}`, `rabbittree-${kind}-${localDateKey(undefined, settings?.timeZone ?? undefined)}.json`);
   }
 
   async function handlePreviewBackup(e: React.ChangeEvent<HTMLInputElement>) {
@@ -201,27 +203,37 @@ export function SettingsPage() {
             {form.coverUrl && (
               <img src={apiUrl(form.coverUrl)} alt="Cover banner" className="w-full h-full object-cover" />
             )}
-            <label className="absolute right-3 top-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white text-[11px] font-semibold cursor-pointer shadow-xs">
-              <Camera className="w-3.5 h-3.5" /> Change Cover
-              <input type="file" accept="image/*" onChange={(e) => handleProfileImageUpload('cover', e)} className="hidden" />
-            </label>
+            <button
+              type="button"
+              onClick={() => coverInput.current?.click()}
+              className="absolute right-3 top-2.5 z-20 inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-black/70 px-3 text-xs font-semibold text-white shadow-xs hover:bg-black/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <Camera aria-hidden="true" className="h-4 w-4" /> Change cover banner
+            </button>
+            <input ref={coverInput} id="settings-cover-input" type="file" accept="image/*" onChange={(e) => handleProfileImageUpload('cover', e)} className="hidden" />
           </div>
-          <div className="px-4 pb-4 flex items-end gap-3 -mt-8 relative">
-            <label className="relative group w-16 h-16 rounded-2xl border-4 border-white bg-[#EDF6F0] text-[#1B4332] font-extrabold text-xl flex items-center justify-center overflow-hidden shadow-sm cursor-pointer shrink-0">
+          <div className="relative -mt-8 flex items-end gap-3 px-4 pb-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-4 border-white bg-[#EDF6F0] text-xl font-extrabold text-[#1B4332] shadow-sm">
               {form.avatarUrl ? (
                 <img src={apiUrl(form.avatarUrl)} alt="Profile avatar" className="w-full h-full object-cover" />
               ) : (
-                form.name.slice(0, 2).toUpperCase()
+                <span aria-hidden="true">{form.name.slice(0, 2).toUpperCase()}</span>
               )}
-              <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
-                <Camera className="w-4 h-4" />
-              </span>
-              <input type="file" accept="image/*" onChange={(e) => handleProfileImageUpload('avatar', e)} className="hidden" />
-            </label>
-            <div className="pt-8 text-xs text-stone-600">
-              Click your profile picture or cover banner to upload custom branding shown on your Community posts and Public Profile.
+            </div>
+            <div className="min-w-0 pt-8">
+              <button
+                type="button"
+                onClick={() => avatarInput.current?.click()}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-left text-xs font-semibold text-[#1B4332] hover:bg-[#EDF6F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B4332]"
+              >
+                <Camera aria-hidden="true" className="h-4 w-4 shrink-0" /> Change profile avatar
+              </button>
+              <input ref={avatarInput} id="settings-avatar-input" type="file" accept="image/*" onChange={(e) => handleProfileImageUpload('avatar', e)} className="hidden" />
             </div>
           </div>
+          <p className="px-4 pb-4 text-xs text-stone-600">
+            These images appear on your Community posts and Public Profile.
+          </p>
         </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
