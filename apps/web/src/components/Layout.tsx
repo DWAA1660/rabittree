@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Award, Baby, BarChart3, BookOpen, CalendarCheck, ChevronDown, ChevronRight, CircleHelp, DollarSign,
@@ -91,6 +91,8 @@ function Brand() {
 export function Layout() {
   const { settings, user, logout } = useAuth();
   const { pathname } = useLocation();
+  const mainContent = useRef<HTMLElement>(null);
+  const previousPath = useRef<string | null>(null);
   const toolsMenu = useRef<HTMLDialogElement>(null);
   const qrDialog = useRef<HTMLDialogElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -117,6 +119,51 @@ export function Layout() {
     }
     if (!window.location.hash) window.scrollTo(0, 0);
   }, [pathname]);
+
+  useLayoutEffect(() => {
+    const main = mainContent.current;
+    if (!main) return;
+    const changedPath = previousPath.current !== null && previousPath.current !== pathname;
+    previousPath.current = pathname;
+    const focusAtNavigation = document.activeElement;
+    const shouldFocus = changedPath && !window.location.hash;
+    const setTitle = (title: string) => { document.title = `${title} | RabbitTree`; };
+    setTitle(currentLabel);
+
+    let observer: MutationObserver | undefined;
+    let fallback: number | undefined;
+    function finish() {
+      observer?.disconnect();
+      window.clearTimeout(fallback);
+    }
+    function canFocus() {
+      return shouldFocus && (document.activeElement === focusAtNavigation || document.activeElement === document.body);
+    }
+    function findHeading() {
+      const heading = [...main!.querySelectorAll<HTMLElement>('h1, [role="heading"][aria-level="1"]')].find((node) =>
+        node.getClientRects().length > 0 && !node.closest('[hidden],[aria-hidden="true"],[inert],dialog')
+      );
+      const title = heading?.textContent?.replace(/\s+/g, ' ').trim();
+      if (!heading || !title) return false;
+      setTitle(title);
+      if (canFocus()) {
+        if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+      return true;
+    }
+
+    if (findHeading()) return;
+    // A lazy destination may not render its heading on the navigation commit.
+    observer = new MutationObserver(() => { if (findHeading()) finish(); });
+    observer.observe(main, { childList: true, subtree: true, characterData: true });
+    fallback = window.setTimeout(() => {
+      if (canFocus()) main.focus({ preventScroll: true });
+    }, 1200);
+    return finish;
+  }, [pathname, currentLabel]);
+
+  useEffect(() => () => { document.title = 'RabbitTree'; }, []);
 
   function toggleGroup(groupId: string) {
     setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
@@ -257,7 +304,7 @@ export function Layout() {
           </div>
         </header>
 
-        <main id="main-content" className="workspace-content">
+        <main ref={mainContent} id="main-content" tabIndex={-1} className="workspace-content">
           <OfflineOutbox />
           <PageHelpBanner visible={showTips} onHide={() => toggleTips(false)} onOpenHelp={() => setHelpOpen(true)} />
           <Outlet />
