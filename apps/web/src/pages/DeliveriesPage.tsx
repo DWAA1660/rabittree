@@ -42,6 +42,9 @@ import {
   formatRouteEta,
   handoffPayment,
   parseHandoffCents,
+  reservationAvailability,
+  reservationRouteCities,
+  reservationRouteRevision,
   stopEtaOutsideRoute,
   type Contact,
   type DeliveryRoute,
@@ -53,7 +56,7 @@ import {
   type RouteReservation,
   type RouteStop,
 } from '@rabbittree/shared';
-import { apiFetch, apiUrl } from '../lib/api';
+import { ApiError, apiFetch, apiUrl } from '../lib/api';
 import { HandoffRemovalAction } from '../components/HandoffRemovalAction';
 import { useAuth } from '../context/AuthContext';
 import { VerifiedPlaceInput } from '../components/VerifiedPlaceInput';
@@ -389,9 +392,7 @@ export function DeliveriesPage() {
   const [routeRemovalNotice, setRouteRemovalNotice] = useState('');
   const [copiedRouteId, setCopiedRouteId] = useState<string | null>(null);
   const [hubError, setHubError] = useState('');
-  const reserveCities = reservingRoute
-    ? Array.from(new Set([reservingRoute.origin, ...reservingRoute.stops.map((stop) => stop.city), reservingRoute.destination].filter(Boolean)))
-    : [];
+  const reserveCities = reservingRoute ? reservationRouteCities(reservingRoute) : [];
   const shouldLoadTrains = searchParams.get('q') || '';
 
   function copyRouteShareLink(routeId: string) {
@@ -1013,10 +1014,11 @@ export function DeliveriesPage() {
 
   async function handleReserveSpot(e: React.FormEvent) {
     e.preventDefault();
-    if (!reservingRoute) return;
-    const usingCustomPickup = reserveForm.pickupCity === '__custom__';
+    if (!reservingRoute || savingReservation) return;
+    const customPickupSelected = reserveForm.pickupCity === '__custom__';
+    const usingCustomPickup = customPickupSelected || Boolean(reserveForm.pickupCity && !reserveCities.includes(reserveForm.pickupCity));
     const usingCustomStop = reserveForm.stopCity === '__custom__';
-    const finalPickup = usingCustomPickup ? customPickupText.trim() : reserveForm.pickupCity.trim();
+    const finalPickup = customPickupSelected ? customPickupText.trim() : reserveForm.pickupCity.trim();
     const finalStop = usingCustomStop ? customStopText.trim() : reserveForm.stopCity.trim();
 
     if (!finalPickup || !finalStop) {
@@ -1043,6 +1045,7 @@ export function DeliveriesPage() {
         method: 'POST',
         body: JSON.stringify({
           ...reserveForm,
+          expectedRouteRevision: reservationRouteRevision(targetRoute),
           pickupCity: finalPickup,
           stopCity: usingCustomStop ? `Custom stop request: ${finalStop}` : finalStop,
           isCustomStop: usingCustomPickup || usingCustomStop,
@@ -1061,7 +1064,34 @@ export function DeliveriesPage() {
         recipientId: targetRoute.userId, name: targetRoute.driverRabbitryName || 'Transporter',
       });
     } catch (err) {
-      setReserveError(err instanceof Error ? err.message : 'Could not request transport.');
+      const details = err instanceof ApiError && err.code === 'reservation_route_changed'
+        ? err.responseBody as { route?: DeliveryRoute } | undefined : undefined;
+      const refreshed = details?.route;
+      if (refreshed && refreshed.id === targetRoute.id) {
+        const nextCities = reservationRouteCities(refreshed);
+        const pickupRemoved = !usingCustomPickup && !nextCities.includes(finalPickup);
+        const stopRemoved = !usingCustomStop && !nextCities.includes(finalStop);
+        const beforeCapacity = reservationAvailability(targetRoute, reserveForm.species);
+        const afterCapacity = reservationAvailability(refreshed, reserveForm.species);
+        const changes = [
+          pickupRemoved ? `Pickup “${finalPickup}” was removed. Choose a new pickup.` :
+            !usingCustomPickup && reservationStopLabel(targetRoute, finalPickup) !== reservationStopLabel(refreshed, finalPickup)
+              ? `Pickup timing for “${finalPickup}” changed.` : '',
+          stopRemoved ? `Drop-off “${finalStop}” was removed. Choose a new drop-off.` :
+            !usingCustomStop && reservationStopLabel(targetRoute, finalStop) !== reservationStopLabel(refreshed, finalStop)
+              ? `Drop-off timing for “${finalStop}” changed.` : '',
+          beforeCapacity !== afterCapacity ? `Availability changed from ${beforeCapacity} to ${afterCapacity} open ${reserveForm.species} spaces.` : '',
+        ].filter(Boolean);
+        setReservingRoute((current) => current?.id === refreshed.id ? { ...current, ...refreshed } : current);
+        setReserveForm((draft) => ({
+          ...draft,
+          ...(pickupRemoved && draft.pickupCity === finalPickup ? { pickupCity: '' } : {}),
+          ...(stopRemoved && draft.stopCity === finalStop ? { stopCity: '' } : {}),
+        }));
+        setReserveError(`Route updated. ${changes.join(' ')} Your draft was kept; review the latest route before sending.`);
+      } else {
+        setReserveError(err instanceof Error ? err.message : 'Could not request transport.');
+      }
     } finally {
       setSavingReservation(false);
     }
@@ -2631,7 +2661,7 @@ export function DeliveriesPage() {
             {reserveError && <p role="alert" className="transport-error">{reserveError}</p>}
             <div className="transport-form-actions">
               <button type="button" className="workspace-button" onClick={() => setReservingRoute(null)}>Cancel</button>
-              <button type="submit" className="workspace-button workspace-button-primary" disabled={savingReservation || reservingRoute.bookedSpots >= reservingRoute.totalSpots}>
+              <button type="submit" className="workspace-button workspace-button-primary" disabled={savingReservation || reservationAvailability(reservingRoute, reserveForm.species) < 1}>
                 {savingReservation ? 'Sending…' : 'Send Request & Open Chat'} <ArrowRight size={17} />
               </button>
             </div>
