@@ -93,14 +93,17 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
   const [stopNotice, setStopNotice] = useState('');
   const [refresh, setRefresh] = useState(0);
 
-  useEffect(() => {
-    setMaxPrice(appliedPrice);
-    setQ(appliedQuery);
-  }, [location.key, appliedPrice, appliedQuery]);
+  // A species/sex/stop navigation should not overwrite text that the
+  // filter form is about to commit. Reset only when that applied value changes.
+  useEffect(() => { setMaxPrice(appliedPrice); }, [appliedPrice]);
+  useEffect(() => { setQ(appliedQuery); }, [appliedQuery]);
 
   function updateFilters(key?: (typeof SHARED_FILTERS)[number], value = '') {
     if (key === 'stop') setStopNotice('');
-    const next = shareableFilterParams(params);
+    // BrowserRouter updates the URL immediately; use it as the last write
+    // when two controls change before React commits the first render.
+    const current = shareableFilterParams(new URLSearchParams(window.location.search));
+    const next = new URLSearchParams(current);
     if (key) {
       if (value && value !== 'all') next.set(key, value);
       else next.delete(key);
@@ -109,7 +112,7 @@ function PublicRouteContent({ id, standalone }: { id?: string; standalone: boole
     if (Number.isSafeInteger(cents) && cents > 0) next.set('maxPriceCents', String(cents));
     else next.delete('maxPriceCents');
     const query = q.trim();
-    if (next.toString() === shareableFilterParams(params).toString() && query === appliedQuery) {
+    if (next.toString() === current.toString() && query === appliedQuery) {
       setRefresh((value) => value + 1);
       return;
     }
