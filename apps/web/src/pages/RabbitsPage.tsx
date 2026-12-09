@@ -338,8 +338,8 @@ export function RabbitsPage() {
   const filteredRabbits = filtered.filter((r) => (r.species || 'rabbit') === 'rabbit');
   const filteredCavies = filtered.filter((r) => r.species === 'cavy');
 
-  const showRabbitSection = speciesFilter !== 'cavy';
-  const showCavySection = speciesFilter !== 'rabbit';
+  const showRabbitSection = speciesFilter !== 'cavy' && (herd.pages === 1 || filteredRabbits.length > 0);
+  const showCavySection = speciesFilter !== 'rabbit' && (herd.pages === 1 || filteredCavies.length > 0);
   const caviesFirst = settings?.speciesMode === 'cavies';
 
   const renderAnimalCard = (r: Rabbit) => (
