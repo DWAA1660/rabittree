@@ -17,7 +17,7 @@ test('changing a route requires explicit replacement without losing the request 
   const created = await request.post('/api/v1/deliveries/routes', {
     headers: driver.headers,
     data: { title: 'Draft refresh fixture', routeType: 'rabbit_train', origin: 'Origin', destination: 'Destination',
-      departureDate: '2099-05-01', isPublic: true, totalSpots: 6,
+      departureDate: '2099-05-01', isPublic: true, acceptedSpecies: 'rabbits', rabbitSpots: 6,
       stops: [{ city: 'Old Town', meetingSpot: 'Old library', eta: '' }] },
   });
   expect(created.status()).toBe(201);
@@ -37,9 +37,10 @@ test('changing a route requires explicit replacement without losing the request 
   await notes.fill('Keep these exact fixture notes.');
 
   const changed = await request.put(`/api/v1/deliveries/routes/${id}`, {
-    headers: driver.headers, data: { totalSpots: 3, stops: [{ city: 'Replacement Town', meetingSpot: 'New library', eta: '' }] },
+    headers: driver.headers, data: { rabbitSpots: 3, stops: [{ city: 'Replacement Town', meetingSpot: 'New library', eta: '' }] },
   });
   expect(changed.status()).toBe(200);
+  expect(await changed.json()).toMatchObject({ rabbitSpots: 3, totalSpots: 3 });
   await submit.click();
   await expect(dialog.getByRole('alert')).toContainText('Drop-off “Old Town” was removed');
   await expect(dialog.getByRole('alert')).toContainText('Availability changed from 6 to 3 open rabbit spaces');
