@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
@@ -786,6 +787,13 @@ export function createDeliveriesRouter(db: DB): Router {
     }
 
     const b = req.body || {};
+    if (b.status === 'cancelled' && existing.status !== 'cancelled') {
+      const state = routeRemovalState(existing.id, uid);
+      if (state && (state.preview.activeReservations || state.preview.activeHandoffs)) {
+        res.status(409).json({ error: 'Use Remove route to review and resolve bookings before cancelling.' });
+        return;
+      }
+    }
     const nextDep = b.departureDate ?? existing.departure_date;
     const nextRet = b.returnDate !== undefined ? b.returnDate : existing.return_date;
     if (nextRet && String(nextRet) < String(nextDep)) {
@@ -871,11 +879,102 @@ export function createDeliveriesRouter(db: DB): Router {
     res.json(mapRoute(updated));
   });
 
-  // Delete route
+  // The route row and its dependents are checked in the same transaction
+  // as a removal. A preview is informational, never authority to bypass the check.
+  function routeRemovalState(id: string, userId: string) {
+    const route = db.prepare('SELECT id, title, status, departure_date, return_date, stops_json, is_public FROM delivery_routes WHERE id = ? AND user_id = ?')
+      .get(id, userId) as { id: string; title: string; status: string } | undefined;
+    if (!route) return null;
+    const reservations = db.prepare(`
+      SELECT id, status, updated_at, requester_user_id, seller_user_id, spots_requested, species
+      FROM route_reservations WHERE route_id = ? ORDER BY id
+    `).all(id) as Array<{ id: string; status: string; requester_user_id: string; seller_user_id: string | null;
+      spots_requested: number; species: string | null }>;
+    const handoffs = db.prepare('SELECT id, status FROM pickup_handoffs WHERE route_id = ? ORDER BY id')
+      .all(id) as Array<{ id: string; status: string }>;
+    const active = reservations.filter(({ status }) => status === 'pending' || status === 'approved');
+    const activeHandoffs = handoffs.filter(({ status }) => !['completed', 'cancelled'].includes(status)).length;
+    const preview = {
+      activeReservations: active.length,
+      reservationHistory: reservations.length - active.length,
+      activeHandoffs,
+      handoffHistory: handoffs.length - activeHandoffs,
+      canDelete: !reservations.length && !handoffs.length,
+      revision: createHash('sha256').update(JSON.stringify({ route, reservations, handoffs })).digest('hex'),
+    };
+    return { route, active, preview };
+  }
+
+  router.get('/deliveries/routes/:id/removal-preview', (req: AuthRequest, res) => {
+    const state = routeRemovalState(String(req.params.id), req.userId!);
+    if (!state) { res.status(404).json({ error: 'Route not found' }); return; }
+    res.json(state.preview);
+  });
+
   router.delete('/deliveries/routes/:id', (req: AuthRequest, res) => {
-    const info = db.prepare('DELETE FROM delivery_routes WHERE id = ? AND user_id = ?').run(req.params.id, req.userId);
-    if (info.changes === 0) {
-      res.status(404).json({ error: 'Route not found' });
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    const outcome = db.transaction(() => {
+      const state = routeRemovalState(id, uid);
+      if (!state) return 404;
+      if (!state.preview.canDelete) return 409;
+      db.prepare('DELETE FROM delivery_routes WHERE id = ? AND user_id = ?').run(id, uid);
+      return 200;
+    })();
+    if (outcome === 404) { res.status(404).json({ error: 'Route not found' }); return; }
+    if (outcome === 409) {
+      res.status(409).json({ error: 'This route has reservations or handoffs. Review them before removing the route.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // Close a route and cancel the reviewed reservations, retaining both the route
+  // and its history. No new reservation can enter once the update commits.
+  router.post('/deliveries/routes/:id/retire', (req: AuthRequest, res) => {
+    const id = String(req.params.id);
+    const uid = req.userId!;
+    const outcome = db.transaction(() => {
+      const state = routeRemovalState(id, uid);
+      if (!state) return 404;
+      if (state.preview.revision !== req.body?.revision || state.preview.activeHandoffs) return 409;
+
+      const now = new Date().toISOString();
+      const cancel = db.prepare(`
+        UPDATE route_reservations SET status = 'cancelled', workflow_stage = 'cancelled', updated_at = ?
+        WHERE id = ?
+      `);
+      const notice = db.prepare(`
+        INSERT INTO direct_messages (id, sender_user_id, recipient_user_id, body, created_at) VALUES (?, ?, ?, ?, ?)
+      `);
+      let rabbitSpots = 0;
+      let cavySpots = 0;
+      for (const reservation of state.active) {
+        cancel.run(now, reservation.id);
+        if (reservation.status === 'approved') {
+          if (reservation.species === 'cavy') cavySpots += reservation.spots_requested;
+          else rabbitSpots += reservation.spots_requested;
+        }
+        const recipients = new Set([reservation.requester_user_id, reservation.seller_user_id]);
+        for (const recipient of recipients) {
+          if (recipient && recipient !== uid) {
+            notice.run(newId('msg'), uid, recipient,
+              `[Route Update — ${state.route.title}] The transporter cancelled the route and your reservation.`, now);
+          }
+        }
+      }
+      db.prepare(`
+        UPDATE delivery_routes SET status = CASE WHEN status = 'completed' THEN status ELSE 'cancelled' END, is_public = 0,
+          booked_spots = MAX(0, booked_spots - ?),
+          booked_rabbit_spots = MAX(0, booked_rabbit_spots - ?),
+          booked_cavy_spots = MAX(0, booked_cavy_spots - ?)
+        WHERE id = ? AND user_id = ?
+      `).run(rabbitSpots + cavySpots, rabbitSpots, cavySpots, id, uid);
+      return 200;
+    })();
+    if (outcome === 404) { res.status(404).json({ error: 'Route not found' }); return; }
+    if (outcome === 409) {
+      res.status(409).json({ error: 'Reservations or handoffs may have changed. Review the latest counts and resolve active handoffs before closing the route.' });
       return;
     }
     res.json({ ok: true });
@@ -1100,6 +1199,10 @@ export function createDeliveriesRouter(db: DB): Router {
       res.status(404).json({ error: 'Public route not found' });
       return;
     }
+    if (!['planned', 'open', 'in_transit'].includes(route.status)) {
+      res.status(409).json({ error: 'This route is no longer accepting reservations.' });
+      return;
+    }
     if (route.user_id === uid) {
       res.status(400).json({ error: 'You are the driver of this route' });
       return;
@@ -1244,6 +1347,10 @@ export function createDeliveriesRouter(db: DB): Router {
 
     const action = String(req.body?.action || '').trim();
     const requestedStatus = String(req.body?.status || existing.status);
+    if (route.status === 'cancelled' && (action || requestedStatus !== 'cancelled')) {
+      res.status(409).json({ error: 'This route is cancelled.' });
+      return;
+    }
     if (!action && !['pending', 'approved', 'declined', 'cancelled'].includes(requestedStatus)) {
       res.status(400).json({ error: 'Invalid reservation status' });
       return;
