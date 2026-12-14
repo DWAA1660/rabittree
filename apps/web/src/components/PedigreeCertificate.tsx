@@ -82,7 +82,7 @@ interface PlacedEmblem {
 const emblemFields = [
   { key: 'x', label: 'X offset (px)', min: -500, max: 500 },
   { key: 'y', label: 'Y offset (px)', min: -360, max: 360 },
-  { key: 'size', label: 'Size (px)', min: 40, max: 800 },
+  { key: 'size', label: 'Size (px)', min: 40, max: 1200 },
 ] as const;
 
 type EmblemGeometry = Pick<PlacedEmblem, 'x' | 'y' | 'size'>;
@@ -259,7 +259,7 @@ function buildClassicSheetHtml(params: {
           customEmblems[0]?.dataUrl ||
           defaultLogoUrl;
         if (!imgUrl) return '';
-        return `<div style="${posCss}"><img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(rabbitryName)}" style="width:${Math.round(inst.size)}px;max-height:${Math.round(inst.size)}px;object-fit:contain;" /></div>`;
+        return `<div style="${posCss}"><img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(rabbitryName)}" style="width:${Math.round(inst.size)}px;max-width:none;max-height:${Math.round(inst.size)}px;object-fit:contain;" /></div>`;
       }
       return `<div style="${posCss}">${renderPedigreeEmblemSvgString(inst.emblemId, rabbitryName, theme.accentColor, Math.round(inst.size))}</div>`;
     })
@@ -576,7 +576,7 @@ export function PedigreeCertificate({
           ? 'custom_logo'
           : 'mountain';
     const legacySize = Number(localStorage.getItem('rabbittree_pedigree_emblem_size'));
-    const size = Number.isFinite(legacySize) && legacySize >= 40 && legacySize <= 800 ? legacySize : 170;
+    const size = Number.isFinite(legacySize) && legacySize >= 40 && legacySize <= 1200 ? legacySize : 170;
     let x = 0;
     let y = 0;
     try {
@@ -701,7 +701,7 @@ export function PedigreeCertificate({
       if (item.instanceId !== instanceId) return item;
       return {
         ...item,
-        size: patch.size !== undefined ? Math.max(40, Math.min(800, Math.round(patch.size))) : item.size,
+        size: patch.size !== undefined ? Math.max(40, Math.min(1200, Math.round(patch.size))) : item.size,
         x: patch.x !== undefined ? Math.max(-500, Math.min(500, Math.round(patch.x))) : item.x,
         y: patch.y !== undefined ? Math.max(-360, Math.min(360, Math.round(patch.y))) : item.y,
       };
@@ -971,8 +971,8 @@ export function PedigreeCertificate({
               src={imgUrl}
               alt={customItem?.name || rabbitryName}
               draggable={false}
-              style={{ width: `${inst.size}px`, maxHeight: `${inst.size}px` }}
-              className="object-contain mx-auto pointer-events-none select-none"
+              style={{ width: `${inst.size}px`, maxWidth: 'none', maxHeight: `${inst.size}px` }}
+              className="object-contain mx-auto pointer-events-none select-none shrink-0"
             />
           );
         } else {
@@ -1015,6 +1015,8 @@ export function PedigreeCertificate({
             position: 'absolute',
             left: '50%',
             top: '50%',
+            width: 'max-content',
+            maxWidth: 'none',
             transform: `translate(calc(-50% + ${inst.x}px), calc(-50% + ${inst.y}px))`,
             touchAction: readOnly ? undefined : 'none',
             zIndex: isSelected ? 30 : 20,
@@ -1243,7 +1245,7 @@ export function PedigreeCertificate({
                       <input
                         type="range"
                         min={40}
-                        max={800}
+                        max={1200}
                         step={5}
                         value={selectedEmblem.size}
                         onChange={(event) => updatePlacedEmblem(selectedEmblem.instanceId, { size: Number(event.target.value) })}
@@ -1722,7 +1724,11 @@ export function PedigreeCertificate({
                 <img
                   src={resolvedHeaderLogoUrl}
                   alt={rabbitryName}
-                  className="w-14 h-14 rounded-xl object-contain bg-white/95 p-1 shrink-0"
+                  style={{
+                    width: `${Math.max(72, Math.min(220, selectedEmblem?.size || 96))}px`,
+                    height: `${Math.max(72, Math.min(220, selectedEmblem?.size || 96))}px`,
+                  }}
+                  className="rounded-xl object-contain bg-white/95 p-1.5 shrink-0"
                 />
               ) : showPhoto && rabbit.photoUrl ? (
                 <img
