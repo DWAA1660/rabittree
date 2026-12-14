@@ -93,8 +93,7 @@ export function SettingsPage() {
     remoteCommit?: string | null;
     updateAvailable?: boolean;
     lunesConfigured?: boolean;
-    selfUpdateAllowed?: boolean;
-    mode?: 'lunes_api' | 'self_update' | 'unconfigured';
+    mode?: 'lunes_api' | 'auto_restart';
   } | null>(null);
   const [updatingServer, setUpdatingServer] = useState(false);
   const [serverUpdateMsg, setServerUpdateMsg] = useState('');
@@ -937,18 +936,16 @@ export function SettingsPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              disabled={updatingServer || serverUpdateStatus.mode === 'unconfigured'}
+              disabled={updatingServer}
               onClick={handleUpdateAndRestartServer}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${updatingServer ? 'animate-spin' : ''}`} />
-              {updatingServer ? 'Updating & Restarting…' : 'Update & Restart Server'}
+              {updatingServer ? 'Restarting & Updating…' : 'Update & Restart Server'}
             </button>
-            {serverUpdateStatus.mode === 'unconfigured' && (
-              <span className="text-xs text-stone-500">
-                Set <code className="font-mono">LUNES_PANEL_URL</code>, <code className="font-mono">LUNES_SERVER_ID</code>, and <code className="font-mono">LUNES_API_KEY</code> (or <code className="font-mono">ALLOW_SELF_UPDATE=true</code>) in Lunes env vars to enable.
-              </span>
-            )}
+            <span className="text-xs text-stone-500">
+              Triggers an immediate restart so Lunes pulls &amp; builds the latest update automatically.
+            </span>
           </div>
 
           {serverUpdateMsg && (
