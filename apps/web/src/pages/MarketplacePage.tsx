@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import {
   ALL_BREEDS,
+  ARBA_BREEDS,
+  ARBA_CAVY_BREEDS,
   formatCurrency,
   formatSexLabel,
   formatWeight,
@@ -656,12 +658,21 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
               onChange={(e) => updateFilters({ breed: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-semibold bg-white"
             >
-              <option value="all">🌐 All Breeds</option>
-              {browseBreeds.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
+              <option value="all">🌐 All ARBA Breeds (Rabbits &amp; Cavies)</option>
+              <optgroup label="🐇 ARBA Rabbit Breeds">
+                {ARBA_BREEDS.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="🐹 ARBA Cavy (Guinea Pig) Breeds">
+                {ARBA_CAVY_BREEDS.map((b) => (
+                  <option key={`cavy-${b}`} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </optgroup>
             </select>
 
             <div className="space-y-1">
@@ -947,22 +958,41 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
                         >
                           <option value="all">All Species</option>
                           <option value="rabbit">🐇 Rabbits</option>
-                          <option value="cavy">🐹 Cavies</option>
+                          <option value="cavy">🐹 Cavies (Guinea Pigs)</option>
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Breed</label>
+                        <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">ARBA Breed</label>
                         <select
                           aria-label="Breed"
                           className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
                           value={selectedBreed}
                           onChange={(event) => updateFilters({ breed: event.target.value })}
                         >
-                          <option value="all">All breeds</option>
-                          {selectedBreed !== 'all' && !data.breeds.some(({ breed }) => breed === selectedBreed) && (
+                          <option value="all">
+                            {speciesFilter === 'rabbit'
+                              ? 'All ARBA Rabbit Breeds'
+                              : speciesFilter === 'cavy'
+                                ? 'All ARBA Cavy Breeds'
+                                : 'All ARBA Breeds'}
+                          </option>
+                          {selectedBreed !== 'all' && !ALL_BREEDS.includes(selectedBreed) && (
                             <option value={selectedBreed}>{selectedBreed}</option>
                           )}
-                          {data.breeds.map(({ breed }) => <option key={breed} value={breed}>{breed}</option>)}
+                          {speciesFilter !== 'cavy' && (
+                            <optgroup label="🐇 ARBA Rabbit Breeds">
+                              {ARBA_BREEDS.map((breed) => (
+                                <option key={`rb-${breed}`} value={breed}>{breed}</option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {speciesFilter !== 'rabbit' && (
+                            <optgroup label="🐹 ARBA Cavy (Guinea Pig) Breeds">
+                              {ARBA_CAVY_BREEDS.map((breed) => (
+                                <option key={`cv-${breed}`} value={breed}>{breed}</option>
+                              ))}
+                            </optgroup>
+                          )}
                         </select>
                       </div>
                       <div>

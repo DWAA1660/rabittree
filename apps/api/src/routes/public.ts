@@ -263,17 +263,28 @@ export function createPublicRouter(db: DB): Router {
       listings = listings.filter((l) => l.availableRoutesCount > 0);
     }
     if (q) {
-      listings = listings.filter(
-        (l) =>
-          l.name.toLowerCase().includes(q) ||
-          l.prefix.toLowerCase().includes(q) ||
-          l.breed.toLowerCase().includes(q) ||
-          l.variety.toLowerCase().includes(q) ||
-          l.rabbitryName.toLowerCase().includes(q) ||
-          (l.rabbitreeNumber || '').toLowerCase().includes(q) ||
-          l.rabbitryLocation.toLowerCase().includes(q) ||
-          l.notes.toLowerCase().includes(q)
-      );
+      const qTokens = q.split(/\s+/).filter(Boolean);
+      listings = listings.filter((l) => {
+        const speciesTerms =
+          l.species === 'cavy'
+            ? 'cavy cavies guinea pig guinea pigs piggy piggies'
+            : 'rabbit rabbits bunny bunnies';
+        const haystack = [
+          l.name,
+          l.prefix,
+          l.breed,
+          l.variety,
+          speciesTerms,
+          l.sex,
+          l.rabbitryName,
+          l.rabbitreeNumber || '',
+          l.rabbitryLocation,
+          l.notes,
+        ]
+          .join(' ')
+          .toLowerCase();
+        return qTokens.every((token) => haystack.includes(token));
+      });
     }
 
     if (sort === 'price_asc') {
