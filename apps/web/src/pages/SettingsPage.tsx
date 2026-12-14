@@ -2,7 +2,7 @@ import { WorkspaceStartPreference } from '../components/WorkspaceStartPreference
 import { publicCalendarUrl, publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
 import { useBlocker } from 'react-router-dom';
-import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, Save, Upload } from 'lucide-react';
+import { Calendar, Camera, Check, Download, ExternalLink, Navigation, QrCode, RefreshCw, Save, Upload } from 'lucide-react';
 import {
   DEFAULT_CERTIFICATE_LAYOUT, DEFAULT_CERTIFICATE_THEME, isPedigreeLayoutStyle, isPedigreeThemeId,
   PEDIGREE_LAYOUT_OPTIONS, PEDIGREE_THEMES, localDateKey, type RabbitrySettings, type SpeciesMode,
@@ -87,6 +87,65 @@ export function SettingsPage() {
   const [backupError, setBackupError] = useState('');
   const [exportMsg, setExportMsg] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
+  const [serverUpdateStatus, setServerUpdateStatus] = useState<{
+    allowed: boolean;
+    currentCommit?: string | null;
+    remoteCommit?: string | null;
+    updateAvailable?: boolean;
+    lunesConfigured?: boolean;
+    selfUpdateAllowed?: boolean;
+    mode?: 'lunes_api' | 'self_update' | 'unconfigured';
+  } | null>(null);
+  const [updatingServer, setUpdatingServer] = useState(false);
+  const [serverUpdateMsg, setServerUpdateMsg] = useState('');
+  const [serverUpdateError, setServerUpdateError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<typeof serverUpdateStatus>('/admin/update-status')
+      .then((res) => {
+        if (active && res?.allowed) setServerUpdateStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleUpdateAndRestartServer() {
+    setUpdatingServer(true);
+    setServerUpdateError('');
+    setServerUpdateMsg('');
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>('/admin/update-restart', {
+        method: 'POST',
+      });
+      setServerUpdateMsg(res.message || 'Restart signal sent! Waiting for server to come back online...');
+      // Poll healthcheck until the restarted server is back up, then reload
+      const startedAt = Date.now();
+      const poll = async () => {
+        if (Date.now() - startedAt > 120000) {
+          setUpdatingServer(false);
+          setServerUpdateMsg('Restart triggered. Refresh the page once the server finishes starting.');
+          return;
+        }
+        try {
+          const hc = await fetch(apiUrl('/api/v1/healthcheck'), { cache: 'no-store' });
+          if (hc.ok && Date.now() - startedAt > 6000) {
+            window.location.reload();
+            return;
+          }
+        } catch {
+          // Server is restarting — keep polling
+        }
+        window.setTimeout(poll, 3000);
+      };
+      window.setTimeout(poll, 4000);
+    } catch (err) {
+      setUpdatingServer(false);
+      setServerUpdateError(err instanceof Error ? err.message : 'Could not trigger server update.');
+    }
+  }
   const [backupPreview, setBackupPreview] = useState<{ file: File; summary: BackupPreview; stale?: boolean } | null>(null);
   const backupPicker = useRef<HTMLInputElement>(null);
   const backupReviewHeading = useRef<HTMLHeadingElement>(null);
@@ -843,6 +902,67 @@ export function SettingsPage() {
           </div>
         )}
       </div>
+
+      {/* Admin-Only Server Updates & Lunes Restart */}
+      {serverUpdateStatus?.allowed && (
+        <div className="bg-white rounded-2xl border border-[#E5E2D8] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-sm text-[#1C241E] flex items-center gap-1.5">
+                <RefreshCw className={`w-4 h-4 text-[#1B4332] ${updatingServer ? 'animate-spin' : ''}`} />
+                Server Updates (Lunes.host)
+              </h2>
+              <p className="text-xs text-stone-600 mt-0.5">
+                Restart your Lunes server to pull the latest changes from GitHub <code className="font-mono">main</code> and rebuild automatically.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              {serverUpdateStatus.currentCommit && (
+                <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-mono font-bold">
+                  Running: {serverUpdateStatus.currentCommit}
+                </span>
+              )}
+              {serverUpdateStatus.updateAvailable ? (
+                <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 font-bold">
+                  Update available ({serverUpdateStatus.remoteCommit})
+                </span>
+              ) : serverUpdateStatus.currentCommit ? (
+                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                  Up to date
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={updatingServer || serverUpdateStatus.mode === 'unconfigured'}
+              onClick={handleUpdateAndRestartServer}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${updatingServer ? 'animate-spin' : ''}`} />
+              {updatingServer ? 'Updating & Restarting…' : 'Update & Restart Server'}
+            </button>
+            {serverUpdateStatus.mode === 'unconfigured' && (
+              <span className="text-xs text-stone-500">
+                Set <code className="font-mono">LUNES_PANEL_URL</code>, <code className="font-mono">LUNES_SERVER_ID</code>, and <code className="font-mono">LUNES_API_KEY</code> (or <code className="font-mono">ALLOW_SELF_UPDATE=true</code>) in Lunes env vars to enable.
+              </span>
+            )}
+          </div>
+
+          {serverUpdateMsg && (
+            <div role="status" className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+              {serverUpdateMsg}
+            </div>
+          )}
+          {serverUpdateError && (
+            <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+              {serverUpdateError}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

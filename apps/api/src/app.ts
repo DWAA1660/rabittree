@@ -19,6 +19,7 @@ import { createDeliveriesRouter } from './routes/deliveries.js';
 import { createBarnRouter } from './routes/barn.js';
 import { createTransfersRouter } from './routes/transfers.js';
 import { createPublicRouter } from './routes/public.js';
+import { createAdminRouter } from './routes/admin.js';
 
 export function createApp(db: DB, authOptions?: AuthRouterOptions): express.Express {
   const app = express();
@@ -79,6 +80,7 @@ export function createApp(db: DB, authOptions?: AuthRouterOptions): express.Expr
   app.use('/api/v1', createCommunityRouter(db));
   app.use('/api/v1', createDeliveriesRouter(db));
   app.use('/api/v1', createBarnRouter(offlineWrites.db));
+  app.use('/api/v1', createAdminRouter(db));
 
   // Serve only the two native verification documents. Without the explicit
   // routes, Express ignores the dot-directory and the SPA serves HTML.

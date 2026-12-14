@@ -1,0 +1,40 @@
+name: Auto-Restart Lunes Server
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  restart-lunes:
+    name: Restart Lunes.host server to pull latest main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send restart signal via Lunes / Pterodactyl Client API
+        env:
+          LUNES_PANEL_URL: ${{ secrets.LUNES_PANEL_URL }}
+          LUNES_SERVER_ID: ${{ secrets.LUNES_SERVER_ID }}
+          LUNES_API_KEY: ${{ secrets.LUNES_API_KEY }}
+        run: |
+          if [ -z "$LUNES_PANEL_URL" ] || [ -z "$LUNES_SERVER_ID" ] || [ -z "$LUNES_API_KEY" ]; then
+            echo "Skipping Lunes auto-restart: configure LUNES_PANEL_URL, LUNES_SERVER_ID, and LUNES_API_KEY in GitHub Repository Secrets."
+            exit 0
+          fi
+
+          BASE_URL="${LUNES_PANEL_URL%/}"
+          echo "Sending restart signal to ${BASE_URL}/api/client/servers/${LUNES_SERVER_ID}/power ..."
+          HTTP_CODE=$(curl -sS -o /tmp/lunes_resp.txt -w "%{http_code}" \
+            -X POST "${BASE_URL}/api/client/servers/${LUNES_SERVER_ID}/power" \
+            -H "Authorization: Bearer ${LUNES_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            -d '{"signal":"restart"}')
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "Lunes restart triggered successfully (HTTP $HTTP_CODE)."
+          else
+            echo "Lunes restart failed (HTTP $HTTP_CODE):"
+            cat /tmp/lunes_resp.txt
+            exit 1
+          fi
