@@ -6,8 +6,10 @@ import {
   ArrowLeft,
   Award,
   Camera,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   GitFork,
   Globe,
   MapPin,
@@ -18,6 +20,7 @@ import {
   Plus,
   Search,
   ShoppingBag,
+  SlidersHorizontal,
   Tag,
   Truck,
   X,
@@ -72,6 +75,7 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
   const [q, setQ] = useState(filters.q);
   const [maxPrice, setMaxPrice] = useState(filters.maxPrice);
   const [onlyMine, setOnlyMine] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const [closestFirst, setClosestFirst] = useState(false);
   const [savedSearch, setSavedSearch] = useState<{ query: string; ok: boolean } | null>(null);
   const [shareMode, setShareMode] = useState<'hidden' | 'copied' | 'manual'>('hidden');
@@ -698,232 +702,403 @@ export function MarketplacePage({ standalone = false }: { standalone?: boolean }
 
         {/* Main Marketplace Listings Column */}
         <div className="min-w-0 lg:col-span-9 space-y-4">
-          {/* Filters Bar */}
-          {/* Two-Sided Delivery & Local Pickup Town Filter */}
-          <div className="bg-[#EDF6F0]/70 rounded-2xl border border-[#B7E4C7] p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-bold text-[#1B4332] flex items-center gap-1.5">
-                <Navigation className="w-3.5 h-3.5 shrink-0" />
-                {hasActiveBuyerFilter ? (
-                  <span>
-                    Local pickup and transport search near <strong>{buyerCity}</strong>
-                  </span>
-                ) : (
-                  <span>Search and select your town to find local pickup or matching routes.</span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5">
-                {hasActiveBuyerFilter ? (
+          {/* Clean Search Bar + Optional Filters Dropdown */}
+          {(() => {
+            const activeFilterCount =
+              (hasActiveBuyerFilter ? 1 : 0) +
+              (selectedBreed !== 'all' ? 1 : 0) +
+              (speciesFilter !== 'all' ? 1 : 0) +
+              (sex !== 'all' ? 1 : 0) +
+              (maxPrice.trim() ? 1 : 0) +
+              (onlyWithRoutes ? 1 : 0) +
+              (onlyMine ? 1 : 0) +
+              (sort !== 'newest' && sort !== 'closest' ? 1 : 0);
+
+            const resetAllFilters = () => {
+              setMaxPrice('');
+              setOnlyMine(false);
+              setClosestFirst(false);
+              clearBuyerLocation();
+              updateFilters({
+                breed: 'all',
+                species: 'all',
+                sex: 'all',
+                maxPrice: '',
+                hasRoutes: false,
+                sort: 'newest',
+              });
+            };
+
+            return (
+              <div className="space-y-2.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    updateFilters({ q, maxPrice });
+                    setSearchVersion((version) => version + 1);
+                  }}
+                  className="bg-white rounded-2xl border border-[#E5E2D8] p-2.5 flex items-center gap-2 shadow-xs"
+                >
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={q}
+                      onChange={(e) => setQ(e.target.value)}
+                      placeholder="Search breed, color, rabbitry, city..."
+                      className="w-full pl-9 pr-8 py-2 rounded-xl border border-stone-200 focus:border-[#1B4332] focus:outline-none text-sm"
+                    />
+                    {q && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQ('');
+                          updateFilters({ q: '' });
+                        }}
+                        aria-label="Clear search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
                   <button
                     type="button"
-                    onClick={clearBuyerLocation}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-[11px] font-bold cursor-pointer"
-                  >
-                    <Globe className="w-3 h-3" /> Show All Locations
-                  </button>
-                ) : user && settings?.location && Number.isFinite(settings.locationLat) && Number.isFinite(settings.locationLon) ? (
-                  <button
-                    type="button"
-                    onClick={applyMyTown}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-[11px] font-bold cursor-pointer"
-                  >
-                    <MapPin className="w-3 h-3" /> Use My Town ({settings.location.split(',')[0]})
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex-1 min-w-[min(100%,180px)]">
-                  <VerifiedPlaceInput
-                    kind="city"
-                    publicSearch={!user}
-                    value={buyerCity}
-                    verified={buyerCityVerified}
-                    placeholder="Search your town (e.g. Cody, WY)"
-                    onChange={(res) => {
-                      setBuyerCity(res.value);
-                      setBuyerCityVerified(res.verified);
-                      setBuyerLat(res.lat ?? null);
-                      setBuyerLon(res.lon ?? null);
-                      setClosestFirst(res.verified);
-                    }}
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-stone-700 whitespace-nowrap">Buyer radius:</span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="2000"
-                    aria-label="Buyer pickup radius in miles"
-                    value={buyerMaxMiles}
-                    onChange={(e) => setBuyerMaxMiles(Math.max(0, Math.min(2000, Number(e.target.value) || 0)))}
-                    className="w-20 px-2.5 py-2 rounded-xl border border-stone-300 bg-white text-xs font-bold text-stone-800"
-                  />
-                  <span className="text-[11px] text-stone-600 font-semibold">mi</span>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wide text-stone-500 mr-1">
-                  Quick Range:
-                </span>
-                {[
-                  { label: '0 mi (Local)', miles: 0 },
-                  { label: '25 mi', miles: 25 },
-                  { label: '50 mi (Default)', miles: 50 },
-                  { label: '100 mi', miles: 100 },
-                  { label: '150 mi', miles: 150 },
-                  { label: '250 mi', miles: 250 },
-                ].map((p) => (
-                  <button
-                    key={p.miles}
-                    type="button"
-                    onClick={() => setBuyerMaxMiles(p.miles)}
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer transition ${
-                      buyerMaxMiles === p.miles
-                        ? 'bg-[#1B4332] text-white'
-                        : 'bg-white border border-stone-200 text-stone-700 hover:border-[#1B4332]'
+                    onClick={() => setShowFilters((v) => !v)}
+                    aria-expanded={showFilters}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer shrink-0 ${
+                      showFilters || activeFilterCount > 0
+                        ? 'bg-[#EDF6F0] border-[#1B4332] text-[#1B4332]'
+                        : 'bg-white border-stone-300 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
-                    {p.label}
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filters</span>
+                    {activeFilterCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-[#1B4332] text-white text-[10px] font-extrabold">
+                        {activeFilterCount}
+                      </span>
+                    )}
+                    {showFilters ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
-                ))}
-              </div>
-            </div>
-          </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              updateFilters({ q, maxPrice });
-              setSearchVersion((version) => version + 1);
-            }}
-            className="bg-white rounded-2xl border border-[#E5E2D8] p-3.5 flex flex-wrap items-center gap-2.5"
-          >
-            <div className="relative w-full sm:flex-1 sm:min-w-[180px]">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Search breed, color, rabbitry, city..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-stone-200 text-xs"
-              />
-            </div>
-            <select
-              aria-label="Breed"
-              className="lg:hidden max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white"
-              value={selectedBreed}
-              onChange={(event) => updateFilters({ breed: event.target.value })}
-            >
-              <option value="all">All breeds</option>
-              {selectedBreed !== 'all' && !data.breeds.some(({ breed }) => breed === selectedBreed) && (
-                <option value={selectedBreed}>{selectedBreed}</option>
-              )}
-              {data.breeds.map(({ breed }) => <option key={breed} value={breed}>{breed}</option>)}
-            </select>
-            <select
-              aria-label="Species"
-              value={speciesFilter}
-              onChange={(e) => updateFilters({ species: e.target.value as MarketplaceFilters['species'] })}
-              className="max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
-            >
-              <option value="all">All Species</option>
-              <option value="rabbit">🐇 Rabbits</option>
-              <option value="cavy">🐹 Cavies</option>
-            </select>
-            <select
-              aria-label="Sex"
-              value={sex}
-              onChange={(e) => updateFilters({ sex: e.target.value as MarketplaceFilters['sex'] })}
-              className="max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
-            >
-              <option value="all">All Sexes</option>
-              <option value="buck">Bucks / Boars</option>
-              <option value="doe">Does / Sows</option>
-            </select>
-            <label className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-xs font-semibold text-stone-700">
-              Maximum price (listing currency)
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={maxPrice}
-                onChange={(e) => setMaxPrice(e.target.value)}
-                className="w-24 max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
-              />
-            </label>
-            <select
-              aria-label="Sort listings"
-              aria-describedby="marketplace-distance-explanation"
-              value={sort}
-              onChange={(e) => {
-                setClosestFirst(e.target.value === 'closest');
-                if (e.target.value !== 'closest') updateFilters({ sort: e.target.value as MarketplaceFilters['sort'] });
-              }}
-              className="max-w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
-            >
-              <option value="closest" disabled={!hasActiveBuyerFilter}>Closest to Me</option>
-              <option value="newest">Newest Listed</option>
-              <option value="routes_desc">{hasActiveBuyerFilter ? 'Most Matching Routes' : 'Most Seller Route Options'}</option>
-              <option value="price_asc">Price: Low to High</option>
-              <option value="price_desc">Price: High to Low</option>
-            </select>
-            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4332] bg-[#EDF6F0] px-2.5 py-1.5 rounded-xl cursor-pointer">
-              <input
-                type="checkbox"
-                checked={onlyWithRoutes}
-                onChange={(e) => updateFilters({ hasRoutes: e.target.checked })}
-                className="accent-[#1B4332]"
-              />
-              <Truck className="w-3.5 h-3.5" /> Has Routes
-            </label>
-            {user && (
-              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={onlyMine}
-                  onChange={(e) => setOnlyMine(e.target.checked)}
-                  className="accent-[#1B4332]"
-                />
-                My Listings
-              </label>
-            )}
-            <button type="submit" className="px-3.5 py-1.5 rounded-xl bg-[#1B4332] text-white text-xs font-bold cursor-pointer">
-              Filter
-            </button>
-            <button type="button" onClick={copySearch} className="px-3.5 py-1.5 rounded-xl border border-stone-300 text-xs font-bold">
-              Copy search link
-            </button>
-            {userId && filterQuery && (
-              <button type="button" className="px-3.5 py-1.5 rounded-xl border border-stone-300 text-xs font-bold"
-                onClick={() => {
-                  try {
-                    saveMarketplaceSearch(userId, filterQuery);
-                    setSavedSearch({ query: filterQuery, ok: true });
-                  } catch {
-                    setSavedSearch({ query: filterQuery, ok: false });
-                  }
-                }}>
-                Save this search
-              </button>
-            )}
-            {savedSearch?.query === filterQuery && (
-              <p role="status" className="text-xs text-stone-700">
-                {savedSearch.ok ? <>Saved on this device. <Link className="underline" to="/shopping">Open saved searches</Link></> :
-                  'Could not save this search on this device.'}
-              </p>
-            )}
-            <p className="text-xs text-stone-600">Buyer town and radius aren’t included.</p>
-            {shareMode === 'copied' && <p role="status" className="text-xs text-[#1B4332]">Search link copied.</p>}
-            {shareMode === 'manual' && (
-              <label className="w-full text-xs font-semibold">
-                Copy this search link
-                <input readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()}
-                  className="w-full px-2 py-1 rounded border border-stone-300" />
-              </label>
-            )}
-          </form>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    Search
+                  </button>
+                </form>
+
+                {/* Active Filter Chips (only shown when filters are active & panel is collapsed) */}
+                {!showFilters && activeFilterCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px]">
+                    {hasActiveBuyerFilter && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EDF6F0] border border-[#B7E4C7] text-[#1B4332] font-semibold">
+                        <MapPin className="w-3 h-3" /> Within {buyerMaxMiles} mi of {buyerCity.split(',')[0]}
+                      </span>
+                    )}
+                    {speciesFilter !== 'all' && (
+                      <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-semibold">
+                        {speciesFilter === 'cavy' ? '🐹 Cavies' : '🐇 Rabbits'}
+                      </span>
+                    )}
+                    {selectedBreed !== 'all' && (
+                      <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-semibold">
+                        Breed: {selectedBreed}
+                      </span>
+                    )}
+                    {sex !== 'all' && (
+                      <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-semibold">
+                        {sex === 'buck' ? 'Bucks / Boars' : 'Does / Sows'}
+                      </span>
+                    )}
+                    {maxPrice && (
+                      <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-semibold">
+                        Max {maxPrice}
+                      </span>
+                    )}
+                    {onlyWithRoutes && (
+                      <span className="px-2.5 py-1 rounded-full bg-[#EDF6F0] text-[#1B4332] font-semibold">
+                        Has Routes
+                      </span>
+                    )}
+                    {onlyMine && (
+                      <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-700 font-semibold">
+                        My Listings
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="text-[#1B4332] font-bold hover:underline ml-1 cursor-pointer"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                )}
+
+                {/* Collapsible Optional Filters Dropdown */}
+                {showFilters && (
+                  <div className="bg-white rounded-2xl border border-[#E5E2D8] p-4 shadow-sm space-y-4">
+                    {/* Two-Sided Delivery & Local Pickup Town Filter */}
+                    <div className="bg-[#EDF6F0]/70 rounded-xl border border-[#B7E4C7] p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-[#1B4332] flex items-center gap-1.5">
+                          <Navigation className="w-3.5 h-3.5 shrink-0" />
+                          {hasActiveBuyerFilter ? (
+                            <span>
+                              Local pickup and transport search near <strong>{buyerCity}</strong>
+                            </span>
+                          ) : (
+                            <span>Location &amp; Pickup Radius (optional)</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {hasActiveBuyerFilter ? (
+                            <button
+                              type="button"
+                              onClick={clearBuyerLocation}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-stone-300 hover:bg-stone-50 text-stone-700 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Globe className="w-3 h-3" /> Show All Locations
+                            </button>
+                          ) : user && settings?.location && Number.isFinite(settings.locationLat) && Number.isFinite(settings.locationLon) ? (
+                            <button
+                              type="button"
+                              onClick={applyMyTown}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <MapPin className="w-3 h-3" /> Use My Town ({settings.location.split(',')[0]})
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex-1 min-w-[min(100%,180px)]">
+                            <VerifiedPlaceInput
+                              kind="city"
+                              publicSearch={!user}
+                              value={buyerCity}
+                              verified={buyerCityVerified}
+                              placeholder="Search your town (e.g. Cody, WY)"
+                              onChange={(res) => {
+                                setBuyerCity(res.value);
+                                setBuyerCityVerified(res.verified);
+                                setBuyerLat(res.lat ?? null);
+                                setBuyerLon(res.lon ?? null);
+                                setClosestFirst(res.verified);
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-stone-700 whitespace-nowrap">Buyer radius:</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max="2000"
+                              aria-label="Buyer pickup radius in miles"
+                              value={buyerMaxMiles}
+                              onChange={(e) => setBuyerMaxMiles(Math.max(0, Math.min(2000, Number(e.target.value) || 0)))}
+                              className="w-20 px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white text-xs font-bold text-stone-800"
+                            />
+                            <span className="text-[11px] text-stone-600 font-semibold">mi</span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wide text-stone-500 mr-1">
+                            Quick Range:
+                          </span>
+                          {[
+                            { label: '0 mi (Local)', miles: 0 },
+                            { label: '25 mi', miles: 25 },
+                            { label: '50 mi (Default)', miles: 50 },
+                            { label: '100 mi', miles: 100 },
+                            { label: '150 mi', miles: 150 },
+                            { label: '250 mi', miles: 250 },
+                          ].map((p) => (
+                            <button
+                              key={p.miles}
+                              type="button"
+                              onClick={() => setBuyerMaxMiles(p.miles)}
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer transition ${
+                                buyerMaxMiles === p.miles
+                                  ? 'bg-[#1B4332] text-white'
+                                  : 'bg-white border border-stone-200 text-stone-700 hover:border-[#1B4332]'
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Animal & Sort Filters */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Species</label>
+                        <select
+                          aria-label="Species"
+                          value={speciesFilter}
+                          onChange={(e) => updateFilters({ species: e.target.value as MarketplaceFilters['species'] })}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+                        >
+                          <option value="all">All Species</option>
+                          <option value="rabbit">🐇 Rabbits</option>
+                          <option value="cavy">🐹 Cavies</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Breed</label>
+                        <select
+                          aria-label="Breed"
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+                          value={selectedBreed}
+                          onChange={(event) => updateFilters({ breed: event.target.value })}
+                        >
+                          <option value="all">All breeds</option>
+                          {selectedBreed !== 'all' && !data.breeds.some(({ breed }) => breed === selectedBreed) && (
+                            <option value={selectedBreed}>{selectedBreed}</option>
+                          )}
+                          {data.breeds.map(({ breed }) => <option key={breed} value={breed}>{breed}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Sex</label>
+                        <select
+                          aria-label="Sex"
+                          value={sex}
+                          onChange={(e) => updateFilters({ sex: e.target.value as MarketplaceFilters['sex'] })}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+                        >
+                          <option value="all">All Sexes</option>
+                          <option value="buck">Bucks / Boars</option>
+                          <option value="doe">Does / Sows</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Max price</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Any"
+                          aria-label="Maximum price (listing currency)"
+                          value={maxPrice}
+                          onChange={(e) => setMaxPrice(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-stone-500 mb-1">Sort By</label>
+                        <select
+                          aria-label="Sort listings"
+                          aria-describedby="marketplace-distance-explanation"
+                          value={sort}
+                          onChange={(e) => {
+                            setClosestFirst(e.target.value === 'closest');
+                            if (e.target.value !== 'closest') updateFilters({ sort: e.target.value as MarketplaceFilters['sort'] });
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 text-xs bg-white font-medium"
+                        >
+                          <option value="closest" disabled={!hasActiveBuyerFilter}>Closest to Me</option>
+                          <option value="newest">Newest Listed</option>
+                          <option value="routes_desc">{hasActiveBuyerFilter ? 'Most Matching Routes' : 'Most Seller Route Options'}</option>
+                          <option value="price_asc">Price: Low to High</option>
+                          <option value="price_desc">Price: High to Low</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Toggles, Saved/Share Search & Actions */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-stone-100">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4332] bg-[#EDF6F0] px-2.5 py-1.5 rounded-xl cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={onlyWithRoutes}
+                            onChange={(e) => updateFilters({ hasRoutes: e.target.checked })}
+                            className="accent-[#1B4332]"
+                          />
+                          <Truck className="w-3.5 h-3.5" /> Has Routes
+                        </label>
+                        {user && (
+                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={onlyMine}
+                              onChange={(e) => setOnlyMine(e.target.checked)}
+                              className="accent-[#1B4332]"
+                            />
+                            My Listings
+                          </label>
+                        )}
+                        <button type="button" onClick={copySearch} className="px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer">
+                          Copy search link
+                        </button>
+                        {userId && filterQuery && (
+                          <button type="button" className="px-2.5 py-1.5 rounded-xl border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+                            onClick={() => {
+                              try {
+                                saveMarketplaceSearch(userId, filterQuery);
+                                setSavedSearch({ query: filterQuery, ok: true });
+                              } catch {
+                                setSavedSearch({ query: filterQuery, ok: false });
+                              }
+                            }}>
+                            Save this search
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {activeFilterCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={resetAllFilters}
+                            className="px-3 py-1.5 rounded-xl border border-stone-300 hover:bg-stone-50 text-stone-700 text-xs font-semibold cursor-pointer"
+                          >
+                            Reset All
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateFilters({ q, maxPrice });
+                            setSearchVersion((version) => version + 1);
+                            setShowFilters(false);
+                          }}
+                          className="px-4 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#2D6A4F] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Apply Filters
+                        </button>
+                      </div>
+                    </div>
+
+                    {(savedSearch?.query === filterQuery || shareMode !== 'hidden') && (
+                      <div className="space-y-1 text-xs text-stone-700">
+                        {savedSearch?.query === filterQuery && (
+                          <p role="status">
+                            {savedSearch.ok ? <>Saved on this device. <Link className="underline" to="/shopping">Open saved searches</Link></> :
+                              'Could not save this search on this device.'}
+                          </p>
+                        )}
+                        {shareMode === 'copied' && <p role="status" className="text-[#1B4332]">Search link copied (buyer town and radius aren&apos;t included).</p>}
+                        {shareMode === 'manual' && (
+                          <label className="block font-semibold">
+                            Copy this search link
+                            <input readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()}
+                              className="w-full mt-1 px-2 py-1 rounded border border-stone-300" />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Listings Grid */}
           {searchStatus === 'loading' && (
