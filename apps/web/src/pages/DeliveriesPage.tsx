@@ -8,10 +8,14 @@ import { publicUrl } from '../lib/publicUrl';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowRightLeft,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   Home,
+  Info,
   PackageCheck,
   Route,
   Check,
@@ -244,6 +248,7 @@ export function DeliveriesPage() {
   const [routeMapPreview, setRouteMapPreview] = useState<string | null>(null);
   const [inspectingRoute, setInspectingRoute] = useState<DeliveryRoute | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showHowItWorks, setShowHowItWorks] = useState(true);
   const [pageError, setPageError] = useState('');
   const [transportLoaded, setTransportLoaded] = useState(false);
   const [trainSearchPending, setTrainSearchPending] = useState(false);
@@ -1264,6 +1269,62 @@ export function DeliveriesPage() {
           <button type="button" onClick={() => openNewPickup()} className="workspace-button workspace-button-primary"><Plus size={17} /> Schedule handoff</button>
         </div>
       </header>
+
+      {/* How Transport Works & Liability Disclaimer */}
+      <section className="no-print bg-white rounded-2xl border border-[#E5E2D8] overflow-hidden shadow-xs" aria-label="How transport works and liability notice">
+        <button
+          type="button"
+          onClick={() => setShowHowItWorks((v) => !v)}
+          aria-expanded={showHowItWorks}
+          className="w-full px-4 py-3 flex items-center justify-between gap-2 bg-[#F9F8F4] hover:bg-[#F3F1E8] transition text-left cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-[#1C241E]">
+            <Info className="w-4 h-4 text-[#1B4332] shrink-0" />
+            How Transport Works &amp; Important Liability Notice
+          </span>
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-600 shrink-0">
+            {showHowItWorks ? (
+              <>Hide <ChevronUp className="w-3.5 h-3.5" /></>
+            ) : (
+              <>Show <ChevronDown className="w-3.5 h-3.5" /></>
+            )}
+          </span>
+        </button>
+
+        {showHowItWorks && (
+          <div className="p-4 space-y-3 border-t border-[#E5E2D8]">
+            <div className="grid sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="rounded-xl bg-[#EDF6F0]/60 border border-[#B7E4C7] p-3 space-y-1">
+                <div className="font-bold text-[#1B4332]">1. Buyer Requests a Hole</div>
+                <p className="text-stone-700 leading-relaxed">
+                  Browse open routes, choose a separate <strong>rabbit</strong> or <strong>cavy</strong> cage hole, and enter your desired drop-off spot.
+                </p>
+              </div>
+              <div className="rounded-xl bg-indigo-50/60 border border-indigo-200 p-3 space-y-1">
+                <div className="font-bold text-indigo-950">2. Seller Confirms Pickup</div>
+                <p className="text-stone-700 leading-relaxed">
+                  Requests go to the breeder/seller first to set their desired pickup spot near them and accept (or deny with a reason).
+                </p>
+              </div>
+              <div className="rounded-xl bg-blue-50/60 border border-blue-200 p-3 space-y-1">
+                <div className="font-bold text-blue-950">3. Transporter Finalizes</div>
+                <p className="text-stone-700 leading-relaxed">
+                  Once seller-approved, the transporter accepts, tweaks drop-off near the buyer for approval, or denies with a reason.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-950 leading-relaxed">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <strong>Disclaimer — Independent Community Transport:</strong> RabbitTree only provides scheduling tools to connect buyers, breeders, and independent transporters. RabbitTree does not operate transport vehicles or guarantee any carrier, and is{' '}
+                <strong>not responsible or liable for animal casualties, injuries, illness, escapes, delays, cancellations, payment disputes, or any other losses or damages</strong>{' '}
+                before, during, or after transport. All arrangements, fees, carrier safety, and animal care are strictly between the buyer, seller, and transporter.
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {routeRemovalNotice && <p role="status" className="no-print text-sm text-stone-600">{routeRemovalNotice}</p>}
       {printError && <p role="alert" className="no-print text-sm text-red-700">{printError}</p>}
